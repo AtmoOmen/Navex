@@ -1,5 +1,6 @@
 using System.Reflection;
 using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Navex.Hosting;
 
@@ -11,7 +12,23 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin
     (
-        IDalamudPluginInterface dalamud
+        IDalamudPluginInterface dalamud,
+        IPluginLog              log,
+        ICommandManager         commandManager,
+        IDataManager            dataManager,
+        IObjectTable            objectTable,
+        ITargetManager          targetManager,
+        IClientState            clientState,
+        ISigScanner             sigScanner,
+        IGameInteropProvider    gameInteropProvider,
+        ICondition              condition,
+        IGameGui                gameGui,
+        IChatGui                chatGui,
+        ITextureProvider        textureProvider,
+        IAddonLifecycle         addonLifecycle,
+        IFramework              framework,
+        IDtrBar                 dtrBar,
+        IGameConfig             gameConfig
     )
     {
         MarkCurrentThreadAsMainThread(dalamud);
@@ -19,9 +36,24 @@ public sealed class Plugin : IDalamudPlugin
         if (!dalamud.ConfigDirectory.Exists)
             dalamud.ConfigDirectory.Create();
 
-        var dalamudServices = dalamud.Create<DalamudServiceBridge>() ?? throw new InvalidOperationException("无法初始化 Dalamud 服务桥接");
         serviceProvider = new ServiceCollection()
-                          .AddDalamudServices(dalamudServices)
+                          .AddSingleton(dalamud)
+                          .AddSingleton(log)
+                          .AddSingleton(commandManager)
+                          .AddSingleton(dataManager)
+                          .AddSingleton(objectTable)
+                          .AddSingleton(targetManager)
+                          .AddSingleton(clientState)
+                          .AddSingleton(sigScanner)
+                          .AddSingleton(gameInteropProvider)
+                          .AddSingleton(condition)
+                          .AddSingleton(gameGui)
+                          .AddSingleton(chatGui)
+                          .AddSingleton(textureProvider)
+                          .AddSingleton(addonLifecycle)
+                          .AddSingleton(framework)
+                          .AddSingleton(dtrBar)
+                          .AddSingleton(gameConfig)
                           .AddNavexServices(dalamud)
                           .BuildServiceProvider
                           (

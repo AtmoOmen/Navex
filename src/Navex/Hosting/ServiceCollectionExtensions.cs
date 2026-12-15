@@ -32,31 +32,6 @@ internal static class ServiceCollectionExtensions
         IServiceCollection services
     )
     {
-        public IServiceCollection AddDalamudServices
-        (
-            DalamudServiceBridge bridge
-        )
-        {
-            services.AddSingleton(bridge.Log);
-            services.AddSingleton(bridge.CommandManager);
-            services.AddSingleton(bridge.DataManager);
-            services.AddSingleton(bridge.ObjectTable);
-            services.AddSingleton(bridge.TargetManager);
-            services.AddSingleton(bridge.ClientState);
-            services.AddSingleton(bridge.SigScanner);
-            services.AddSingleton(bridge.GameInteropProvider);
-            services.AddSingleton(bridge.Condition);
-            services.AddSingleton(bridge.GameGui);
-            services.AddSingleton(bridge.ChatGui);
-            services.AddSingleton(bridge.TextureProvider);
-            services.AddSingleton(bridge.AddonLifecycle);
-            services.AddSingleton(bridge.Framework);
-            services.AddSingleton(bridge.DtrBar);
-            services.AddSingleton(bridge.PluginInterface);
-            services.AddSingleton(bridge.GameConfig);
-            return services;
-        }
-
         public IServiceCollection AddNavexServices
         (
             IDalamudPluginInterface pluginInterface
