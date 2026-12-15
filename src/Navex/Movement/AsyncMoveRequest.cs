@@ -10,7 +10,7 @@ using Navex.Navigation;
 
 namespace Navex.Movement;
 
-public sealed class AsyncMoveRequest : IDisposable
+internal sealed class AsyncMoveRequest : IDisposable
 {
     private const float DUPLICATE_REQUEST_DISTANCE_SQ = 0.000001f;
 
@@ -36,7 +36,7 @@ public sealed class AsyncMoveRequest : IDisposable
         recoveryRetry != null ||
         executor.IsRunning;
 
-    internal AsyncMoveRequest
+    public AsyncMoveRequest
     (
         PluginConfigStore       configStore,
         ActiveNavmeshState      navmeshState,

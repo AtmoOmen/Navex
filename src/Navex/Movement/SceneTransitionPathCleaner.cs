@@ -4,7 +4,7 @@ using Navex.Navigation;
 
 namespace Navex.Movement;
 
-public sealed class SceneTransitionPathCleaner
+internal sealed class SceneTransitionPathCleaner
 (
     IClientState        clientState,
     NavmeshLoadPipeline loadPipeline,

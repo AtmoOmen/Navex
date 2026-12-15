@@ -8,7 +8,7 @@ using Navex.UI;
 
 namespace Navex.Integration;
 
-public sealed class PluginDTR
+internal sealed class PluginDTR
 (
     IDtrBar                dtrBar,
     PluginConfigStore      configStore,

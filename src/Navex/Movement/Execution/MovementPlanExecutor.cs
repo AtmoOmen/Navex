@@ -15,7 +15,7 @@ using Navex.Navigation;
 
 namespace Navex.Movement.Execution;
 
-public sealed class MovementPlanExecutor : IDisposable
+internal sealed class MovementPlanExecutor : IDisposable
 {
     private const float TAKEOFF_RESUME_DELTA_Y = 0.1f;
 
@@ -59,7 +59,7 @@ public sealed class MovementPlanExecutor : IDisposable
 
     internal event Action<MovementFailureContext>? OnMovementFailure;
 
-    internal MovementPlanExecutor
+    public MovementPlanExecutor
     (
         PluginConfigStore         configStore,
         ActiveNavmeshState        navmeshState,
