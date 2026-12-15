@@ -5,6 +5,7 @@ using Dalamud.Plugin.Services;
 using Navex.Game;
 using Navex.Hosting;
 using Navex.Movement;
+using Navex.Movement.Execution;
 using Navex.Navigation;
 using Navex.UI;
 
@@ -12,16 +13,21 @@ namespace Navex.Integration;
 
 internal sealed class PluginCommands
 (
-    ICommandManager     commandManager,
-    PluginConfigStore   configStore,
-    NavmeshLoadPipeline loadPipeline,
-    AsyncMoveRequest    asyncMove,
-    WindowHost          windowHost,
-    GameWorldState      worldState,
-    IPluginLog          log
+    ICommandManager      commandManager,
+    IChatGui             chatGui,
+    PluginConfigStore    configStore,
+    ActiveNavmeshState   navmeshState,
+    NavmeshLoadPipeline  loadPipeline,
+    MovementPlanExecutor movementExecutor,
+    AsyncMoveRequest     asyncMove,
+    WindowHost           windowHost,
+    GameWorldState       worldState,
+    IPluginLog           log
 )
     : IPluginLifecycle
 {
+    private const string TOLERANCE_PREFIX = "tol=";
+
     private CommandInfo? commandInfo;
     private CommandInfo? aliasCommandInfo;
 
@@ -83,7 +89,53 @@ internal sealed class PluginCommands
         if (args.Length == 0)
             return;
 
-        switch (args[0])
+        var loc = new Localization(configStore.Current.UILanguage);
+
+        switch (args[0].ToLowerInvariant())
+        {
+            case "help":
+                HandleHelp(args, loc);
+                break;
+            case "mesh":
+                HandleMesh(args, loc);
+                break;
+            case "move":
+                HandleMove(args, loc);
+                break;
+            default:
+                chatGui.PrintError($"[Navex] {loc.CommandUnknown}");
+                break;
+        }
+    }
+
+    private void HandleHelp
+    (
+        string[]     args,
+        Localization loc
+    )
+    {
+        if (args.Length != 1)
+        {
+            chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+            return;
+        }
+
+        chatGui.Print(loc.CommandHelp);
+    }
+
+    private void HandleMesh
+    (
+        string[]     args,
+        Localization loc
+    )
+    {
+        if (args.Length != 2)
+        {
+            chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+            return;
+        }
+
+        switch (args[1].ToLowerInvariant())
         {
             case "reload":
                 loadPipeline.Reload(true);
@@ -91,85 +143,206 @@ internal sealed class PluginCommands
             case "rebuild":
                 loadPipeline.Reload(false);
                 break;
-            case "moveto":
-                MoveToCommand(args, false, false);
-                break;
-            case "movedir":
-                if (args.Length > 3)
-                    MoveToCommand(args, true, false);
-                break;
-            case "movetarget":
-                if (worldState.Target is { } moveTarget)
-                    asyncMove.MoveTo(moveTarget.Position, false);
-                break;
-            case "moveflag":
-                asyncMove.MoveToFlag(false);
-                break;
-            case "flyto":
-                MoveToCommand(args, false, true);
-                break;
-            case "flydir":
-                if (args.Length > 3)
-                    MoveToCommand(args, true, true);
-                break;
-            case "flytarget":
-                if (worldState.Target is { } flyTarget)
-                    asyncMove.MoveTo(flyTarget.Position, true);
-                break;
-            case "flyflag":
-                asyncMove.MoveToFlag(true);
-                break;
-            case "stop":
-                asyncMove.Stop();
-                break;
-            case "aligncamera":
-                if (args.Length == 1)
-                    configStore.Current.AlignCameraToMovement ^= true;
-                else
-                    AlignCameraCommand(args[1]);
-                configStore.Save();
-                break;
-            case "dtr":
-                configStore.Current.EnableDTR ^= true;
-                configStore.Save();
+            default:
+                chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
                 break;
         }
     }
 
-    private void MoveToCommand
+    private void HandleMove
     (
-        string[] args,
-        bool     relativeToPlayer,
-        bool     fly
+        string[]     args,
+        Localization loc
     )
     {
-        if (args.Length < 4)
-            return;
-
-        var originActor = relativeToPlayer ?
-                              worldState.LocalPlayer :
-                              null;
-        var origin = originActor?.Position ?? default;
-        var offset = new Vector3
-        (
-            float.Parse(args[1], CultureInfo.InvariantCulture),
-            float.Parse(args[2], CultureInfo.InvariantCulture),
-            float.Parse(args[3], CultureInfo.InvariantCulture)
-        );
-        asyncMove.MoveTo(origin + offset, fly);
-    }
-
-    private void AlignCameraCommand
-    (
-        string argument
-    )
-    {
-        var normalized = argument.ToLowerInvariant();
-        configStore.Current.AlignCameraToMovement = normalized switch
+        if (args.Length < 2)
         {
-            "true" or "yes" or "enable"  => true,
-            "false" or "no" or "disable" => false,
-            _                            => configStore.Current.AlignCameraToMovement
-        };
+            chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+            return;
+        }
+
+        var sub = args[1].ToLowerInvariant();
+
+        switch (sub)
+        {
+            case "stop":
+                if (args.Length != 2)
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+                    return;
+                }
+
+                asyncMove.Stop();
+                return;
+
+            case "pause":
+                if (args.Length != 2)
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+                    return;
+                }
+
+                movementExecutor.MovementAllowed = false;
+                return;
+
+            case "resume":
+                if (args.Length != 2)
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+                    return;
+                }
+
+                movementExecutor.MovementAllowed = true;
+                return;
+
+            case "flag":
+                if (!TryParseMoveOptions(args.AsSpan(2), out var flagFly, out var flagTolerance))
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+                    return;
+                }
+
+                ExecuteMoveToFlag(flagFly, flagTolerance, loc);
+                return;
+
+            case "target":
+                if (!TryParseMoveOptions(args.AsSpan(2), out var targetFly, out var targetTolerance))
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+                    return;
+                }
+
+                if (worldState.Target is not { } target)
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandNoTarget}");
+                    return;
+                }
+
+                ExecuteMoveToPosition(target.Position, targetFly, targetTolerance, loc);
+                return;
+
+            case "focus":
+                if (!TryParseMoveOptions(args.AsSpan(2), out var focusFly, out var focusTolerance))
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+                    return;
+                }
+
+                if (worldState.FocusTarget is not { } focusTarget)
+                {
+                    chatGui.PrintError($"[Navex] {loc.CommandNoFocusTarget}");
+                    return;
+                }
+
+                ExecuteMoveToPosition(focusTarget.Position, focusFly, focusTolerance, loc);
+                return;
+        }
+
+        if (args.Length < 4                    ||
+            !TryParseFloat(args[1], out var x) ||
+            !TryParseFloat(args[2], out var y) ||
+            !TryParseFloat(args[3], out var z) ||
+            !TryParseMoveOptions(args.AsSpan(4), out var fly, out var tolerance))
+        {
+            chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
+            return;
+        }
+
+        ExecuteMoveToPosition(new(x, y, z), fly, tolerance, loc);
     }
+
+    private void ExecuteMoveToPosition
+    (
+        Vector3      destination,
+        bool         fly,
+        float        tolerance,
+        Localization loc
+    )
+    {
+        if (!navmeshState.IsReady)
+        {
+            chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
+            return;
+        }
+
+        asyncMove.MoveTo(destination, fly, tolerance);
+    }
+
+    private void ExecuteMoveToFlag
+    (
+        bool         fly,
+        float        tolerance,
+        Localization loc
+    )
+    {
+        if (!worldState.TryGetFlagMarker(out _, out _))
+        {
+            chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
+            return;
+        }
+
+        if (!navmeshState.IsReady)
+        {
+            chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
+            return;
+        }
+
+        asyncMove.MoveToFlag(fly, tolerance);
+    }
+
+    private static bool TryParseMoveOptions
+    (
+        ReadOnlySpan<string> tokens,
+        out bool             fly,
+        out float            tolerance
+    )
+    {
+        fly       = false;
+        tolerance = 0f;
+
+        var hasFly       = false;
+        var hasTolerance = false;
+
+        foreach (var rawToken in tokens)
+        {
+            var token = rawToken.ToLowerInvariant();
+
+            if (token == "fly")
+            {
+                if (hasFly)
+                    return false;
+
+                fly    = true;
+                hasFly = true;
+                continue;
+            }
+
+            if (token.StartsWith(TOLERANCE_PREFIX, StringComparison.Ordinal))
+            {
+                if (hasTolerance)
+                    return false;
+
+                var valuePart = token[TOLERANCE_PREFIX.Length..];
+                if (!TryParseFloat(valuePart, out var parsed) ||
+                    parsed < 0f)
+                    return false;
+
+                tolerance    = parsed;
+                hasTolerance = true;
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryParseFloat
+    (
+        string    text,
+        out float value
+    ) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+        float.IsFinite(value);
 }

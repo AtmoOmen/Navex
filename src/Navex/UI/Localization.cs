@@ -358,137 +358,168 @@ internal readonly struct Localization
     (
         chineseSimplified: """
                            /nx 或 /navex：打开或关闭插件窗口；以下子命令均支持这两个命令名。
-                           /nx moveto <X> <Y> <Z>：寻路移动到指定世界坐标。
-                           /nx movedir <X> <Y> <Z>：以当前位置为起点，按世界坐标轴偏移指定距离后寻路移动。
-                           /nx movetarget：寻路移动到当前目标的位置。
-                           /nx moveflag：寻路移动到地图旗标的位置。
-                           /nx flyto <X> <Y> <Z>：飞行寻路到指定世界坐标。
-                           /nx flydir <X> <Y> <Z>：以当前位置为起点，按世界坐标轴偏移指定距离后飞行寻路。
-                           /nx flytarget：飞行寻路到当前目标的位置。
-                           /nx flyflag：飞行寻路到地图旗标的位置。
-                           坐标和偏移量均按 X、Y、Z 顺序填写，Y 表示高度；小数使用英文句点。
-                           /nx stop：停止当前移动。
-                           /nx reload：重新加载当前区域的导航数据，优先使用缓存。
-                           /nx rebuild：重新构建当前区域的导航数据，不使用缓存。
-                           /nx aligncamera：切换镜头跟随寻路移动方向的开关。
-                           /nx aligncamera true|yes|enable：启用镜头跟随；任选一个参数。
-                           /nx aligncamera false|no|disable：禁用镜头跟随；任选一个参数。
-                           /nx dtr：显示或隐藏插件的“基本信息”条目。
+                           /nx help：在聊天栏显示此帮助信息。
+                           /nx mesh reload：重新加载当前区域的导航数据，优先使用缓存。
+                           /nx mesh rebuild：重新构建当前区域的导航数据，不使用缓存。
+                           /nx move <X> <Y> <Z> [fly] [tol=<米>]：寻路移动到指定世界坐标。
+                           /nx move flag [fly] [tol=<米>]：寻路移动到地图旗标。
+                           /nx move target [fly] [tol=<米>]：寻路移动到当前目标。
+                           /nx move focus [fly] [tol=<米>]：寻路移动到焦点目标。
+                           /nx move stop：停止当前移动并清空路径。
+                           /nx move pause：暂停当前移动。
+                           /nx move resume：恢复当前移动。
+                           选项 fly 与 tol=<米> 均可省略且顺序无关；坐标按 X、Y、Z 顺序填写（Y 为高度），小数使用英文句点。
                            """,
         english: """
                  /nx or /navex: Toggle the plugin window. Both command names support all subcommands below.
-                 /nx moveto <X> <Y> <Z>: Navigate to the specified world coordinates.
-                 /nx movedir <X> <Y> <Z>: Navigate to the current position plus the specified world-axis offsets.
-                 /nx movetarget: Navigate to the current target’s position.
-                 /nx moveflag: Navigate to the map flag’s position.
-                 /nx flyto <X> <Y> <Z>: Navigate by flight to the specified world coordinates.
-                 /nx flydir <X> <Y> <Z>: Navigate by flight to the current position plus the specified world-axis offsets.
-                 /nx flytarget: Navigate by flight to the current target’s position.
-                 /nx flyflag: Navigate by flight to the map flag’s position.
-                 Enter coordinates and offsets in X, Y, Z order; Y is height. Use a period as the decimal separator.
-                 /nx stop: Stop the current movement.
-                 /nx reload: Reload navigation data for the current zone, using the cache when available.
-                 /nx rebuild: Rebuild navigation data for the current zone without using the cache.
-                 /nx aligncamera: Toggle camera alignment with the navigation movement direction.
-                 /nx aligncamera true|yes|enable: Enable camera alignment; choose one argument.
-                 /nx aligncamera false|no|disable: Disable camera alignment; choose one argument.
-                 /nx dtr: Show or hide the plugin’s Server Info entry.
+                 /nx help: Print this help message in chat.
+                 /nx mesh reload: Reload navigation data for the current zone, using the cache when available.
+                 /nx mesh rebuild: Rebuild navigation data for the current zone without using the cache.
+                 /nx move <X> <Y> <Z> [fly] [tol=<meters>]: Navigate to the specified world coordinates.
+                 /nx move flag [fly] [tol=<meters>]: Navigate to the map flag.
+                 /nx move target [fly] [tol=<meters>]: Navigate to the current target.
+                 /nx move focus [fly] [tol=<meters>]: Navigate to the focus target.
+                 /nx move stop: Stop the current movement and clear the path.
+                 /nx move pause: Pause the current movement.
+                 /nx move resume: Resume the current movement.
+                 Both fly and tol=<meters> are optional and order-independent. Enter coordinates in X, Y, Z order (Y is height) using a period as the decimal separator.
                  """,
         japanese: """
                   /nx または /navex：プラグインのウィンドウを開閉します。以下のサブコマンドはどちらのコマンド名でも使用できます。
-                  /nx moveto <X> <Y> <Z>：指定したワールド座標まで経路に沿って移動します。
-                  /nx movedir <X> <Y> <Z>：現在位置にワールド座標軸で指定した変位を加えた地点まで移動します。
-                  /nx movetarget：現在のターゲットの位置まで移動します。
-                  /nx moveflag：地図のフラッグの位置まで移動します。
-                  /nx flyto <X> <Y> <Z>：指定したワールド座標まで飛行経路に沿って移動します。
-                  /nx flydir <X> <Y> <Z>：現在位置にワールド座標軸で指定した変位を加えた地点まで飛行移動します。
-                  /nx flytarget：現在のターゲットの位置まで飛行移動します。
-                  /nx flyflag：地図のフラッグの位置まで飛行移動します。
-                  座標と変位は X、Y、Z の順に指定します。Y は高さです。小数点には半角のピリオドを使用します。
-                  /nx stop：現在の移動を停止します。
-                  /nx reload：現在のエリアのナビゲーションデータを、キャッシュがあれば使用して再読み込みします。
-                  /nx rebuild：キャッシュを使用せず、現在のエリアのナビゲーションデータを再構築します。
-                  /nx aligncamera：ナビゲーション中の移動方向へのカメラ追従を切り替えます。
-                  /nx aligncamera true|yes|enable：カメラ追従を有効にします。いずれか 1 つを指定します。
-                  /nx aligncamera false|no|disable：カメラ追従を無効にします。いずれか 1 つを指定します。
-                  /nx dtr：サーバー情報にあるプラグインの項目の表示を切り替えます。
+                  /nx help：このヘルプをチャット欄に表示します。
+                  /nx mesh reload：現在のエリアのナビゲーションデータを、キャッシュがあれば使用して再読み込みします。
+                  /nx mesh rebuild：キャッシュを使用せず、現在のエリアのナビゲーションデータを再構築します。
+                  /nx move <X> <Y> <Z> [fly] [tol=<m>]：指定したワールド座標まで移動します。
+                  /nx move flag [fly] [tol=<m>]：地図のフラッグまで移動します。
+                  /nx move target [fly] [tol=<m>]：現在のターゲットまで移動します。
+                  /nx move focus [fly] [tol=<m>]：フォーカスターゲットまで移動します。
+                  /nx move stop：現在の移動を停止し、経路をクリアします。
+                  /nx move pause：現在の移動を一時停止します。
+                  /nx move resume：現在の移動を再開します。
+                  fly と tol=<m> は省略可能で順序は問いません。座標は X、Y、Z の順（Y は高さ）で入力し、小数点には半角のピリオドを使用します。
                   """,
         german: """
                 /nx oder /navex: Plugin-Fenster öffnen oder schließen. Beide Befehlsnamen unterstützen alle folgenden Unterbefehle.
-                /nx moveto <X> <Y> <Z>: Zu den angegebenen Weltkoordinaten navigieren.
-                /nx movedir <X> <Y> <Z>: Zur aktuellen Position zuzüglich der angegebenen Versätze entlang der Weltachsen navigieren.
-                /nx movetarget: Zur Position des aktuellen Ziels navigieren.
-                /nx moveflag: Zur Position der Kartenmarkierung navigieren.
-                /nx flyto <X> <Y> <Z>: Im Flug zu den angegebenen Weltkoordinaten navigieren.
-                /nx flydir <X> <Y> <Z>: Im Flug zur aktuellen Position zuzüglich der angegebenen Versätze entlang der Weltachsen navigieren.
-                /nx flytarget: Im Flug zur Position des aktuellen Ziels navigieren.
-                /nx flyflag: Im Flug zur Position der Kartenmarkierung navigieren.
-                Koordinaten und Versätze in der Reihenfolge X, Y, Z angeben; Y ist die Höhe. Einen Punkt als Dezimaltrennzeichen verwenden.
-                /nx stop: Die aktuelle Bewegung stoppen.
-                /nx reload: Navigationsdaten des aktuellen Gebiets neu laden und dabei den Cache verwenden, sofern vorhanden.
-                /nx rebuild: Navigationsdaten des aktuellen Gebiets ohne Cache neu erstellen.
-                /nx aligncamera: Die Ausrichtung der Kamera in Bewegungsrichtung während der Navigation umschalten.
-                /nx aligncamera true|yes|enable: Kameraausrichtung aktivieren; ein Argument auswählen.
-                /nx aligncamera false|no|disable: Kameraausrichtung deaktivieren; ein Argument auswählen.
-                /nx dtr: Den Serverinfo-Eintrag des Plugins ein- oder ausblenden.
+                /nx help: Diese Hilfe im Chat anzeigen.
+                /nx mesh reload: Navigationsdaten des aktuellen Gebiets neu laden und dabei den Cache verwenden, sofern vorhanden.
+                /nx mesh rebuild: Navigationsdaten des aktuellen Gebiets ohne Cache neu erstellen.
+                /nx move <X> <Y> <Z> [fly] [tol=<Meter>]: Zu den angegebenen Weltkoordinaten navigieren.
+                /nx move flag [fly] [tol=<Meter>]: Zur Kartenmarkierung navigieren.
+                /nx move target [fly] [tol=<Meter>]: Zum aktuellen Ziel navigieren.
+                /nx move focus [fly] [tol=<Meter>]: Zum Fokusziel navigieren.
+                /nx move stop: Die aktuelle Bewegung stoppen und den Pfad löschen.
+                /nx move pause: Die aktuelle Bewegung pausieren.
+                /nx move resume: Die aktuelle Bewegung fortsetzen.
+                Sowohl fly als auch tol=<Meter> sind optional und in beliebiger Reihenfolge angebbar. Koordinaten in der Reihenfolge X, Y, Z (Y ist Höhe) mit Punkt als Dezimaltrennzeichen eingeben.
                 """,
         french: """
                 /nx ou /navex : ouvrir ou fermer la fenêtre du plugin. Les deux noms acceptent toutes les sous-commandes suivantes.
-                /nx moveto <X> <Y> <Z> : suivre un chemin vers les coordonnées du monde indiquées.
-                /nx movedir <X> <Y> <Z> : suivre un chemin vers la position actuelle augmentée des décalages indiqués selon les axes du monde.
-                /nx movetarget : suivre un chemin vers la position de la cible actuelle.
-                /nx moveflag : suivre un chemin vers la position du drapeau sur la carte.
-                /nx flyto <X> <Y> <Z> : suivre un itinéraire de vol vers les coordonnées du monde indiquées.
-                /nx flydir <X> <Y> <Z> : suivre un itinéraire de vol vers la position actuelle augmentée des décalages indiqués selon les axes du monde.
-                /nx flytarget : suivre un itinéraire de vol vers la position de la cible actuelle.
-                /nx flyflag : suivre un itinéraire de vol vers la position du drapeau sur la carte.
-                Saisir les coordonnées et décalages dans l’ordre X, Y, Z ; Y représente la hauteur. Utiliser un point comme séparateur décimal.
-                /nx stop : arrêter le déplacement en cours.
-                /nx reload : recharger les données de navigation de la zone actuelle en utilisant le cache s’il est disponible.
-                /nx rebuild : régénérer les données de navigation de la zone actuelle sans utiliser le cache.
-                /nx aligncamera : activer ou désactiver l’orientation de la caméra dans le sens du déplacement pendant la navigation.
-                /nx aligncamera true|yes|enable : activer le suivi de la caméra ; choisir un seul argument.
-                /nx aligncamera false|no|disable : désactiver le suivi de la caméra ; choisir un seul argument.
-                /nx dtr : afficher ou masquer l’entrée du plugin dans les informations serveur.
+                /nx help : afficher cette aide dans le chat.
+                /nx mesh reload : recharger les données de navigation de la zone actuelle en utilisant le cache s’il est disponible.
+                /nx mesh rebuild : régénérer les données de navigation de la zone actuelle sans utiliser le cache.
+                /nx move <X> <Y> <Z> [fly] [tol=<mètres>] : naviguer vers les coordonnées du monde indiquées.
+                /nx move flag [fly] [tol=<mètres>] : naviguer vers le drapeau sur la carte.
+                /nx move target [fly] [tol=<mètres>] : naviguer vers la cible actuelle.
+                /nx move focus [fly] [tol=<mètres>] : naviguer vers la cible focalisée.
+                /nx move stop : arrêter le déplacement en cours et effacer le chemin.
+                /nx move pause : mettre en pause le déplacement en cours.
+                /nx move resume : reprendre le déplacement en cours.
+                Les options fly et tol=<mètres> sont facultatives et indépendantes de l’ordre. Saisir les coordonnées dans l’ordre X, Y, Z (Y est la hauteur) avec un point comme séparateur décimal.
                 """,
         chineseTraditional: """
                             /nx 或 /navex：開啟或關閉外掛視窗；以下子命令均支援這兩個命令名稱。
-                            /nx moveto <X> <Y> <Z>：尋路移動到指定世界座標。
-                            /nx movedir <X> <Y> <Z>：以目前位置為起點，沿世界座標軸偏移指定距離後尋路移動。
-                            /nx movetarget：尋路移動到目前目標的位置。
-                            /nx moveflag：尋路移動到地圖旗標的位置。
-                            /nx flyto <X> <Y> <Z>：飛行尋路到指定世界座標。
-                            /nx flydir <X> <Y> <Z>：以目前位置為起點，沿世界座標軸偏移指定距離後飛行尋路。
-                            /nx flytarget：飛行尋路到目前目標的位置。
-                            /nx flyflag：飛行尋路到地圖旗標的位置。
-                            座標和偏移量均按 X、Y、Z 順序填寫，Y 表示高度；小數使用半形句點。
-                            /nx stop：停止目前移動。
-                            /nx reload：重新載入目前區域的導航資料，優先使用快取。
-                            /nx rebuild：重新建置目前區域的導航資料，不使用快取。
-                            /nx aligncamera：切換鏡頭跟隨尋路移動方向的開關。
-                            /nx aligncamera true|yes|enable：啟用鏡頭跟隨；任選一個參數。
-                            /nx aligncamera false|no|disable：停用鏡頭跟隨；任選一個參數。
-                            /nx dtr：顯示或隱藏外掛的「基本資訊」項目。
+                            /nx help：在聊天欄顯示此說明資訊。
+                            /nx mesh reload：重新載入目前區域的導航資料，優先使用快取。
+                            /nx mesh rebuild：重新建置目前區域的導航資料，不使用快取。
+                            /nx move <X> <Y> <Z> [fly] [tol=<公尺>]：尋路移動到指定世界座標。
+                            /nx move flag [fly] [tol=<公尺>]：尋路移動到地圖旗標。
+                            /nx move target [fly] [tol=<公尺>]：尋路移動到目前目標。
+                            /nx move focus [fly] [tol=<公尺>]：尋路移動到焦點目標。
+                            /nx move stop：停止目前移動並清除路徑。
+                            /nx move pause：暫停目前移動。
+                            /nx move resume：恢復目前移動。
+                            選項 fly 與 tol=<公尺> 均可省略且順序無關；座標按 X、Y、Z 順序填寫（Y 為高度），小數使用半形句點。
                             """,
         korean: """
                 /nx 또는 /navex: 플러그인 창을 열거나 닫습니다. 아래 하위 명령은 두 명령 이름 모두에서 사용할 수 있습니다.
-                /nx moveto <X> <Y> <Z>: 지정한 월드 좌표까지 경로를 따라 이동합니다.
-                /nx movedir <X> <Y> <Z>: 현재 위치에 월드 좌표축 기준 이동량을 더한 지점까지 경로를 따라 이동합니다.
-                /nx movetarget: 현재 대상의 위치까지 경로를 따라 이동합니다.
-                /nx moveflag: 지도 깃발의 위치까지 경로를 따라 이동합니다.
-                /nx flyto <X> <Y> <Z>: 지정한 월드 좌표까지 비행 경로를 따라 이동합니다.
-                /nx flydir <X> <Y> <Z>: 현재 위치에 월드 좌표축 기준 이동량을 더한 지점까지 비행 경로를 따라 이동합니다.
-                /nx flytarget: 현재 대상의 위치까지 비행 경로를 따라 이동합니다.
-                /nx flyflag: 지도 깃발의 위치까지 비행 경로를 따라 이동합니다.
-                좌표와 이동량은 X, Y, Z 순서로 입력하며 Y는 높이입니다. 소수점은 마침표를 사용합니다.
-                /nx stop: 현재 이동을 중지합니다.
-                /nx reload: 현재 지역의 탐색 데이터를 다시 로드하며, 캐시가 있으면 사용합니다.
-                /nx rebuild: 캐시를 사용하지 않고 현재 지역의 탐색 데이터를 다시 생성합니다.
-                /nx aligncamera: 경로 이동 방향으로 카메라를 회전하는 기능을 전환합니다.
-                /nx aligncamera true|yes|enable: 카메라 따라가기를 켭니다. 인수 중 하나를 선택합니다.
-                /nx aligncamera false|no|disable: 카메라 따라가기를 끕니다. 인수 중 하나를 선택합니다.
-                /nx dtr: 서버 정보에 있는 플러그인 항목을 표시하거나 숨깁니다.
+                /nx help: 이 도움말을 채팅창에 표시합니다.
+                /nx mesh reload: 현재 지역의 탐색 데이터를 다시 로드하며, 캐시가 있으면 사용합니다.
+                /nx mesh rebuild: 캐시를 사용하지 않고 현재 지역의 탐색 데이터를 다시 생성합니다.
+                /nx move <X> <Y> <Z> [fly] [tol=<미터>]: 지정한 월드 좌표까지 이동합니다.
+                /nx move flag [fly] [tol=<미터>]: 지도 깃발까지 이동합니다.
+                /nx move target [fly] [tol=<미터>]: 현재 대상까지 이동합니다.
+                /nx move focus [fly] [tol=<미터>]: 주시 대상까지 이동합니다.
+                /nx move stop: 현재 이동을 중지하고 경로를 비웁니다.
+                /nx move pause: 현재 이동을 일시 중지합니다.
+                /nx move resume: 현재 이동을 재개합니다.
+                fly 와 tol=<미터> 는 생략할 수 있으며 순서는 상관없습니다. 좌표는 X, Y, Z 순서(Y는 높이)로 입력하고 소수점은 마침표를 사용합니다.
                 """
+    );
+
+    public string CommandUnknown => Select
+    (
+        chineseSimplified: "未知命令，输入 /nx help 查看可用用法。",
+        english: "Unknown command. Use /nx help to view available commands.",
+        japanese: "不明なコマンドです。/nx help で使い方を確認してください。",
+        german: "Unbekannter Befehl. Nutze /nx help für verfügbare Befehle.",
+        french: "Commande inconnue. Utilisez /nx help pour afficher les commandes disponibles.",
+        chineseTraditional: "未知命令，輸入 /nx help 查看可用用法。",
+        korean: "알 수 없는 명령입니다. /nx help 로 사용법을 확인하세요."
+    );
+
+    public string CommandInvalidArguments => Select
+    (
+        chineseSimplified: "参数格式无效，输入 /nx help 查看可用用法。",
+        english: "Invalid arguments. Use /nx help to view available commands.",
+        japanese: "引数の形式が正しくありません。/nx help で使い方を確認してください。",
+        german: "Ungültige Argumente. Nutze /nx help für verfügbare Befehle.",
+        french: "Arguments invalides. Utilisez /nx help pour afficher les commandes disponibles.",
+        chineseTraditional: "參數格式無效，輸入 /nx help 查看可用用法。",
+        korean: "인수 형식이 올바르지 않습니다. /nx help 로 사용법을 확인하세요."
+    );
+
+    public string CommandNoTarget => Select
+    (
+        chineseSimplified: "当前没有选中目标。",
+        english: "No target is currently selected.",
+        japanese: "現在ターゲットが選択されていません。",
+        german: "Derzeit ist kein Ziel ausgewählt.",
+        french: "Aucune cible n’est actuellement sélectionnée.",
+        chineseTraditional: "目前沒有選取目標。",
+        korean: "현재 선택한 대상이 없습니다."
+    );
+
+    public string CommandNoFocusTarget => Select
+    (
+        chineseSimplified: "当前没有设置焦点目标。",
+        english: "No focus target is currently set.",
+        japanese: "現在フォーカスターゲットが設定されていません。",
+        german: "Derzeit ist kein Fokusziel festgelegt.",
+        french: "Aucune cible focalisée n’est actuellement définie.",
+        chineseTraditional: "目前沒有設定焦點目標。",
+        korean: "현재 설정된 주시 대상이 없습니다."
+    );
+
+    public string CommandNoFlag => Select
+    (
+        chineseSimplified: "当前没有设置地图旗标。",
+        english: "No map flag is currently set.",
+        japanese: "現在地図のフラッグが設定されていません。",
+        german: "Derzeit ist keine Kartenmarkierung gesetzt.",
+        french: "Aucun drapeau n’est actuellement placé sur la carte.",
+        chineseTraditional: "目前沒有設定地圖旗標。",
+        korean: "현재 설정된 지도 깃발이 없습니다."
+    );
+
+    public string CommandNavmeshNotReady => Select
+    (
+        chineseSimplified: "当前区域的导航数据尚未就绪。",
+        english: "Navigation data for the current zone is not ready.",
+        japanese: "現在のエリアのナビゲーションデータが準備できていません。",
+        german: "Die Navigationsdaten für das aktuelle Gebiet sind noch nicht bereit.",
+        french: "Les données de navigation de la zone actuelle ne sont pas prêtes.",
+        chineseTraditional: "目前區域的導航資料尚未就緒。",
+        korean: "현재 지역의 탐색 데이터가 아직 준비되지 않았습니다."
     );
 
     public string Ready => Select

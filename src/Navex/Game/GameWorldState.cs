@@ -35,6 +35,8 @@ public sealed class GameWorldState
 
     public IGameObject? Target => targetManager.Target;
 
+    public IGameObject? FocusTarget => targetManager.FocusTarget;
+
     public unsafe Vector3 ReferencePosition
     {
         get
