@@ -18,11 +18,7 @@ internal sealed class WaypointOverlayRenderer
         if (!configStore.Current.ShowWaypoints)
             return;
 
-        var player = worldState.LocalPlayer;
-        if (player == null)
-            return;
-
-        var from  = player.Position;
+        var from  = worldState.ReferencePosition;
         var color = 0xff00ff00;
 
         foreach (var to in movementExecutor.Waypoints)

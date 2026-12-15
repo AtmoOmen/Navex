@@ -88,14 +88,13 @@ public unsafe partial class DebugGameCollision
 
         var renderer = GetDynamicMeshes();
         var world    = instance.WorldTransform.ToGame();
-        var player   = _dd.WorldState.LocalPlayer?.Position;
+        var player   = _dd.WorldState.ReferencePosition;
 
         foreach (var part in mesh.PartSpan)
         {
             if (part.Primitives.Count == 0 ||
-                (player.HasValue &&
-                 !IsLocalBoundsWithinRenderDistance
-                     (ref world, part.LocalBounds.Min, part.LocalBounds.Max, player.Value, _renderHorizontalDistance, _renderVerticalDistance)))
+                !IsLocalBoundsWithinRenderDistance
+                    (ref world, part.LocalBounds.Min, part.LocalBounds.Max, player, _renderHorizontalDistance, _renderVerticalDistance))
                 continue;
 
             if (!CanAddDynamicMesh(renderer, part.Vertices.Count, part.Primitives.Count, 1))

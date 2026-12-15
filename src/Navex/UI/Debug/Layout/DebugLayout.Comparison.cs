@@ -283,7 +283,7 @@ public unsafe partial class DebugLayout
                     if (inst.Instance != null)
                     {
                         var trans = inst.Instance->GetTranslationImpl();
-                        _dd.DrawWorldLine(_dd.WorldState.LocalPlayer?.Position ?? default, *trans, 0xFFFF00FF);
+                        _dd.DrawWorldLine(_dd.WorldState.ReferencePosition, *trans, 0xFFFF00FF);
                     }
                 }
                 else _coll.VisualizeCollider(inst.Collider, default, default);

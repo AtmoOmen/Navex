@@ -43,16 +43,16 @@ public unsafe partial class DebugGameCollision : IDisposable
     private const float DefaultCollisionRenderVerticalDistance   = 10f;
 
     private readonly PluginConfigStore _configStore;
-    private          UITree       _tree = new();
-    private          DebugDrawer  _dd;
-    private          BitMask      _shownLayers = new(1);
-    private          BitMask      _materialMask;
-    private          BitMask      _materialId;
-    private          bool         _showZeroLayer = true;
-    private          bool         _showOnlyFlagRaycast;
-    private          bool         _showOnlyFlagVisit;
-    private          float        _renderHorizontalDistance = DefaultCollisionRenderHorizontalDistance;
-    private          float        _renderVerticalDistance   = DefaultCollisionRenderVerticalDistance;
+    private          UITree            _tree = new();
+    private          DebugDrawer       _dd;
+    private          BitMask           _shownLayers = new(1);
+    private          BitMask           _materialMask;
+    private          BitMask           _materialId;
+    private          bool              _showZeroLayer = true;
+    private          bool              _showOnlyFlagRaycast;
+    private          bool              _showOnlyFlagVisit;
+    private          float             _renderHorizontalDistance = DefaultCollisionRenderHorizontalDistance;
+    private          float             _renderVerticalDistance   = DefaultCollisionRenderVerticalDistance;
 
     private HashSet<nint> _streamedMeshes = [];
     private BitMask       _availableLayers;
@@ -500,7 +500,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         if (n.SelectedOrHovered)
         {
             VisualizeColliderMeshPCBNode
-                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatId, _materialId, _materialMask, _dd.WorldState.LocalPlayer?.Position);
+                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatId, _materialId, _materialMask, _dd.WorldState.ReferencePosition);
         }
 
         if (!n.Opened)
@@ -640,9 +640,13 @@ public unsafe partial class DebugGameCollision : IDisposable
 
         var abs = MathF.Abs(f);
         if (MathF.Abs(MathF.PI - abs) < 0.1f)
-            return f < 0 ? "-pi" : "pi";
+            return f < 0 ?
+                       "-pi" :
+                       "pi";
         if (MathF.Abs((MathF.PI * 0.5f) - abs) < 0.1f)
-            return f < 0 ? "-hpi" : "hpi";
+            return f < 0 ?
+                       "-hpi" :
+                       "hpi";
 
         return f.ToString("0.###f", CultureInfo.InvariantCulture);
     }

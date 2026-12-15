@@ -35,7 +35,7 @@ public abstract class DebugRecast : IDisposable
         float       cellHeight
     )
     {
-        var playerPos = dd.WorldState.LocalPlayer?.Position ?? default;
+        var playerPos = dd.WorldState.ReferencePosition;
         _tree.LeafNode($"边界：[{bbMin}] - [{bbMax}]");
         _tree.LeafNode($"单元格大小：{cellSize}x{cellHeight}");
         _tree.LeafNode

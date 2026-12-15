@@ -93,24 +93,20 @@ public class DebugVoxelMap : IDisposable
             return;
 
         EnsureTileStatsInitialized();
-        var player = _dd.WorldState.LocalPlayer;
+        var playerPosition = _dd.WorldState.ReferencePosition;
+        var playerVoxel    = _vm.FindLeafVoxel(playerPosition);
+        if (_tree.LeafNode($"玩家原始叶体素：{playerVoxel.voxel:X} (是否为空={playerVoxel.empty})").SelectedOrHovered &&
+            playerVoxel.voxel != VoxelMap.INVALID_VOXEL)
+            VisualizeVoxel(playerVoxel.voxel);
 
-        if (player != null)
+        if (_navQuery != null)
         {
-            var playerPosition = player.Position;
-            var playerVoxel    = _vm.FindLeafVoxel(playerPosition);
-            if (_tree.LeafNode($"玩家原始叶体素：{playerVoxel.voxel:X} (是否为空={playerVoxel.empty})").SelectedOrHovered && playerVoxel.voxel != VoxelMap.INVALID_VOXEL)
-                VisualizeVoxel(playerVoxel.voxel);
-
-            if (_navQuery != null)
-            {
-                var resolved = _navQuery.FindNearestVolumeVoxelSurfaceAware(playerPosition);
-                if (_tree.LeafNode
-                             ($"玩家飞行定位体素：{resolved.Voxel:X} (地表锚定={resolved.UsedSurfaceAnchor}，搜索点={resolved.SearchPoint:f3}，安全点={resolved.SafePoint:f3})")
-                         .SelectedOrHovered &&
-                    resolved.Voxel != VoxelMap.INVALID_VOXEL)
-                    VisualizeVoxel(resolved.Voxel);
-            }
+            var resolved = _navQuery.FindNearestVolumeVoxelSurfaceAware(playerPosition);
+            if (_tree.LeafNode
+                         ($"玩家飞行定位体素：{resolved.Voxel:X} (地表锚定={resolved.UsedSurfaceAnchor}，搜索点={resolved.SearchPoint:f3}，安全点={resolved.SafePoint:f3})")
+                     .SelectedOrHovered &&
+                resolved.Voxel != VoxelMap.INVALID_VOXEL)
+                VisualizeVoxel(resolved.Voxel);
         }
 
         ImGui.SetNextItemWidth(220 * ImGui.GetIO().FontGlobalScale);
@@ -308,7 +304,7 @@ public class DebugVoxelMap : IDisposable
 
     private void VisualizeRootTile()
     {
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.ReferencePosition;
         var l0Desc         = _vm.Levels[0];
 
         for (var i = 0; i < l0Desc.NumCellsTotal; ++i)
@@ -318,8 +314,7 @@ public class DebugVoxelMap : IDisposable
                 continue;
 
             var bounds = _vm.CalculateL0Bounds(l0Desc.IndexToVoxel((ushort)i));
-            if (playerPosition != null &&
-                !IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
+            if (!IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition, _renderHorizontalDistance, _renderVerticalDistance))
                 continue;
 
             if (cell == VoxelMap.CELL_SOLID)
@@ -336,9 +331,8 @@ public class DebugVoxelMap : IDisposable
         Vector3 boundsMax
     )
     {
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
-        if (playerPosition != null &&
-            !IsBoundsWithinRenderDistance(boundsMin, boundsMax, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
+        var playerPosition = _dd.WorldState.ReferencePosition;
+        if (!IsBoundsWithinRenderDistance(boundsMin, boundsMax, playerPosition, _renderHorizontalDistance, _renderVerticalDistance))
             return;
 
         var l1Desc = _vm.Levels[1];
@@ -351,8 +345,7 @@ public class DebugVoxelMap : IDisposable
 
             var v      = l1Desc.IndexToVoxel((ushort)i);
             var bounds = _vm.CalculateL1Bounds(boundsMin, v.x, v.y, v.z);
-            if (playerPosition != null &&
-                !IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
+            if (!IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition, _renderHorizontalDistance, _renderVerticalDistance))
                 continue;
 
             if (cell == VoxelMap.CELL_SOLID)
@@ -369,9 +362,8 @@ public class DebugVoxelMap : IDisposable
         Vector3 boundsMax
     )
     {
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
-        if (playerPosition != null &&
-            !IsBoundsWithinRenderDistance(boundsMin, boundsMax, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
+        var playerPosition = _dd.WorldState.ReferencePosition;
+        if (!IsBoundsWithinRenderDistance(boundsMin, boundsMax, playerPosition, _renderHorizontalDistance, _renderVerticalDistance))
             return;
 
         var l2Desc = _vm.Levels[2];
@@ -383,8 +375,7 @@ public class DebugVoxelMap : IDisposable
 
             var v      = l2Desc.IndexToVoxel((ushort)i);
             var bounds = _vm.CalculateL2Bounds(boundsMin, v.x, v.y, v.z);
-            if (playerPosition == null ||
-                IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
+            if (IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition, _renderHorizontalDistance, _renderVerticalDistance))
                 VisualizeCell(bounds, 0xff0080ff);
         }
     }
@@ -400,7 +391,7 @@ public class DebugVoxelMap : IDisposable
 
         var effectiveMode         = ResolveEffectiveQueryVisualizationMode(ns.Length);
         var renderBudget          = Math.Clamp(_queryRenderBudget, 100, 50000);
-        var playerPosition        = _dd.WorldState.LocalPlayer?.Position;
+        var playerPosition        = _dd.WorldState.ReferencePosition;
         var maxHorizontalDistance = _queryRenderHorizontalDistance;
         var maxVerticalDistance   = _queryRenderVerticalDistance;
 
@@ -413,8 +404,7 @@ public class DebugVoxelMap : IDisposable
             {
                 ref var node   = ref ns[i];
                 var     bounds = _vm.VoxelBounds(node.Voxel, 0);
-                if (playerPosition != null &&
-                    !IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition.Value, maxHorizontalDistance, maxVerticalDistance))
+                if (!IsBoundsWithinRenderDistance(bounds.min, bounds.max, playerPosition, maxHorizontalDistance, maxVerticalDistance))
                     continue;
 
                 VisualizeCell
@@ -444,7 +434,7 @@ public class DebugVoxelMap : IDisposable
         {
             if (renderedBuckets >= renderBudget)
                 break;
-            if (playerPosition != null && !IsBoundsWithinRenderDistance(bucket.Min, bucket.Max, playerPosition.Value, maxHorizontalDistance, maxVerticalDistance))
+            if (!IsBoundsWithinRenderDistance(bucket.Min, bucket.Max, playerPosition, maxHorizontalDistance, maxVerticalDistance))
                 continue;
 
             var color = QueryBucketColor(bucket.Count, _queryBucketsMaxCount, bucket.ClosedCount);

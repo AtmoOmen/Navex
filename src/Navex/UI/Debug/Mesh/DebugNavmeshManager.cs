@@ -9,7 +9,6 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Navex.Core.Build;
 using Navex.Core.Build.Flight;
 using Navex.Core.Extensions;
-using Navex.Core.Navigation.Enums;
 using Navex.Core.Navigation.Models;
 using Navex.Core.Navigation.Planning;
 using Navex.Hosting;
@@ -78,14 +77,14 @@ internal class DebugNavmeshManager : IDisposable
         AsyncMoveRequest        move
     )
     {
-        this.dd                =  dd;
-        this.navmeshState      =  navmeshState;
-        this.loadPipeline      =  loadPipeline;
-        this.pathfinding       =  pathfinding;
-        this.floodFill         =  floodFill;
-        this.navigationLogger  =  navigationLogger;
-        this.movementExecutor  =  movementExecutor;
-        asyncMove              =  move;
+        this.dd                   =  dd;
+        this.navmeshState         =  navmeshState;
+        this.loadPipeline         =  loadPipeline;
+        this.pathfinding          =  pathfinding;
+        this.floodFill            =  floodFill;
+        this.navigationLogger     =  navigationLogger;
+        this.movementExecutor     =  movementExecutor;
+        asyncMove                 =  move;
         this.navmeshState.Changed += OnNavmeshChanged;
     }
 
@@ -147,20 +146,17 @@ internal class DebugNavmeshManager : IDisposable
 
             ImGui.TextUnformatted($"目标位置: {target}");
 
-            var player = dd.WorldState.LocalPlayer;
-
-            using (ImRaii.Disabled(player == null))
-            {
-                if (ImGui.Button("当前位置"))
-                    target = player?.Position ?? default;
-            }
+            if (ImGui.Button("当前位置"))
+                target = dd.WorldState.ReferencePosition;
 
             ImGui.SameLine();
 
-            using (ImRaii.Disabled(player?.TargetObject == null))
+            var selectedTarget = dd.WorldState.Target;
+
+            using (ImRaii.Disabled(selectedTarget == null))
             {
                 if (ImGui.Button("目标位置"))
-                    target = player?.TargetObject?.Position ?? default;
+                    target = selectedTarget?.Position ?? default;
             }
 
             unsafe
@@ -188,18 +184,20 @@ internal class DebugNavmeshManager : IDisposable
                     asyncMove.Stop();
             }
 
-            using (ImRaii.Disabled(player == null || target == Vector3.Zero || renderPathTask != null))
+            var playerPosition = dd.WorldState.ReferencePosition;
+
+            using (ImRaii.Disabled(target == Vector3.Zero || renderPathTask != null))
             {
                 if (ImGui.Button("发起寻路(渲染)"))
-                    StartRenderedPathQuery(player!.Position, target, false, false);
+                    StartRenderedPathQuery(playerPosition, target, false, false);
 
                 ImGui.SameLine();
                 if (ImGui.Button("发起直线路径(渲染)"))
-                    StartRenderedPathQuery(player!.Position, target, false, true);
+                    StartRenderedPathQuery(playerPosition, target, false, true);
 
                 ImGui.SameLine();
                 if (ImGui.Button("发起空间寻路(渲染)"))
-                    StartRenderedPathQuery(player!.Position, target, true, false);
+                    StartRenderedPathQuery(playerPosition, target, true, false);
             }
 
             ImGui.SameLine();
@@ -216,30 +214,27 @@ internal class DebugNavmeshManager : IDisposable
             ImGui.NewLine();
 
             if (ImGui.Button("导出位图 (玩家中心)"))
-                ExportBitmap(player?.Position ?? default);
+                ExportBitmap(playerPosition);
 
-            if (player != null)
+            if (floodFill.IsLoaded)
             {
-                if (floodFill.IsLoaded)
-                {
-                    ImGui.SameLine();
-
-                    using (ImRaii.Disabled(recordSeedTask is { IsCompleted: false }))
-                    {
-                        if (ImGui.Button("记录种子点"))
-                            recordSeedTask = RecordSeedPointAsync(dd.WorldState.CurrentTerritoryID, player.Position);
-                    }
-                }
-
                 ImGui.SameLine();
-                if (ImGui.Button("复制玩家连通区域"))
-                    CopyReachablePolygons(player.Position);
 
-                DrawPosition("玩家", player.Position);
-                var floor = navmeshState.Planner.FindPointOnFloor(player.Position);
-                if (floor != null)
-                    DrawPosition("地面", floor.Value);
+                using (ImRaii.Disabled(recordSeedTask is { IsCompleted: false }))
+                {
+                    if (ImGui.Button("记录种子点"))
+                        recordSeedTask = RecordSeedPointAsync(dd.WorldState.CurrentTerritoryID, playerPosition);
+                }
             }
+
+            ImGui.SameLine();
+            if (ImGui.Button("复制玩家连通区域"))
+                CopyReachablePolygons(playerPosition);
+
+            DrawPosition("玩家", playerPosition);
+            var floor = navmeshState.Planner.FindPointOnFloor(playerPosition);
+            if (floor != null)
+                DrawPosition("地面", floor.Value);
 
             if (target != Vector3.Zero)
                 DrawPosition("目标", target);

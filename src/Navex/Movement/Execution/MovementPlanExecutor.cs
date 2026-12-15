@@ -190,7 +190,7 @@ internal sealed class MovementPlanExecutor : IDisposable
         activeSegmentIndex         = 0;
         segmentWaypointIndices     = new int[plan.Segments.Count];
         activeDestinationTolerance = plan.DestinationTolerance;
-        previousPosition           = worldState.LocalPlayer?.Position;
+        previousPosition           = worldState.ReferencePosition;
         unstuck.Reset();
         EnterCurrentSegment(previousPosition);
     }
@@ -218,10 +218,10 @@ internal sealed class MovementPlanExecutor : IDisposable
                                                destTolerance :
                                                tolerance ?? configStore.Current.PathTolerance;
         var segments       = new List<MovementSegment>();
-        var playerPosition = worldState.LocalPlayer?.Position;
+        var playerPosition = worldState.ReferencePosition;
         var normalizedWaypoints = requestedMode == NavigationMode.Flight &&
                                   !IsAirborne ?
-                                      FlightWaypointNormalizer.NormalizeForTakeoff(waypoints, playerPosition ?? waypoints[0]) :
+                                      FlightWaypointNormalizer.NormalizeForTakeoff(waypoints, playerPosition) :
                                       [.. waypoints];
 
         if (requestedMode == NavigationMode.Flight &&
@@ -246,7 +246,7 @@ internal sealed class MovementPlanExecutor : IDisposable
                     Kind                = NavigationSegmentKind.FlightTraverse,
                     NavigationMode      = NavigationMode.Flight,
                     CompletionTolerance = 0,
-                    StartPosition       = playerPosition ?? normalizedWaypoints[0],
+                    StartPosition       = playerPosition,
                     Waypoints           = normalizedWaypoints
                 } :
                 new MovementSegment
@@ -254,7 +254,7 @@ internal sealed class MovementPlanExecutor : IDisposable
                     Kind                = NavigationSegmentKind.GroundTraverse,
                     NavigationMode      = NavigationMode.Ground,
                     CompletionTolerance = 0,
-                    StartPosition       = playerPosition ?? normalizedWaypoints[0],
+                    StartPosition       = playerPosition,
                     Waypoints           = normalizedWaypoints
                 }
         );
@@ -466,8 +466,7 @@ internal sealed class MovementPlanExecutor : IDisposable
         movement.DesiredFacing     = default;
         camera.Enabled             = false;
         camera.SpeedH              = camera.SpeedV = default;
-        if (worldState.LocalPlayer is { } player)
-            movement.DesiredPosition = player.Position;
+        movement.DesiredPosition   = worldState.ReferencePosition;
     }
 
     private void Fail

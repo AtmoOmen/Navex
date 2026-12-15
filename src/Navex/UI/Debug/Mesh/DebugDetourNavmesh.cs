@@ -323,7 +323,7 @@ public class DebugDetourNavmesh
                 false
             );
             using var builder = perTile.VisuDetail.Map(dd.RenderContext);
-            
+
             // instances differ only by color
             builder.AddInstance(new(Matrix4x3.Identity, IntColor(tileIndex, 0.75f)));
             builder.AddInstance(new(Matrix4x3.Identity, _colAreaNull));
@@ -378,7 +378,7 @@ public class DebugDetourNavmesh
 
     private void VisualizeWithClosedList()
     {
-        var playerPosition        = dd.WorldState.LocalPlayer?.Position;
+        var playerPosition        = dd.WorldState.ReferencePosition;
         var maxHorizontalDistance = _closedListRenderHorizontalDistance;
         var maxVerticalDistance   = _closedListRenderVerticalDistance;
 
@@ -449,8 +449,8 @@ public class DebugDetourNavmesh
             // triangles
             var polyRef = EncodePolyId(tile.salt, tile.index, poly.index);
             var instance = query != null && query.IsInClosedList(polyRef) ? InstanceID.ClosedList :
-                           !colorByArea                                     ? InstanceID.Tile :
-                                                                              InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
+                           !colorByArea                                   ? InstanceID.Tile :
+                                                                            InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
             var mesh = visu.Meshes[poly.index] with { FirstInstance = (int)instance };
             visu.DrawManual(dd.RenderContext, mesh);
 
@@ -570,8 +570,8 @@ public class DebugDetourNavmesh
         // triangles
         var polyRef = EncodePolyId(tile.salt, tile.index, poly.index);
         var instance = query != null && query.IsInClosedList(polyRef) ? InstanceID.ClosedList :
-                       !colorByArea                                     ? InstanceID.Tile :
-                                                                          InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
+                       !colorByArea                                   ? InstanceID.Tile :
+                                                                        InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
         var mesh = visu.Meshes[poly.index] with { FirstInstance = (int)instance };
         visu.DrawManual(dd.RenderContext, mesh);
 

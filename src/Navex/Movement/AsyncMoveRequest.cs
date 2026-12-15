@@ -346,19 +346,13 @@ internal sealed class AsyncMoveRequest : IDisposable
         PendingMoveRequest request
     )
     {
-        if (worldState.LocalPlayer is not { } player)
-        {
-            log.Warning("[自动防卡] 重新算路失败，且当前不存在本地玩家，无法继续执行随机位移");
-            return;
-        }
-
         if (navmeshState.Planner is not { } planner)
         {
             log.Warning("[自动防卡] 重新算路失败，且导航查询不可用，无法继续执行随机位移");
             return;
         }
 
-        if (!MovementUnstuckController.TryResolveRecoveryTarget(planner, player.Position, request.Fly, out var recoveryTarget))
+        if (!MovementUnstuckController.TryResolveRecoveryTarget(planner, worldState.ReferencePosition, request.Fly, out var recoveryTarget))
         {
             log.Warning("[自动防卡] 重新算路失败，且未找到新的随机位移目标点");
             return;

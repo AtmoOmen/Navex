@@ -156,16 +156,13 @@ internal sealed class DraftInspector
                         }
                     );
 
-                if (worldState.LocalPlayer is { } player)
-                {
-                    ImGui.SameLine();
+                ImGui.SameLine();
 
-                    if (ImGui.SmallButton("当前位置"))
-                    {
-                        document.Edit();
-                        value = player.Position;
-                        field.SetValue(target, value);
-                    }
+                if (ImGui.SmallButton("当前位置"))
+                {
+                    document.Edit();
+                    value = worldState.ReferencePosition;
+                    field.SetValue(target, value);
                 }
             }
 

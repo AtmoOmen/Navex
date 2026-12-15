@@ -10,18 +10,11 @@ namespace Navex.UI.Debug.Collision;
 
 public unsafe partial class DebugGameCollision
 {
-    public bool HasRenderDistanceReferencePosition =>
-        _dd.WorldState.LocalPlayer != null;
-
     public bool IsBoundsWithinEditorRenderDistance
     (
         AABB bounds
-    )
-    {
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
-        return playerPosition == null ||
-               IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance);
-    }
+    ) =>
+        IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, _dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
 
     public bool IsSegmentWithinEditorRenderDistance
     (
@@ -29,12 +22,8 @@ public unsafe partial class DebugGameCollision
         Vector3 end
     )
     {
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
-        if (playerPosition == null)
-            return true;
-
         var bounds = new AABB { Min = Vector3.Min(start, end), Max = Vector3.Max(start, end) };
-        return IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance);
+        return IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, _dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
     }
 
     public float GetHorizontalDistanceToBounds
@@ -42,14 +31,11 @@ public unsafe partial class DebugGameCollision
         AABB bounds
     )
     {
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
-        if (playerPosition == null)
-            return 0f;
-
-        var closestX = Math.Clamp(playerPosition.Value.X, bounds.Min.X, bounds.Max.X);
-        var closestZ = Math.Clamp(playerPosition.Value.Z, bounds.Min.Z, bounds.Max.Z);
-        var dx       = playerPosition.Value.X - closestX;
-        var dz       = playerPosition.Value.Z - closestZ;
+        var playerPosition = _dd.WorldState.ReferencePosition;
+        var closestX       = Math.Clamp(playerPosition.X, bounds.Min.X, bounds.Max.X);
+        var closestZ       = Math.Clamp(playerPosition.Z, bounds.Min.Z, bounds.Max.Z);
+        var dx             = playerPosition.X - closestX;
+        var dz             = playerPosition.Z - closestZ;
         return MathF.Sqrt((dx * dx)           + (dz * dz));
     }
 
@@ -64,7 +50,7 @@ public unsafe partial class DebugGameCollision
         if (coll == null)
             return;
 
-        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.ReferencePosition;
         if (!ShouldVisualizeCollider(coll, playerPosition))
             return;
 
@@ -141,7 +127,7 @@ public unsafe partial class DebugGameCollision
 
         Vector3 trans;
         coll->GetTranslation(&trans);
-        _dd.DrawWorldLine(_dd.WorldState.LocalPlayer?.Position ?? default, trans, 0xFFFF00FF);
+        _dd.DrawWorldLine(_dd.WorldState.ReferencePosition, trans, 0xFFFF00FF);
     }
 
     private void VisualizeColliderMesh
@@ -290,8 +276,7 @@ public unsafe partial class DebugGameCollision
     )
     {
         _dd.DrawWorldSphere(worldPos, 0.1f, color);
-        if (_dd.WorldState.LocalPlayer is { } p)
-            _dd.DrawWorldLine(p.Position, worldPos, color);
+        _dd.DrawWorldLine(_dd.WorldState.ReferencePosition, worldPos, color);
     }
 
     private void VisualizeTriangle

@@ -296,7 +296,7 @@ internal sealed partial class CustomizationEditorView
             world.Cancel();
             search         = "";
             focusSelection = true;
-            var position = worldState.LocalPlayer?.Position ?? default;
+            var position = worldState.ReferencePosition;
 
             switch (active.Items)
             {
@@ -490,18 +490,18 @@ internal sealed partial class CustomizationEditorView
         ImGui.Separator();
         ImGui.TextColored(Accent, "导航预览");
         ImGui.TextWrapped("构建仅生成独立预览。应用会替换当前区域的导航网格，重载区域或重新进入后恢复插件定制。");
-        var unavailable = builder.Running ||
-                          loadPipeline.LoadTaskProgress >= 0 ||
-                          pathfinding.PathfindInProgress ||
+        var unavailable = builder.Running                      ||
+                          loadPipeline.LoadTaskProgress >= 0   ||
+                          pathfinding.PathfindInProgress       ||
                           navmeshState.CurrentKey != layoutKey ||
-                          navmeshState.Navmesh == null;
+                          navmeshState.Navmesh    == null;
         if (unavailable)
             ImGui.TextWrapped("应用和恢复需要当前区域已加载导航网格，且没有正在进行的构建或寻路任务。");
 
         ImGui.BeginDisabled
         (
-            unavailable ||
-            preview == null ||
+            unavailable             ||
+            preview         == null ||
             previewRevision != active.Revision
         );
 

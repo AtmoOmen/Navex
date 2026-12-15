@@ -56,19 +56,19 @@ internal sealed class SceneBrowser
 
     public bool Pick(Ray ray, DebugGameCollision collision, DebugDrawer drawer, bool clicked)
     {
-        var         player   = worldState.LocalPlayer?.Position;
+        var         player   = worldState.ReferencePosition;
         var         distance = collision.EditorRenderDistance;
         const float MARGIN   = 5;
 
-        if (range                                                                           != distance        ||
-            center.HasValue                                                                 != player.HasValue ||
-            Vector3.DistanceSquared(center.GetValueOrDefault(), player.GetValueOrDefault()) > MARGIN * MARGIN)
+        if (range != distance ||
+            !center.HasValue  ||
+            Vector3.DistanceSquared(center.Value, player) > MARGIN * MARGIN)
         {
             center = player;
             range  = distance;
             nearby.Clear();
             var extent = new Vector3(range.X, range.Y, range.X) + new Vector3(MARGIN);
-            var region = new BoundingBox((center.GetValueOrDefault() - extent).AsPoint(), (center.GetValueOrDefault() + extent).AsPoint());
+            var region = new BoundingBox((player - extent).AsPoint(), (player + extent).AsPoint());
 
             foreach (var (meshKey, mesh) in scene.Meshes)
             {
@@ -76,8 +76,7 @@ internal sealed class SceneBrowser
                 {
                     var bounds = mesh.Instances[index].WorldBounds;
                     var box    = new BoundingBox(bounds.Min.AsPoint(), bounds.Max.AsPoint());
-                    if (!center.HasValue ||
-                        region.Intersects(ref box))
+                    if (region.Intersects(ref box))
                         nearby.Add(new(meshKey, mesh, index, box));
                 }
             }
@@ -277,7 +276,7 @@ internal sealed class SceneBrowser
                                 DraftMatrix4x3.Identity :
                                 DraftMatrix4x3.FromRuntime(instance.WorldTransform);
             if (instance == null)
-                transform.Translation = worldState.LocalPlayer?.Position ?? default;
+                transform.Translation = worldState.ReferencePosition;
             else if (kind == InstanceKind.Insert)
                 transform.Row3.X += 1;
 
