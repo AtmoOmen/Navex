@@ -1,0 +1,10 @@
+.vs/
+obj/
+bin/
+*.user
+.idea/
+docs/
+outputs/
+.claude
+.codegraph
+.reasonix

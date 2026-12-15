@@ -1,0 +1,9 @@
+{
+  "Author": "AtmoOmen",
+  "Name": "Navex",
+  "Punchline": "导航寻路",
+  "Description": "提供自动寻路功能的导航引擎。",
+  "InternalName": "Navex",
+  "ApplicableVersion": "any",
+  "IconUrl": "https://raw.githubusercontent.com/AtmoOmen/Navex/main/Resources/icon.png"
+}
