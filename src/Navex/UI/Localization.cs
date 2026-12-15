@@ -285,7 +285,7 @@ internal readonly struct Localization
         korean: "값이 높을수록 내려다보며, 낮을수록 수평에 가까워집니다."
     );
 
-    public string StopOnStuck => Select
+    public string HandlePlayerStuck => Select
     (
         chineseSimplified: "处理角色卡死",
         english: "Recover when the character is stuck",
@@ -296,7 +296,7 @@ internal readonly struct Localization
         korean: "캐릭터 끼임 해제"
     );
 
-    public string StopOnStuckHelp => Select
+    public string HandlePlayerStuckHelp => Select
     (
         chineseSimplified: "寻路时，当检测到角色几乎未能有效移动一段时间后，自动尝试跳跃、朝着另一个方向移动和重新算路以脱困。",
         english:

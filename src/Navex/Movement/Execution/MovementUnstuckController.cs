@@ -62,9 +62,9 @@ internal sealed class MovementUnstuckController
 
         var config = configStore.Current;
 
-        if (!config.StopOnStuck      ||
-            suspended                ||
-            !context.MovementAllowed ||
+        if (!config.HandlePlayerStuck ||
+            suspended                 ||
+            !context.MovementAllowed  ||
             !context.HasRemainingWaypoints)
         {
             ResetTracking();

@@ -19,13 +19,13 @@ public sealed class PluginConfig : IPluginConfiguration
 
     public float AlignCameraHeight { get; set; } = -15f;
 
-    public bool ShowWaypoints { get; set; }
+    public bool ShowWaypoints { get; set; } = true;
 
     public bool RenderWhenGameUIHidden { get; set; }
 
     public bool CancelMoveOnUserInput { get; set; }
 
-    public bool StopOnStuck { get; set; }
+    public bool HandlePlayerStuck { get; set; } = true;
 
     public float UnstuckDetectionSeconds { get; set; } = 2f;
 

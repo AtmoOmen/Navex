@@ -53,13 +53,35 @@ internal sealed class SettingsView
         DrawSliderFloat(text.PathTolerance, config.PathTolerance, value => config.PathTolerance = value, 0.01f, 1f, "%.2f", text.PathToleranceHelp);
 
         ImGui.Spacing();
-        DrawCheckbox(text.AlignCameraToMovement, config.AlignCameraToMovement, value => config.AlignCameraToMovement = value, text.AlignCameraToMovementHelp);
+        DrawCheckbox
+        (
+            text.AlignCameraToMovement,
+            config.AlignCameraToMovement,
+            value => config.AlignCameraToMovement = value,
+            text.AlignCameraToMovementHelp
+        );
 
         if (config.AlignCameraToMovement)
+        {
             DrawSliderFloat
-                (text.AlignCameraHeight, config.AlignCameraHeight, value => config.AlignCameraHeight = value, -75, 75, "%.0f", text.AlignCameraHeightHelp);
+            (
+                text.AlignCameraHeight,
+                config.AlignCameraHeight,
+                value => config.AlignCameraHeight = value,
+                -75,
+                75,
+                "%.0f",
+                text.AlignCameraHeightHelp
+            );
+        }
 
-        DrawCheckbox(text.StopOnStuck, config.StopOnStuck, value => config.StopOnStuck = value, text.StopOnStuckHelp);
+        DrawCheckbox
+        (
+            text.HandlePlayerStuck,
+            config.HandlePlayerStuck,
+            value => config.HandlePlayerStuck = value,
+            text.HandlePlayerStuckHelp
+        );
 
         ImGui.Spacing();
         using var indent = ImRaii.PushIndent();
