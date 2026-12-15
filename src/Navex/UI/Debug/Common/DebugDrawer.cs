@@ -1,12 +1,16 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
-using SharpDX;
 using Navex.Core.Extensions;
+using Navex.Core.Geometry;
+using Navex.Game;
 using Navex.UI.Rendering;
+using SharpDX;
+using AABB = FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math.AABB;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 using Vector4 = System.Numerics.Vector4;
@@ -15,9 +19,11 @@ namespace Navex.UI.Debug.Common;
 
 public unsafe class DebugDrawer : IDisposable
 {
-    public RenderContext RenderContext { get; init; } = new();
-    public RenderTarget? RenderTarget  { get; private set; }
-    public EffectMesh?   EffectMesh    { get; init; }
+    public IPluginLog     Log           { get; }
+    public GameWorldState WorldState    { get; }
+    public RenderContext  RenderContext { get; init; } = new();
+    public RenderTarget?  RenderTarget  { get; private set; }
+    public EffectMesh?    EffectMesh    { get; init; }
 
     public Vector3   Origin;
     public Matrix4x4 View;
@@ -32,15 +38,22 @@ public unsafe class DebugDrawer : IDisposable
     private List<(Vector2 center, float radius, uint color)>          _viewportCircles = new();
     private List<(Vector2 pos, uint color, string text)>              _viewportTexts   = new();
 
-    public DebugDrawer()
+    public DebugDrawer
+    (
+        IPluginLog     log,
+        GameWorldState worldState
+    )
     {
+        Log        = log;
+        WorldState = worldState;
+
         try
         {
-            EffectMesh = new(RenderContext);
+            EffectMesh = new(RenderContext, log);
         }
         catch (Exception ex)
         {
-            Service.Log.Error($"渲染器设置失败；部分调试可视化将不可用：{ex}");
+            log.Error($"渲染器设置失败；部分调试可视化将不可用：{ex}");
         }
     }
 
@@ -183,7 +196,7 @@ public unsafe class DebugDrawer : IDisposable
     )
     {
         var radius      = MathF.Max(MathF.Max(MathF.Abs(halfSize.X), MathF.Abs(halfSize.Z)), 0.01f);
-        var numSegments = Math.Max(24, CurveApproxUtil.CalculateCircleSegments(radius, 360.Degrees(), 0.08f));
+        var numSegments = Math.Max(24, CalculateCircleSegments(radius, 360.Degrees(), 0.08f));
         var prevBottom  = origin + new Vector3(halfSize.X, -halfSize.Y, 0);
         var prevMid     = origin + new Vector3(halfSize.X, 0,           0);
         var prevTop     = origin + new Vector3(halfSize.X, halfSize.Y,  0);
@@ -220,7 +233,7 @@ public unsafe class DebugDrawer : IDisposable
         int     thickness = 1
     )
     {
-        var numSegments = CurveApproxUtil.CalculateCircleSegments(radius, 360.Degrees(), 0.1f);
+        var numSegments = CalculateCircleSegments(radius, 360.Degrees(), 0.1f);
         var prev1       = center + new Vector3(0,      0,      radius);
         var prev2       = center + new Vector3(0,      radius, 0);
         var prev3       = center + new Vector3(radius, 0,      0);
@@ -266,7 +279,7 @@ public unsafe class DebugDrawer : IDisposable
             return;
 
         var ps = WorldToScreen(p);
-        foreach (var (from, to) in AdjacentPairs(CurveApproxUtil.Circle(ps, radius, 1)))
+        foreach (var (from, to) in AdjacentPairs(SampleCircle(ps, radius, 1)))
             _viewportLines.Add((from, to, color, thickness));
     }
 
@@ -457,5 +470,31 @@ public unsafe class DebugDrawer : IDisposable
         }
 
         yield return (from, first);
+    }
+
+    public static int CalculateCircleSegments
+    (
+        float radius,
+        Angle angularLength,
+        float maxError
+    )
+    {
+        var tessAngle       = 2 * MathF.Acos(1 - MathF.Min(maxError / radius, 1));
+        var tessNumSegments = (int)MathF.Ceiling(angularLength.Rad / tessAngle);
+        tessNumSegments = (tessNumSegments + 1) & ~1;
+        return Math.Clamp(tessNumSegments, 4, 512);
+    }
+
+    private static IEnumerable<Vector2> SampleCircle
+    (
+        Vector2 center,
+        float   radius,
+        float   maxError
+    )
+    {
+        var numSegments = CalculateCircleSegments(radius, (2 * MathF.PI).Radians(), maxError);
+        var angle       = (2 * MathF.PI / numSegments).Radians();
+        for (var i = 0; i < numSegments; ++i)
+            yield return center + (radius * (i * angle).ToDirection());
     }
 }

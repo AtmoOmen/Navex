@@ -1,22 +1,25 @@
 using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
-using FFXIVClientStructs.FFXIV.Client.Game;
-using Navex.Build;
+using Dalamud.Plugin.Services;
 using Navex.Core.Build.Flight;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
-using Navex.Internal;
 using Navex.Core.Navigation.Enums;
-using Navex.Movement.Planning;
-using Navex.Query;
 using Navex.Core.Navigation.Flight;
+using Navex.Core.Navigation.Planning;
+using Navex.Game;
+using Navex.Hosting;
+using Navex.Navigation;
 
 namespace Navex.Movement.Execution;
 
 internal sealed class MovementUnstuckController
 (
-    PluginConfig   config,
-    NavmeshManager manager
+    PluginConfigStore  configStore,
+    ActiveNavmeshState navmeshState,
+    GameControlService gameControl,
+    ICondition         condition,
+    IPluginLog         log
 )
 {
     private const double CHECK_EXPIRATION               = 1.0;
@@ -57,7 +60,12 @@ internal sealed class MovementUnstuckController
         if (IsRunning)
             return UpdateRunning(context);
 
-        if (!config.StopOnStuck || suspended || !context.MovementAllowed || !context.HasRemainingWaypoints)
+        var config = configStore.Current;
+
+        if (!config.StopOnStuck      ||
+            suspended                ||
+            !context.MovementAllowed ||
+            !context.HasRemainingWaypoints)
         {
             ResetTracking();
             return default;
@@ -66,7 +74,8 @@ internal sealed class MovementUnstuckController
         var destination = ResolvePathGoal(context);
         var now         = DateTime.Now;
 
-        if (now.Subtract(unstuckStartTime).TotalSeconds < config.UnstuckCooldownSeconds || destination == default)
+        if (now.Subtract(unstuckStartTime).TotalSeconds < config.UnstuckCooldownSeconds ||
+            destination                                 == default)
         {
             lastCheckTime = DateTime.MinValue;
             return default;
@@ -92,23 +101,25 @@ internal sealed class MovementUnstuckController
         if (now.Subtract(lastMovementTime).TotalSeconds <= config.UnstuckDetectionSeconds)
             return default;
 
-        Service.Log.Warning
+        log.Warning
         (
             $"[自动防卡] 角色疑似卡住：阶段 = {context.Segment.Kind}，位移 = {MeasureDistance(lastPosition, context.Player.Position, IsGroundSegment(context)):f2} 米，持续时长 = {now.Subtract(lastMovementTime).TotalSeconds:f2} 秒"
         );
 
-        if (now.Subtract(lastJumpAttemptTime).TotalSeconds > config.UnstuckCooldownSeconds * 2.0 && CanAttemptJump(context))
+        if (now.Subtract(lastJumpAttemptTime).TotalSeconds > config.UnstuckCooldownSeconds * 2.0 &&
+            CanAttemptJump(context))
         {
             lastMovementTime    = now;
             lastJumpAttemptTime = now;
             lastPosition        = context.Player.Position;
-            Service.Log.Information("[自动防卡] 优先尝试跳跃脱困");
+            log.Information("[自动防卡] 优先尝试跳跃脱困");
             return new(BuildRecoveryCommand(context, ResolvePathGoal(context), false, true));
         }
 
-        if (manager.Query is not { } query || !TryResolveRecoveryTarget(query, context.Player.Position, IsFlightSegment(context), out recoveryTarget))
+        if (navmeshState.Planner is not { } planner ||
+            !TryResolveRecoveryTarget(planner, context.Player.Position, IsFlightSegment(context), out recoveryTarget))
         {
-            Service.Log.Warning("[自动防卡] 未找到可用的随机脱困目标点，本次跳过位移脱困");
+            log.Warning("[自动防卡] 未找到可用的随机脱困目标点，本次跳过位移脱困");
             lastMovementTime = now;
             lastPosition     = context.Player.Position;
             return default;
@@ -116,8 +127,33 @@ internal sealed class MovementUnstuckController
 
         IsRunning        = true;
         unstuckStartTime = now;
-        Service.Log.Information($"[自动防卡] 开始随机位移脱困：目标点 = {recoveryTarget:f3}");
+        log.Information($"[自动防卡] 开始随机位移脱困：目标点 = {recoveryTarget:f3}");
         return new(BuildRecoveryCommand(context, recoveryTarget, IsFlightSegment(context), false), true);
+    }
+
+    internal static bool TryResolveRecoveryTarget
+    (
+        RoutePlanner planner,
+        Vector3      origin,
+        bool         fly,
+        out Vector3  target
+    )
+    {
+        target = default;
+
+        for (var attempt = 0; attempt < RANDOM_TARGET_RESOLVE_ATTEMPTS; attempt++)
+        {
+            var candidate = fly ?
+                                ResolveRandomFlightTarget(planner, origin) :
+                                ResolveRandomGroundTarget(planner, origin);
+            if (candidate is not { } resolved)
+                continue;
+
+            target = resolved;
+            return true;
+        }
+
+        return false;
     }
 
     private UnstuckUpdate UpdateRunning
@@ -128,7 +164,7 @@ internal sealed class MovementUnstuckController
         if (DateTime.Now.Subtract(unstuckStartTime).TotalSeconds > UNSTUCK_DURATION_SECONDS)
         {
             StopRunning();
-            Service.Log.Information($"[自动防卡] 随机位移脱困结束，准备从当前位置重新算路：目标 = {context.Plan.RequestedDestination:f3}");
+            log.Information($"[自动防卡] 随机位移脱困结束，准备从当前位置重新算路：目标 = {context.Plan.RequestedDestination:f3}");
             return new(RequestRepath: true);
         }
 
@@ -172,51 +208,27 @@ internal sealed class MovementUnstuckController
         lastPosition     = default;
     }
 
-    internal static bool TryResolveRecoveryTarget
-    (
-        NavmeshQuery query,
-        Vector3      origin,
-        bool         fly,
-        out Vector3  target
-    )
-    {
-        target = default;
-
-        for (var attempt = 0; attempt < RANDOM_TARGET_RESOLVE_ATTEMPTS; attempt++)
-        {
-            var candidate = fly ?
-                                ResolveRandomFlightTarget(query, origin) :
-                                ResolveRandomGroundTarget(query, origin);
-            if (candidate is not { } resolved)
-                continue;
-
-            target = resolved;
-            return true;
-        }
-
-        return false;
-    }
-
     private static Vector3? ResolveRandomGroundTarget
     (
-        NavmeshQuery query,
+        RoutePlanner planner,
         Vector3      origin
     )
     {
         var radius = RandomDistance();
-        var target = query.FindRandomPointOnMeshAroundCircle(origin, radius, false);
-        return target is { } resolved && IsValidRecoveryTarget(origin, resolved, true) ?
+        var target = planner.FindRandomPointOnMeshAroundCircle(origin, radius, false);
+        return target is { } resolved &&
+               IsValidRecoveryTarget(origin, resolved, true) ?
                    resolved :
                    null;
     }
 
     private static Vector3? ResolveRandomFlightTarget
     (
-        NavmeshQuery query,
+        RoutePlanner planner,
         Vector3      origin
     )
     {
-        var volume = query.VolumeQuery?.Volume;
+        var volume = planner.VolumeQuery?.Volume;
         if (volume == null)
             return null;
 
@@ -224,7 +236,7 @@ internal sealed class MovementUnstuckController
         var verticalOffset = (Random.Shared.NextSingle() * 16f) - 8f;
         var angle          = Random.Shared.NextSingle() * MathF.Tau;
         var sample         = origin + new Vector3(MathF.Cos(angle) * radius, verticalOffset, MathF.Sin(angle) * radius);
-        var voxel          = query.FindNearestVolumeVoxel(sample, 4f, 4f);
+        var voxel          = planner.FindNearestVolumeVoxel(sample, 4f, 4f);
         if (voxel == VoxelMap.INVALID_VOXEL)
             return null;
 
@@ -259,12 +271,14 @@ internal sealed class MovementUnstuckController
     private static bool IsGroundSegment
     (
         MovementExecutionContext context
-    ) => context.Segment.Kind == NavigationSegmentKind.GroundTraverse;
+    ) =>
+        context.Segment.Kind == NavigationSegmentKind.GroundTraverse;
 
     private static bool IsFlightSegment
     (
         MovementExecutionContext context
-    ) => context.Segment.Kind == NavigationSegmentKind.FlightTraverse;
+    ) =>
+        context.Segment.Kind == NavigationSegmentKind.FlightTraverse;
 
     private static float MeasureDistance
     (
@@ -279,28 +293,17 @@ internal sealed class MovementUnstuckController
                    delta.Length();
     }
 
-    private static bool CanAttemptJump
+    private bool CanAttemptJump
     (
         MovementExecutionContext context
     )
     {
-        if (!IsGroundSegment(context)                 ||
-            Service.Condition[ConditionFlag.InFlight] ||
-            Service.Condition[ConditionFlag.Diving]   ||
-            Service.Condition[ConditionFlag.Jumping])
+        if (!IsGroundSegment(context)         ||
+            condition[ConditionFlag.InFlight] ||
+            condition[ConditionFlag.Diving]   ||
+            condition[ConditionFlag.Jumping])
             return false;
 
-        unsafe
-        {
-            var actionManager = ActionManager.Instance();
-            return actionManager != null && actionManager->GetActionStatus(ActionType.GeneralAction, 2) == 0;
-        }
+        return gameControl.CanJump();
     }
 }
-
-internal readonly record struct UnstuckUpdate
-(
-    MovementFrameCommand? OverrideCommand      = null,
-    bool                  SuspendPathExecution = false,
-    bool                  RequestRepath        = false
-);

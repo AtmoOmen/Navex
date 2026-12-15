@@ -1,9 +1,9 @@
 using System.Numerics;
 using DotRecast.Detour;
-using Navex.Core.Build;
 using Navex.Core.Build.Ground;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Ground.Models;
+using Navex.Core.Logging;
 
 namespace Navex.Core.Extensions;
 
@@ -26,12 +26,13 @@ internal static class DtNavMeshCreateParamsExtension
             NavmeshArea                  area,
             NavmeshPolyFlags             flags,
             NavmeshOffMeshKind           kind,
-            NavmeshLinkTraversalProfile? _ = null
+            NavmeshLinkTraversalProfile? _      = null,
+            INavigationLogger?           logger = null
         )
         {
             if (!DtOffMeshConnectionTileClassifier.ShouldStoreConnection(config, ptA, ptB))
             {
-                NavmeshBuildLog.Information
+                logger?.Information
                 (
                     $"[NavmeshBuilder] 离网连接被当前瓦片忽略: 类型 = {kind}, 区域 = {area}, 标记 = {flags}, 起点 = {ptA}, 终点 = {ptB}, " +
                     $"区块范围 = ({config.bmin.X}, {config.bmin.Y}, {config.bmin.Z}) -> ({config.bmax.X}, {config.bmax.Y}, {config.bmax.Z})"
@@ -69,8 +70,8 @@ internal static class DtNavMeshCreateParamsExtension
             areas[^1] = (int)area;
 
             Extend(ref config.offMeshConUserID, 1);
-            var userIds = config.offMeshConUserID!;
-            userIds[^1] = userID;
+            var userIDs = config.offMeshConUserID!;
+            userIDs[^1] = userID;
         }
     }
 

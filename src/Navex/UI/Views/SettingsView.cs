@@ -1,12 +1,12 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
-using Navex.Internal;
+using Navex.Hosting;
 
 namespace Navex.UI.Views;
 
 internal sealed class SettingsView
 (
-    PluginConfig config
+    PluginConfigStore configStore
 )
 {
     private const float              CONFIG_VALUE_WIDTH    = 260f;
@@ -14,50 +14,75 @@ internal sealed class SettingsView
 
     public void Draw()
     {
-        var text = new Localization(config.UILanguage);
-        ImGui.SetNextItemWidth(CONFIG_VALUE_WIDTH);
+        var config        = configStore.Current;
+        var text          = new Localization(config.UILanguage);
         var languageIndex = text.LanguageIndex;
+
+        ImGui.SetNextItemWidth(CONFIG_VALUE_WIDTH);
 
         if (ImGui.Combo($"{text.LanguageLabel}###UILanguage", ref languageIndex, Localization.LanguageNames, Localization.LanguageNames.Length))
         {
             config.UILanguage = Localization.Languages[languageIndex];
-            config.Save();
+            configStore.Save();
             text = new Localization(config.UILanguage);
         }
 
         ImGui.Spacing();
         DrawSection(text.NavigationAndDisplay, DrawNavigationAndDisplaySection);
-        DrawSection(text.MovementAndCamera, DrawMovementAndCameraSection);
+        DrawSection(text.MovementAndCamera,    DrawMovementAndCameraSection);
     }
 
     private void DrawNavigationAndDisplaySection()
     {
-        var text = new Localization(config.UILanguage);
-        DrawCheckbox(text.AutoLoadNavmesh, ref config.AutoLoadNavmesh, text.AutoLoadNavmeshHelp);
-        DrawSliderInt(text.CacheRetentionDays, ref config.CacheRetentionDays, 0, 90, "%d", text.CacheRetentionDaysHelp);
-        DrawCheckbox(text.ShowWaypoints, ref config.ShowWaypoints, text.ShowWaypointsHelp);
-        DrawCheckbox(text.RenderWhenGameUIHidden, ref config.RenderWhenGameUiHidden, text.RenderWhenGameUIHiddenHelp);
-        DrawCheckbox(text.EnableDTR, ref config.EnableDTR, text.EnableDTRHelp);
+        var config = configStore.Current;
+        var text   = new Localization(config.UILanguage);
+
+        DrawCheckbox(text.AutoLoadNavmesh, config.AutoLoadNavmesh, value => config.AutoLoadNavmesh = value, text.AutoLoadNavmeshHelp);
+        DrawSliderInt(text.CacheRetentionDays, config.CacheRetentionDays, value => config.CacheRetentionDays = value, 0, 90, "%d", text.CacheRetentionDaysHelp);
+        DrawCheckbox(text.ShowWaypoints,          config.ShowWaypoints,          value => config.ShowWaypoints = value, text.ShowWaypointsHelp);
+        DrawCheckbox(text.RenderWhenGameUIHidden, config.RenderWhenGameUIHidden, value => config.RenderWhenGameUIHidden = value, text.RenderWhenGameUIHiddenHelp);
+        DrawCheckbox(text.EnableDTR,              config.EnableDTR,              value => config.EnableDTR = value, text.EnableDTRHelp);
     }
 
     private void DrawMovementAndCameraSection()
     {
-        var text = new Localization(config.UILanguage);
-        DrawCheckbox(text.CancelMoveOnUserInput, ref config.CancelMoveOnUserInput, text.CancelMoveOnUserInputHelp);
-        DrawSliderFloat(text.PathTolerance, ref config.PathTolerance, 0.01f, 1f, "%.2f", text.PathToleranceHelp);
+        var config = configStore.Current;
+        var text   = new Localization(config.UILanguage);
+
+        DrawCheckbox(text.CancelMoveOnUserInput, config.CancelMoveOnUserInput, value => config.CancelMoveOnUserInput = value, text.CancelMoveOnUserInputHelp);
+        DrawSliderFloat(text.PathTolerance, config.PathTolerance, value => config.PathTolerance = value, 0.01f, 1f, "%.2f", text.PathToleranceHelp);
 
         ImGui.Spacing();
-        DrawCheckbox(text.AlignCameraToMovement, ref config.AlignCameraToMovement, text.AlignCameraToMovementHelp);
+        DrawCheckbox(text.AlignCameraToMovement, config.AlignCameraToMovement, value => config.AlignCameraToMovement = value, text.AlignCameraToMovementHelp);
 
         if (config.AlignCameraToMovement)
-            DrawSliderFloat(text.AlignCameraHeight, ref config.AlignCameraHeight, -75, 75, "%.0f", text.AlignCameraHeightHelp);
+            DrawSliderFloat
+                (text.AlignCameraHeight, config.AlignCameraHeight, value => config.AlignCameraHeight = value, -75, 75, "%.0f", text.AlignCameraHeightHelp);
 
-        DrawCheckbox(text.StopOnStuck, ref config.StopOnStuck, text.StopOnStuckHelp);
+        DrawCheckbox(text.StopOnStuck, config.StopOnStuck, value => config.StopOnStuck = value, text.StopOnStuckHelp);
 
         ImGui.Spacing();
         using var indent = ImRaii.PushIndent();
-        DrawSliderFloat(text.UnstuckDetectionSeconds, ref config.UnstuckDetectionSeconds, 0.5f, 10f, "%.1f", text.UnstuckDetectionSecondsHelp);
-        DrawSliderFloat(text.UnstuckCooldownSeconds, ref config.UnstuckCooldownSeconds, 0.5f, 10f, "%.1f", text.UnstuckCooldownSecondsHelp);
+        DrawSliderFloat
+        (
+            text.UnstuckDetectionSeconds,
+            config.UnstuckDetectionSeconds,
+            value => config.UnstuckDetectionSeconds = value,
+            0.5f,
+            10f,
+            "%.1f",
+            text.UnstuckDetectionSecondsHelp
+        );
+        DrawSliderFloat
+        (
+            text.UnstuckCooldownSeconds,
+            config.UnstuckCooldownSeconds,
+            value => config.UnstuckCooldownSeconds = value,
+            0.5f,
+            10f,
+            "%.1f",
+            text.UnstuckCooldownSecondsHelp
+        );
     }
 
     private static void DrawSection
@@ -78,47 +103,65 @@ internal sealed class SettingsView
 
     private void DrawCheckbox
     (
-        string   label,
-        ref bool value,
-        string?  help = null
+        string       label,
+        bool         currentValue,
+        Action<bool> setter,
+        string?      help = null
     )
     {
+        var value = currentValue;
+
         if (ImGui.Checkbox(label, ref value))
-            config.Save();
+        {
+            setter(value);
+            configStore.Save();
+        }
 
         DrawHelp(help);
     }
 
     private void DrawSliderFloat
     (
-        string    label,
-        ref float value,
-        float     min,
-        float     max,
-        string    format,
-        string?   help = null
+        string        label,
+        float         currentValue,
+        Action<float> setter,
+        float         min,
+        float         max,
+        string        format,
+        string?       help = null
     )
     {
+        var value = currentValue;
         ImGui.SetNextItemWidth(CONFIG_VALUE_WIDTH);
+
         if (ImGui.SliderFloat(label, ref value, min, max, format))
-            config.Save();
+        {
+            setter(value);
+            configStore.Save();
+        }
 
         DrawHelp(help);
     }
 
     private void DrawSliderInt
     (
-        string  label,
-        ref int value,
-        int     min,
-        int     max,
-        string  format,
-        string? help = null
+        string      label,
+        int         currentValue,
+        Action<int> setter,
+        int         min,
+        int         max,
+        string      format,
+        string?     help = null
     )
     {
+        var value = currentValue;
         ImGui.SetNextItemWidth(CONFIG_VALUE_WIDTH);
+
         if (ImGui.SliderInt(label, ref value, min, max, format))
-            config.Save();
+        {
+            setter(value);
+            configStore.Save();
+        }
 
         DrawHelp(help);
     }

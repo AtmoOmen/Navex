@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Numerics;
-using Navex.Core.Build.Flight;
-using Navex.Core.Navigation.Flight.Models;
-using Navex.Core.Navigation.Flight.Utils;
 using System.Runtime.CompilerServices;
+using Navex.Core.Build.Flight;
+using Navex.Core.Extensions;
+using Navex.Core.Navigation.Flight.Models;
 
 namespace Navex.Core.Navigation.Flight;
 
@@ -464,7 +464,7 @@ public partial class VoxelPathfind
     {
         var leafHorizontalSize = MathF.Max(l2Desc.CellSize.X, l2Desc.CellSize.Z);
         var leafVerticalSize   = l2Desc.CellSize.Y;
-        var horizontalDistance = VoxelMathUtil.HorizontalDistanceXZ(fromPos, toPos);
+        var horizontalDistance = fromPos.HorizontalDistanceXZ(toPos);
         var verticalDrop       = fromPos.Y - toPos.Y;
         var minHorizontal      = MathF.Max(leafHorizontalSize * SHORT_RANGE_EXPLORATION_MIN_HORIZONTAL_LEAF_CELLS, SHORT_RANGE_EXPLORATION_MIN_HORIZONTAL_DISTANCE);
         var minDrop            = MathF.Max(leafVerticalSize   * SHORT_RANGE_EXPLORATION_MIN_DROP_LEAF_CELLS,       SHORT_RANGE_EXPLORATION_MIN_DROP_DISTANCE);
@@ -867,7 +867,7 @@ public partial class VoxelPathfind
             return true;
 
         var horizontal = new Vector2(dx, dz);
-        if (!VoxelMathUtil.TryNormalize(horizontal, out var direction))
+        if (!horizontal.TryNormalize(out var direction))
             return false;
 
         return Vector2.Dot(direction, longRangeLateralBias.Forward) >= LONG_RANGE_LATERAL_COARSE_PROMOTION_MIN_FORWARD_DOT;
@@ -1054,7 +1054,7 @@ public partial class VoxelPathfind
                 return false;
         }
 
-        var requireDirectVisibility = VoxelIndexUtil.IsCoarseNeighbour(neighbourVoxel);
+        var requireDirectVisibility = new VoxelID(neighbourVoxel).IsCoarseNeighbour;
         if (!TryEvaluateCandidate
                 (currentIndex, neighbourVoxel, neighbourPosition, edgeCost, requireDirectVisibility, ref bestParentIndex, ref bestPosition, ref bestScore))
             return false;
@@ -1080,7 +1080,7 @@ public partial class VoxelPathfind
             walkIndex = node.ParentIndex;
         }
 
-        var effectiveLookBack = VoxelPathUtil.DetermineEffectiveLookBackDepth(bestScore, currentGScore, SCORE_EPSILON);
+        var effectiveLookBack = DetermineEffectiveLookBackDepth(bestScore, currentGScore, SCORE_EPSILON);
         var lookBackCount     = 0;
         var lastEvaluated     = -1;
 

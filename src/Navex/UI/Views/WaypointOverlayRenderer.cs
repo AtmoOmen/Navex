@@ -1,4 +1,5 @@
-using Navex.Internal;
+using Navex.Game;
+using Navex.Hosting;
 using Navex.Movement.Execution;
 using Navex.UI.Debug.Common;
 
@@ -6,17 +7,18 @@ namespace Navex.UI.Views;
 
 internal sealed class WaypointOverlayRenderer
 (
-    PluginConfig         config,
+    PluginConfigStore    configStore,
+    GameWorldState       worldState,
     MovementPlanExecutor movementExecutor,
     DebugDrawer          debugDrawer
 )
 {
     public void Draw()
     {
-        if (!config.ShowWaypoints)
+        if (!configStore.Current.ShowWaypoints)
             return;
 
-        var player = Service.ObjectTable.LocalPlayer;
+        var player = worldState.LocalPlayer;
         if (player == null)
             return;
 

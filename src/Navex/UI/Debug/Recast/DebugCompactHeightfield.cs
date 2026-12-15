@@ -1,7 +1,7 @@
 using System.Numerics;
 using DotRecast.Recast;
 using Navex.Core.Extensions;
-using Navex.Core.Utils;
+using System.Diagnostics;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Rendering;
@@ -72,7 +72,7 @@ public class DebugCompactHeightfield : DebugRecast
         if (!nr.Opened)
             return;
 
-        DrawBaseInfo(_tree, _chf.width, _chf.height, _chf.bmin, _chf.bmax, _chf.cs, _chf.ch);
+        DrawBaseInfo(_tree, _dd, _chf.width, _chf.height, _chf.bmin, _chf.bmax, _chf.cs, _chf.ch);
         _tree.LeafNode($"配置：可步行高度={_chf.walkableHeight}，可步行攀爬高度={_chf.walkableClimb}，边界={_chf.borderSize}");
 
         using (var nc = _tree.Node($"单元格 (共 {_chf.spanCount} 个跨度)###cells"))
@@ -206,12 +206,12 @@ public class DebugCompactHeightfield : DebugRecast
             using var builder = _visuSolid.Map(_dd.RenderContext);
             var       quad    = new AnalyticMeshQuad(builder);
 
-            var timer = StopWatchTimer.Create();
+            var timer = Stopwatch.GetTimestamp();
             var wx    = new Vector3(_chf.cs * 0.5f, 0, 0);
             var wz    = new Vector3(0,              0, -_chf.cs * 0.5f);
             foreach (var (center, index) in EnumerateSpanPositions())
                 quad.Add(center, wx, wz, AreaColor(_chf.areas[index]));
-            Service.Log.Debug($"CHF 实体可视化构建耗时：{timer.Value().TotalMilliseconds:f3}ms");
+            _dd.Log.Debug($"CHF 实体可视化构建耗时：{Stopwatch.GetElapsedTime(timer).TotalMilliseconds:f3}ms");
         }
 
         return _visuSolid;
@@ -225,7 +225,7 @@ public class DebugCompactHeightfield : DebugRecast
             using var builder = _visuDistance.Map(_dd.RenderContext);
             var       quad    = new AnalyticMeshQuad(builder);
 
-            var timer  = StopWatchTimer.Create();
+            var timer  = Stopwatch.GetTimestamp();
             var wx     = new Vector3(_chf.cs * 0.5f, 0, 0);
             var wz     = new Vector3(0,              0, -_chf.cs * 0.5f);
             var dscale = 1.0f / Math.Max(1, _chf.maxDistance);
@@ -236,7 +236,7 @@ public class DebugCompactHeightfield : DebugRecast
                 quad.Add(center, wx, wz, new(c, c, c, 0.7f));
             }
 
-            Service.Log.Debug($"CHF 距离可视化构建耗时：{timer.Value().TotalMilliseconds:f3}ms");
+            _dd.Log.Debug($"CHF 距离可视化构建耗时：{Stopwatch.GetElapsedTime(timer).TotalMilliseconds:f3}ms");
         }
 
         return _visuDistance;
@@ -250,7 +250,7 @@ public class DebugCompactHeightfield : DebugRecast
             using var builder = _visuRegion.Map(_dd.RenderContext);
             var       quad    = new AnalyticMeshQuad(builder);
 
-            var timer   = StopWatchTimer.Create();
+            var timer   = Stopwatch.GetTimestamp();
             var wx      = new Vector3(_chf.cs * 0.5f, 0, 0);
             var wz      = new Vector3(0,              0, -_chf.cs * 0.5f);
             var storage = new EffectMesh.Instance[_chf.spanCount];
@@ -271,7 +271,7 @@ public class DebugCompactHeightfield : DebugRecast
                 builder.AddMesh(quad.FirstVertex, quad.FirstPrimitive, quad.NumPrimitives, i++, 1);
             }
 
-            Service.Log.Debug($"CHF 区域可视化构建耗时：{timer.Value().TotalMilliseconds:f3}ms");
+            _dd.Log.Debug($"CHF 区域可视化构建耗时：{Stopwatch.GetElapsedTime(timer).TotalMilliseconds:f3}ms");
         }
 
         return _visuRegion;

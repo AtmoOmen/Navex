@@ -3,42 +3,39 @@ using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
-using FFXIVClientStructs.FFXIV.Client.Game;
-using Navex.Build;
 using Navex.Core.Build;
 using Navex.Core.Extensions;
-using Navex.Internal;
-using Navex.Movement.Drivers;
-using Navex.Movement.Interop;
 using Navex.Core.Navigation.Enums;
+using Navex.Core.Navigation.Planning;
+using Navex.Game;
+using Navex.Hosting;
+using Navex.Movement.Drivers;
 using Navex.Movement.Planning;
-using Navex.Query;
+using Navex.Navigation;
 
 namespace Navex.Movement.Execution;
 
 public sealed class MovementPlanExecutor : IDisposable
 {
-    public bool MovementAllowed = true;
-
-    public float Tolerance => IsRunning ?
-                                  activeDestinationTolerance :
-                                  config.PathTolerance;
-
-    public bool          IsRunning    => activePlan != null;
-    public bool          IsUnstucking => unstuck.IsRunning;
-    public List<Vector3> Waypoints    => CollectWaypoints();
-
-    internal event Action<MovementFailureContext>? OnMovementFailure;
-
     private const float TAKEOFF_RESUME_DELTA_Y = 0.1f;
 
-    private readonly PluginConfig              config;
-    private readonly NavmeshManager            manager;
-    private readonly CameraAlignmentController camera   = new();
-    private readonly MovementInputController   movement = new();
+    private static readonly FrozenSet<ConditionFlag> RepathConditions =
+    [
+        ConditionFlag.WatchingCutscene,
+        ConditionFlag.Unknown101
+    ];
+
+    private readonly PluginConfigStore         configStore;
+    private readonly ActiveNavmeshState        navmeshState;
+    private readonly GameWorldState            worldState;
+    private readonly GameControlService        gameControl;
+    private readonly CameraAlignmentHook       camera;
+    private readonly MovementInputHook         movement;
     private readonly MovementUnstuckController unstuck;
-    private readonly TraverseDriver            traverseDriver = new();
-    private readonly TakeoffDriver             takeoffDriver  = new();
+    private readonly TraverseDriver            traverseDriver;
+    private readonly TakeoffDriver             takeoffDriver;
+    private readonly ICondition                condition;
+    private readonly IPluginLog                log;
 
     private MovementPlan?           activePlan;
     private int                     activeSegmentIndex;
@@ -48,36 +45,63 @@ public sealed class MovementPlanExecutor : IDisposable
     private Vector3?                previousPosition;
     private float                   activeDestinationTolerance = 0.05f;
 
-    public MovementPlanExecutor
+    public bool MovementAllowed { get; set; } = true;
+
+    public float Tolerance => IsRunning ?
+                                  activeDestinationTolerance :
+                                  configStore.Current.PathTolerance;
+
+    public bool IsRunning => activePlan != null;
+
+    public bool IsUnstucking => unstuck.IsRunning;
+
+    public List<Vector3> Waypoints => CollectWaypoints();
+
+    internal event Action<MovementFailureContext>? OnMovementFailure;
+
+    internal MovementPlanExecutor
     (
-        PluginConfig   config,
-        NavmeshManager manager
+        PluginConfigStore         configStore,
+        ActiveNavmeshState        navmeshState,
+        GameWorldState            worldState,
+        GameControlService        gameControl,
+        CameraAlignmentHook       camera,
+        MovementInputHook         movement,
+        MovementUnstuckController unstuck,
+        TraverseDriver            traverseDriver,
+        TakeoffDriver             takeoffDriver,
+        ICondition                condition,
+        IPluginLog                log
     )
     {
-        this.config                       =  config;
-        this.manager                      =  manager;
-        unstuck                           =  new(config, manager);
-        activeDestinationTolerance        =  this.config.PathTolerance;
-        this.manager.OnNavmeshChanged     += OnNavmeshChanged;
-        Service.Condition.ConditionChange += OnConditionChange;
-        OnNavmeshChanged(this.manager.Navmesh, this.manager.Query);
+        this.configStore           = configStore;
+        this.navmeshState          = navmeshState;
+        this.worldState            = worldState;
+        this.gameControl           = gameControl;
+        this.camera                = camera;
+        this.movement              = movement;
+        this.unstuck               = unstuck;
+        this.traverseDriver        = traverseDriver;
+        this.takeoffDriver         = takeoffDriver;
+        this.condition             = condition;
+        this.log                   = log;
+        activeDestinationTolerance = this.configStore.Current.PathTolerance;
+
+        this.navmeshState.Changed      += OnNavmeshChanged;
+        this.condition.ConditionChange += OnConditionChange;
+        OnNavmeshChanged(this.navmeshState.Navmesh, this.navmeshState.Planner);
     }
 
     public void Dispose()
     {
         ResetControllers();
-        manager.OnNavmeshChanged          -= OnNavmeshChanged;
-        Service.Condition.ConditionChange -= OnConditionChange;
-        camera.Dispose();
-        movement.Dispose();
+        navmeshState.Changed      -= OnNavmeshChanged;
+        condition.ConditionChange -= OnConditionChange;
     }
 
-    public void Update
-    (
-        IFramework framework
-    )
+    public void Update()
     {
-        var player = Service.ObjectTable.LocalPlayer;
+        var player = worldState.LocalPlayer;
         if (player == null)
             return;
 
@@ -94,6 +118,7 @@ public sealed class MovementPlanExecutor : IDisposable
 
         var pathSuspended = unstuck.SuspendsPathExecution;
         SyncActiveDriver(player, framePreviousPosition);
+
         if (!pathSuspended)
             AdvanceCompletedSegments(player, framePreviousPosition);
 
@@ -107,7 +132,8 @@ public sealed class MovementPlanExecutor : IDisposable
 
         SyncActiveDriver(player, framePreviousPosition);
 
-        if (config.CancelMoveOnUserInput && movement.UserInput)
+        if (configStore.Current.CancelMoveOnUserInput &&
+            movement.UserInput)
         {
             Stop();
             previousPosition = frameCurrentPosition;
@@ -124,16 +150,17 @@ public sealed class MovementPlanExecutor : IDisposable
             return;
         }
 
-        if (unstuckUpdate.SuspendPathExecution || unstuck.SuspendsPathExecution)
+        if (unstuckUpdate.SuspendPathExecution ||
+            unstuck.SuspendsPathExecution)
         {
-            GameplayActivityBridge.ResetAFKTime();
+            gameControl.ResetAFKTime();
             if (unstuckUpdate.OverrideCommand is { } overrideCommand)
                 ApplyFrameCommand(overrideCommand, frameCurrentPosition);
             previousPosition = frameCurrentPosition;
             return;
         }
 
-        GameplayActivityBridge.ResetAFKTime();
+        gameControl.ResetAFKTime();
         var update = activeDriver!.Update(context);
 
         if (update.ActiveWaypointIndex is { } nextWaypointIndex)
@@ -163,7 +190,7 @@ public sealed class MovementPlanExecutor : IDisposable
         activeSegmentIndex         = 0;
         segmentWaypointIndices     = new int[plan.Segments.Count];
         activeDestinationTolerance = plan.DestinationTolerance;
-        previousPosition           = Service.ObjectTable.LocalPlayer?.Position;
+        previousPosition           = worldState.LocalPlayer?.Position;
         unstuck.Reset();
         EnterCurrentSegment(previousPosition);
     }
@@ -189,13 +216,16 @@ public sealed class MovementPlanExecutor : IDisposable
         var resolvedGoal = goalPosition ?? waypoints[^1];
         var resolvedDestinationTolerance = destTolerance > 0 ?
                                                destTolerance :
-                                               tolerance ?? config.PathTolerance;
-        var segments = new List<MovementSegment>();
-        var normalizedWaypoints = requestedMode == NavigationMode.Flight && !IsAirborne ?
-                                      FlightWaypointNormalizer.NormalizeForTakeoff(waypoints, Service.ObjectTable.LocalPlayer?.Position ?? waypoints[0]) :
+                                               tolerance ?? configStore.Current.PathTolerance;
+        var segments       = new List<MovementSegment>();
+        var playerPosition = worldState.LocalPlayer?.Position;
+        var normalizedWaypoints = requestedMode == NavigationMode.Flight &&
+                                  !IsAirborne ?
+                                      FlightWaypointNormalizer.NormalizeForTakeoff(waypoints, playerPosition ?? waypoints[0]) :
                                       [.. waypoints];
 
-        if (requestedMode == NavigationMode.Flight && !IsAirborne)
+        if (requestedMode == NavigationMode.Flight &&
+            !IsAirborne)
         {
             segments.Add
             (
@@ -216,7 +246,7 @@ public sealed class MovementPlanExecutor : IDisposable
                     Kind                = NavigationSegmentKind.FlightTraverse,
                     NavigationMode      = NavigationMode.Flight,
                     CompletionTolerance = 0,
-                    StartPosition       = Service.ObjectTable.LocalPlayer?.Position ?? normalizedWaypoints[0],
+                    StartPosition       = playerPosition ?? normalizedWaypoints[0],
                     Waypoints           = normalizedWaypoints
                 } :
                 new MovementSegment
@@ -224,7 +254,7 @@ public sealed class MovementPlanExecutor : IDisposable
                     Kind                = NavigationSegmentKind.GroundTraverse,
                     NavigationMode      = NavigationMode.Ground,
                     CompletionTolerance = 0,
-                    StartPosition       = Service.ObjectTable.LocalPlayer?.Position ?? normalizedWaypoints[0],
+                    StartPosition       = playerPosition ?? normalizedWaypoints[0],
                     Waypoints           = normalizedWaypoints
                 }
         );
@@ -248,7 +278,7 @@ public sealed class MovementPlanExecutor : IDisposable
         activePlan                 = null;
         activeSegmentIndex         = 0;
         segmentWaypointIndices     = [];
-        activeDestinationTolerance = config.PathTolerance;
+        activeDestinationTolerance = configStore.Current.PathTolerance;
         unstuck.Reset();
         ResetControllers();
     }
@@ -256,16 +286,16 @@ public sealed class MovementPlanExecutor : IDisposable
     private void AdvanceCompletedSegments
     (
         IPlayerCharacter player,
-        Vector3?         previousPosition
+        Vector3?         prevPosition
     )
     {
         while (activePlan != null)
         {
-            var context = BuildContext(player, previousPosition);
+            var context = BuildContext(player, prevPosition);
             if (!activeDriver!.ShouldAdvance(context))
                 return;
 
-            ExitCurrentSegment(previousPosition);
+            ExitCurrentSegment(prevPosition);
             activeSegmentIndex++;
 
             if (activeSegmentIndex >= activePlan.Segments.Count)
@@ -274,118 +304,111 @@ public sealed class MovementPlanExecutor : IDisposable
                 return;
             }
 
-            EnterCurrentSegment(previousPosition);
+            EnterCurrentSegment(prevPosition);
         }
     }
 
     private void EnterCurrentSegment
     (
-        Vector3? previousPosition
+        Vector3? prevPosition
     )
     {
         if (activePlan == null)
             return;
 
-        var context = BuildContextForCurrentSegment(previousPosition);
+        var context = BuildContextForCurrentSegment(prevPosition);
         activeDriver = ResolveDriver(context);
         unstuck.Reset();
         activeDriver.Enter(context);
-        ConsumeInitialWaypoints(previousPosition);
+        ConsumeInitialWaypoints(prevPosition);
     }
 
     private void ExitCurrentSegment
     (
-        Vector3? previousPosition
+        Vector3? prevPosition
     )
     {
-        if (activePlan == null || activeDriver == null || activeSegmentIndex >= activePlan.Segments.Count)
+        if (activePlan         == null ||
+            activeDriver       == null ||
+            activeSegmentIndex >= activePlan.Segments.Count)
             return;
 
-        activeDriver.Exit(BuildContextForCurrentSegment(previousPosition));
+        activeDriver.Exit(BuildContextForCurrentSegment(prevPosition));
         activeDriver = null;
     }
 
     private void SyncActiveDriver
     (
         IPlayerCharacter player,
-        Vector3?         previousPosition
+        Vector3?         prevPosition
     )
     {
-        if (activePlan == null || activeSegmentIndex >= activePlan.Segments.Count)
+        if (activePlan         == null ||
+            activeSegmentIndex >= activePlan.Segments.Count)
             return;
 
-        var desiredDriver = ResolveDriver(BuildContext(player, previousPosition));
+        var desiredDriver = ResolveDriver(BuildContext(player, prevPosition));
         if (ReferenceEquals(activeDriver, desiredDriver))
             return;
 
-        SwitchDriver(desiredDriver, previousPosition);
+        SwitchDriver(desiredDriver, prevPosition);
     }
 
     private void SwitchDriver
     (
         IMovementSegmentDriver driver,
-        Vector3?               previousPosition
+        Vector3?               prevPosition
     )
     {
         if (activePlan == null)
             return;
 
-        activeDriver?.Exit(BuildContextForCurrentSegment(previousPosition));
+        activeDriver?.Exit(BuildContextForCurrentSegment(prevPosition));
 
         activeDriver = driver;
         unstuck.Reset();
-        activeDriver.Enter(BuildContextForCurrentSegment(previousPosition));
+        activeDriver.Enter(BuildContextForCurrentSegment(prevPosition));
     }
 
     private MovementExecutionContext BuildContext
     (
         IPlayerCharacter player,
-        Vector3?         previousPosition
+        Vector3?         prevPosition
     ) =>
         new()
         {
-            Config                 = config,
+            Config                 = configStore.Current,
             Player                 = player,
-            Query                  = manager.Query,
+            Planner                = navmeshState.Planner,
             Plan                   = activePlan!,
             SegmentIndex           = activeSegmentIndex,
             Segment                = activePlan!.Segments[activeSegmentIndex],
             ActiveWaypointIndex    = segmentWaypointIndices[activeSegmentIndex],
             SegmentWaypointIndices = segmentWaypointIndices,
             MovementAllowed        = MovementAllowed,
-            PreviousPosition       = previousPosition
+            IsClientPathActive     = condition.Any(ConditionFlag.Jumping61, ConditionFlag.Unknown101),
+            PreviousPosition       = prevPosition
         };
 
     private MovementExecutionContext BuildContextForCurrentSegment
     (
-        Vector3? previousPosition
+        Vector3? prevPosition
     )
     {
-        var player = Service.ObjectTable.LocalPlayer ?? throw new InvalidOperationException("本地玩家不存在，无法构建移动上下文");
-        return new()
-        {
-            Config                 = config,
-            Player                 = player,
-            Query                  = manager.Query,
-            Plan                   = activePlan!,
-            SegmentIndex           = activeSegmentIndex,
-            Segment                = activePlan!.Segments[activeSegmentIndex],
-            ActiveWaypointIndex    = segmentWaypointIndices[activeSegmentIndex],
-            SegmentWaypointIndices = segmentWaypointIndices,
-            MovementAllowed        = MovementAllowed,
-            PreviousPosition       = previousPosition
-        };
+        var player = worldState.LocalPlayer ?? throw new InvalidOperationException("本地玩家不存在，无法构建移动上下文");
+        return BuildContext(player, prevPosition);
     }
 
     private void ConsumeInitialWaypoints
     (
-        Vector3? previousPosition
+        Vector3? prevPosition
     )
     {
-        if (activePlan == null || activeSegmentIndex >= activePlan.Segments.Count)
+        if (activePlan         == null ||
+            activeSegmentIndex >= activePlan.Segments.Count)
             return;
 
-        var context = BuildContextForCurrentSegment(previousPosition);
+        var context = BuildContextForCurrentSegment(prevPosition);
         var nextWaypointIndex = context.Segment.Kind switch
         {
             NavigationSegmentKind.GroundTraverse => WaypointProgression.ConsumeGroundWaypoints(context),
@@ -443,7 +466,7 @@ public sealed class MovementPlanExecutor : IDisposable
         movement.DesiredFacing     = default;
         camera.Enabled             = false;
         camera.SpeedH              = camera.SpeedV = default;
-        if (Service.ObjectTable.LocalPlayer is { } player)
+        if (worldState.LocalPlayer is { } player)
             movement.DesiredPosition = player.Position;
     }
 
@@ -504,14 +527,14 @@ public sealed class MovementPlanExecutor : IDisposable
         return result;
     }
 
-    private unsafe void ExecuteJump()
+    private void ExecuteJump()
     {
-        if (Service.Condition[ConditionFlag.Diving])
+        if (condition[ConditionFlag.Diving])
             return;
 
         if (DateTime.Now >= nextJump)
         {
-            ActionManager.Instance()->UseAction(ActionType.GeneralAction, 2);
+            gameControl.ExecuteJump();
             nextJump = DateTime.Now.AddMilliseconds(100);
         }
     }
@@ -519,7 +542,7 @@ public sealed class MovementPlanExecutor : IDisposable
     private void OnNavmeshChanged
     (
         Navmesh?      navmesh,
-        NavmeshQuery? query
+        RoutePlanner? planner
     ) =>
         Stop();
 
@@ -529,9 +552,12 @@ public sealed class MovementPlanExecutor : IDisposable
         bool          value
     )
     {
-        if (value || !RepathConditions.Contains(flag) || activePlan == null) return;
+        if (value                            ||
+            !RepathConditions.Contains(flag) ||
+            activePlan == null)
+            return;
 
-        Service.Log.Debug("检测到 Condition 变化，重新算路");
+        log.Debug("检测到 Condition 变化，重新算路");
         Fail(MovementFailureReason.RepathRequired);
     }
 
@@ -540,12 +566,6 @@ public sealed class MovementPlanExecutor : IDisposable
         activePlan         == null                   ||
         activeSegmentIndex >= activePlan.Segments.Count;
 
-    private static bool IsAirborne =>
-        Service.Condition.Any(ConditionFlag.InFlight, ConditionFlag.Diving);
-
-    private static readonly FrozenSet<ConditionFlag> RepathConditions =
-    [
-        ConditionFlag.WatchingCutscene,
-        ConditionFlag.Unknown101
-    ];
+    private bool IsAirborne =>
+        condition.Any(ConditionFlag.InFlight, ConditionFlag.Diving);
 }

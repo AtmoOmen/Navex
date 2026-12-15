@@ -11,29 +11,31 @@ public abstract class DebugRecast : IDisposable
 
     public static void DrawBaseInfo
     (
-        UITree  _tree,
-        int     gridW,
-        int     gridH,
-        RcVec3f bbMin,
-        RcVec3f bbMax,
-        float   cellSize,
-        float   cellHeight
+        UITree      _tree,
+        DebugDrawer dd,
+        int         gridW,
+        int         gridH,
+        RcVec3f     bbMin,
+        RcVec3f     bbMax,
+        float       cellSize,
+        float       cellHeight
     )
     {
         _tree.LeafNode($"单元格数量：{gridW}x{gridH}");
-        DrawBaseInfo(_tree, bbMin, bbMax, cellSize, cellHeight);
+        DrawBaseInfo(_tree, dd, bbMin, bbMax, cellSize, cellHeight);
     }
 
     public static void DrawBaseInfo
     (
-        UITree  _tree,
-        RcVec3f bbMin,
-        RcVec3f bbMax,
-        float   cellSize,
-        float   cellHeight
+        UITree      _tree,
+        DebugDrawer dd,
+        RcVec3f     bbMin,
+        RcVec3f     bbMax,
+        float       cellSize,
+        float       cellHeight
     )
     {
-        var playerPos = Service.ObjectTable.LocalPlayer?.Position ?? default;
+        var playerPos = dd.WorldState.LocalPlayer?.Position ?? default;
         _tree.LeafNode($"边界：[{bbMin}] - [{bbMax}]");
         _tree.LeafNode($"单元格大小：{cellSize}x{cellHeight}");
         _tree.LeafNode

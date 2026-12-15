@@ -2,8 +2,8 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Dalamud.Bindings.ImGui;
 using Navex.Core.Build.Flight;
-using Navex.Query;
 using Navex.Core.Navigation.Flight;
+using Navex.Core.Navigation.Planning;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 
@@ -44,7 +44,7 @@ public class DebugVoxelMap : IDisposable
 
     private VoxelMap                     _vm;
     private VoxelPathfind?               _query;
-    private NavmeshQuery?                _navQuery;
+    private RoutePlanner?                _navQuery;
     private UITree                       _tree;
     private DebugDrawer                  _dd;
     private int[]                        _numSubdivPerLevel;
@@ -69,7 +69,7 @@ public class DebugVoxelMap : IDisposable
     (
         VoxelMap       vm,
         VoxelPathfind? query,
-        NavmeshQuery?  navQuery,
+        RoutePlanner?  navQuery,
         UITree         tree,
         DebugDrawer    dd
     )
@@ -93,7 +93,7 @@ public class DebugVoxelMap : IDisposable
             return;
 
         EnsureTileStatsInitialized();
-        var player = Service.ObjectTable.LocalPlayer;
+        var player = _dd.WorldState.LocalPlayer;
 
         if (player != null)
         {
@@ -308,7 +308,7 @@ public class DebugVoxelMap : IDisposable
 
     private void VisualizeRootTile()
     {
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         var l0Desc         = _vm.Levels[0];
 
         for (var i = 0; i < l0Desc.NumCellsTotal; ++i)
@@ -336,7 +336,7 @@ public class DebugVoxelMap : IDisposable
         Vector3 boundsMax
     )
     {
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         if (playerPosition != null &&
             !IsBoundsWithinRenderDistance(boundsMin, boundsMax, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
             return;
@@ -369,7 +369,7 @@ public class DebugVoxelMap : IDisposable
         Vector3 boundsMax
     )
     {
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         if (playerPosition != null &&
             !IsBoundsWithinRenderDistance(boundsMin, boundsMax, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance))
             return;
@@ -400,7 +400,7 @@ public class DebugVoxelMap : IDisposable
 
         var effectiveMode         = ResolveEffectiveQueryVisualizationMode(ns.Length);
         var renderBudget          = Math.Clamp(_queryRenderBudget, 100, 50000);
-        var playerPosition        = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition        = _dd.WorldState.LocalPlayer?.Position;
         var maxHorizontalDistance = _queryRenderHorizontalDistance;
         var maxVerticalDistance   = _queryRenderVerticalDistance;
 

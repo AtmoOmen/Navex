@@ -1,10 +1,14 @@
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Plugin.Services;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Navigation.Models;
 
 namespace Navex.Movement.Planning;
 
 internal sealed class MovementPlanBuilder
+(
+    ICondition condition
+)
 {
     public MovementPlan Build
     (
@@ -84,5 +88,6 @@ internal sealed class MovementPlanBuilder
             GroundCorridor      = segment.GroundCorridor
         };
 
-    private static bool IsAirborne => Service.Condition[ConditionFlag.InFlight] || Service.Condition[ConditionFlag.Diving];
+    private bool IsAirborne => condition[ConditionFlag.InFlight] ||
+                               condition[ConditionFlag.Diving];
 }

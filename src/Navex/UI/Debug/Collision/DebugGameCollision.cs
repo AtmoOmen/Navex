@@ -1,15 +1,17 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Hooking;
 using Dalamud.Interface.Utility;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
-using Navex.Build.Scene;
 using Navex.Core.Geometry;
-using Navex.Internal;
+using Navex.Game;
+using Navex.Hosting;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Debug.Layout;
@@ -22,26 +24,25 @@ using Vector4 = System.Numerics.Vector4;
 
 namespace Navex.UI.Debug.Collision;
 
-// FIXME: fields moved +8 bytes in 7.4
-[StructLayout(LayoutKind.Explicit, Size = 0x1F0)]
-internal unsafe struct ColliderStreamedEx
-{
-    [FieldOffset(0x1D0)]
-    public ColliderStreamed.FileHeader* Header;
-
-    [FieldOffset(0x1D8)]
-    public ColliderStreamed.FileEntry* Entries;
-
-    [FieldOffset(0x1E0)]
-    public ColliderStreamed.Element* Elements;
-}
-
 public unsafe partial class DebugGameCollision : IDisposable
 {
+    [StructLayout(LayoutKind.Explicit, Size = 0x1F0)]
+    private struct ColliderStreamedEx
+    {
+        [FieldOffset(0x1D0)]
+        public ColliderStreamed.FileHeader* Header;
+
+        [FieldOffset(0x1D8)]
+        public ColliderStreamed.FileEntry* Entries;
+
+        [FieldOffset(0x1E0)]
+        public ColliderStreamed.Element* Elements;
+    }
+
     private const float DefaultCollisionRenderHorizontalDistance = 50f;
     private const float DefaultCollisionRenderVerticalDistance   = 10f;
 
-    private readonly PluginConfig _config;
+    private readonly PluginConfigStore _configStore;
     private          UITree       _tree = new();
     private          DebugDrawer  _dd;
     private          BitMask      _shownLayers = new(1);
@@ -74,17 +75,18 @@ public unsafe partial class DebugGameCollision : IDisposable
 
     public DebugGameCollision
     (
-        PluginConfig config,
-        DebugDrawer  dd
+        PluginConfigStore    configStore,
+        DebugDrawer          dd,
+        IGameInteropProvider gameInteropProvider
     )
     {
-        _config          = config;
+        _configStore     = configStore;
         _dd              = dd;
         _meshDynamicData = new(dd.RenderContext, 4 * 1024 * 1024, 4 * 1024 * 1024, 512 * 1024, true);
 
         foreach (var s in Framework.Instance()->BGCollisionModule->SceneManager->Scenes)
         {
-            _raycastHook = Service.Hook.HookFromAddress<RaycastDelegate>((nint)s->VirtualTable->Raycast, RaycastDetour);
+            _raycastHook = gameInteropProvider.HookFromAddress<RaycastDelegate>((nint)s->VirtualTable->Raycast, RaycastDetour);
             break;
         }
     }
@@ -322,7 +324,7 @@ public unsafe partial class DebugGameCollision : IDisposable
                         globalVisitFlag ? "全局访问" : "无";
 
         var type           = coll->GetColliderType();
-        var layoutInstance = LayoutUtil.FindInstance(LayoutWorld.Instance()->ActiveLayout, (coll->LayoutObjectId << 32) | (coll->LayoutObjectId >> 32));
+        var layoutInstance = GameLayoutService.FindInstance(LayoutWorld.Instance()->ActiveLayout, (coll->LayoutObjectId << 32) | (coll->LayoutObjectId >> 32));
         var color = layoutInstance == null || layoutInstance->Id.Type is not InstanceType.BgPart and not InstanceType.CollisionBox ?
                         0xff00ffff :
                         0xffffffff;
@@ -456,7 +458,7 @@ public unsafe partial class DebugGameCollision : IDisposable
             if (MathF.Abs(MathF.Abs(r.X) - MathF.PI) < 0.1f)
                 r.Y *= -1;
 
-            ImGui.SetClipboardText($"{LayoutUtil.Vec3ToSource(t)}, {LayoutUtil.Vec3ToSource(r)}");
+            ImGui.SetClipboardText($"{FormatVector3Literal(t)}, {FormatVector3Literal(r)}");
         }
 
         _tree.LeafNode($"Translation: {Vec3Str(coll->Translation)}");
@@ -498,7 +500,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         if (n.SelectedOrHovered)
         {
             VisualizeColliderMeshPCBNode
-                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatId, _materialId, _materialMask, Service.ObjectTable.LocalPlayer?.Position);
+                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatId, _materialId, _materialMask, _dd.WorldState.LocalPlayer?.Position);
         }
 
         if (!n.Opened)
@@ -612,10 +614,36 @@ public unsafe partial class DebugGameCollision : IDisposable
         RaycastParams* param
     )
     {
-        Service.Log.Debug
+        _dd.Log.Debug
         (
             $"射线检测 (Raycast)：层级={layerMask:X}, 算法={param->Algorithm}, 原点={*param->Origin}, 方向={*param->Direction}, 最大法线={param->MaxPlaneNormalY}, 最大距离={*param->MaxDistance}, 过滤器={param->MaterialFilter->Value:X}/{param->MaterialFilter->Mask:X}"
         );
         return _raycastHook!.Original(self, result, layerMask, param);
+    }
+
+    private static string FormatVector3Literal
+    (
+        Vector3 v
+    ) =>
+        $"new Vector3({FormatFloatLiteral(v.X)}, {FormatFloatLiteral(v.Y)}, {FormatFloatLiteral(v.Z)})";
+
+    private static string FormatFloatLiteral
+    (
+        float f
+    )
+    {
+        if (MathF.Abs(f) < 0.001f)
+            return "0";
+
+        if (MathF.Abs(f - MathF.Round(f)) < 0.001f)
+            return MathF.Round(f).ToString(CultureInfo.InvariantCulture);
+
+        var abs = MathF.Abs(f);
+        if (MathF.Abs(MathF.PI - abs) < 0.1f)
+            return f < 0 ? "-pi" : "pi";
+        if (MathF.Abs((MathF.PI * 0.5f) - abs) < 0.1f)
+            return f < 0 ? "-hpi" : "hpi";
+
+        return f.ToString("0.###f", CultureInfo.InvariantCulture);
     }
 }

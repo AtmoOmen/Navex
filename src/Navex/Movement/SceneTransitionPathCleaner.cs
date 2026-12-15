@@ -1,33 +1,29 @@
-using Navex.Build;
+using Dalamud.Plugin.Services;
+using Navex.Hosting;
+using Navex.Navigation;
 
 namespace Navex.Movement;
 
-public sealed class SceneTransitionPathCleaner : IDisposable
+public sealed class SceneTransitionPathCleaner
+(
+    IClientState        clientState,
+    NavmeshLoadPipeline loadPipeline,
+    AsyncMoveRequest    asyncMoveRequest
+)
+    : IPluginLifecycle
 {
-    private readonly NavmeshManager   _navmeshManager;
-    private readonly AsyncMoveRequest _asyncMoveRequest;
+    public void Start() =>
+        clientState.TerritoryChanged += OnTerritoryChanged;
 
-    public SceneTransitionPathCleaner
-    (
-        NavmeshManager   navmeshManager,
-        AsyncMoveRequest asyncMoveRequest
-    )
-    {
-        _navmeshManager   = navmeshManager;
-        _asyncMoveRequest = asyncMoveRequest;
-
-        Service.ClientState.TerritoryChanged += OnTerritoryChanged;
-    }
-
-    public void Dispose() =>
-        Service.ClientState.TerritoryChanged -= OnTerritoryChanged;
+    public void Stop() =>
+        clientState.TerritoryChanged -= OnTerritoryChanged;
 
     private void OnTerritoryChanged
     (
         uint territoryType
     )
     {
-        _asyncMoveRequest.Stop();
-        _navmeshManager.ClearForSceneChange();
+        asyncMoveRequest.Stop();
+        loadPipeline.ClearForSceneChange();
     }
 }

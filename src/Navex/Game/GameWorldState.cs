@@ -1,0 +1,72 @@
+using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using Lumina.Data;
+using Lumina.Excel;
+using CSFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
+
+namespace Navex.Game;
+
+public sealed class GameWorldState
+(
+    IDataManager   dataManager,
+    ICondition     condition,
+    IObjectTable   objectTable,
+    ITargetManager targetManager,
+    IClientState   clientState
+)
+{
+    public unsafe Language ClientLanguage =>
+        (Language)(CSFramework.Instance()->ClientLanguage + 1);
+
+    public bool IsInCutscene =>
+        condition.Any(ConditionFlag.WatchingCutscene, ConditionFlag.OccupiedInCutSceneEvent);
+
+    public unsafe bool IsTerritoryFullyLoaded =>
+        GameMain.Instance()->TerritoryLoadState == 2;
+
+    public uint CurrentTerritoryID => clientState.TerritoryType;
+
+    public IPlayerCharacter? LocalPlayer => objectTable.LocalPlayer;
+
+    public IGameObject? Target => targetManager.Target;
+
+    public unsafe Vector3 ReferencePosition
+    {
+        get
+        {
+            var sphere = CSFramework.Instance()->BGCollisionModule->ForcedStreamingSphere;
+            return new(sphere.X, sphere.Y, sphere.Z);
+        }
+    }
+
+    public T? GetLuminaRow<T>
+    (
+        uint rowID
+    ) where T : struct, IExcelRow<T> =>
+        dataManager.GameData.GetExcelSheet<T>()?.GetRowOrDefault(rowID);
+
+    public unsafe bool TryGetFlagMarker
+    (
+        out Vector3 playerPosition,
+        out Vector3 flagMarker
+    )
+    {
+        playerPosition = default;
+        flagMarker     = default;
+
+        var map = AgentMap.Instance();
+        if (map                  == null ||
+            map->FlagMarkerCount == 0)
+            return false;
+
+        var marker = map->FlagMapMarkers[0];
+        playerPosition = ReferencePosition;
+        flagMarker     = new(marker.XFloat, float.MaxValue, marker.YFloat);
+        return true;
+    }
+}

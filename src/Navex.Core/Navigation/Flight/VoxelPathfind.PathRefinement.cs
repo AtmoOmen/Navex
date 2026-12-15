@@ -1,8 +1,8 @@
 using System.Numerics;
 using Navex.Core.Build.Flight;
+using Navex.Core.Extensions;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Navigation.Flight.Models;
-using Navex.Core.Navigation.Flight.Utils;
 using Navex.Core.Navigation.Models;
 
 namespace Navex.Core.Navigation.Flight;
@@ -203,14 +203,14 @@ public partial class VoxelPathfind
 
         var horizontalForward = new Vector2(overallDirection.X, overallDirection.Z);
 
-        if (!VoxelMathUtil.TryNormalize(horizontalForward, out var normalizedForward))
+        if (!horizontalForward.TryNormalize(out var normalizedForward))
         {
             horizontalForward = new Vector2(next.p.X - current.p.X, next.p.Z - current.p.Z);
 
-            if (!VoxelMathUtil.TryNormalize(horizontalForward, out normalizedForward))
+            if (!horizontalForward.TryNormalize(out normalizedForward))
             {
                 horizontalForward = new Vector2(current.p.X - previous.p.X, current.p.Z - previous.p.Z);
-                normalizedForward = VoxelMathUtil.TryNormalize(horizontalForward, out var fallback) ?
+                normalizedForward = horizontalForward.TryNormalize(out var fallback) ?
                                         fallback :
                                         Vector2.UnitX;
             }
@@ -271,7 +271,7 @@ public partial class VoxelPathfind
 
         var horizontalOffset = Vector3.Zero;
 
-        if (horizontalCramped && VoxelMathUtil.TryNormalize(new Vector2(horizontalBias.X, horizontalBias.Z), out var horizontalPushDirection))
+        if (horizontalCramped && new Vector2(horizontalBias.X, horizontalBias.Z).TryNormalize(out var horizontalPushDirection))
         {
             var deficit = preferredHorizontal - minHorizontalClearance;
             var maxHorizontalPush = MathF.Min(horizontalScanDistance * FLIGHT_PUSH_SCAN_PUSH_FRACTION, maxHorizontalClearance * FLIGHT_PUSH_MAX_CLEARANCE_FRACTION);
@@ -454,7 +454,7 @@ public partial class VoxelPathfind
 
         if (!resolved.empty || resolved.voxel == VoxelMap.INVALID_VOXEL)
         {
-            if (!VoxelMathUtil.TryNormalize(directionHint, out var normalizedHint))
+            if (!directionHint.TryNormalize(out var normalizedHint))
             {
                 waypoint = default;
                 return false;
@@ -530,7 +530,7 @@ public partial class VoxelPathfind
         if (verticalDrop <= ResolveFlightDescentSmoothingMinDrop())
             return false;
 
-        var horizontalDistance = VoxelMathUtil.HorizontalDistanceXZ(from, to);
+        var horizontalDistance = from.HorizontalDistanceXZ(to);
         if (horizontalDistance <= ResolveFlightDescentNearVerticalDistance())
             return true;
 

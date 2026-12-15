@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Navex.Core.Build.Flight;
+using Navex.Core.Extensions;
 using Navex.Core.Logging;
 using Navex.Core.Navigation.Flight.Models;
-using Navex.Core.Navigation.Flight.Utils;
-using System.Runtime.CompilerServices;
 
 namespace Navex.Core.Navigation.Flight;
 
@@ -383,7 +383,7 @@ public partial class VoxelPathfind
                 break;
             }
 
-            relayPath           = VoxelPathUtil.MergePathSegments(relayPath, nextPath, SCORE_EPSILON);
+            relayPath           = MergePathSegments(relayPath, nextPath, SCORE_EPSILON);
             relayVoxel          = nextVoxel;
             relayOriginDistance = relayDistance;
             relayDistance       = nextDistance;
@@ -645,7 +645,7 @@ public partial class VoxelPathfind
             int capacity
         )
         {
-            var size = VoxelMathUtil.RoundUpPowerOf2(Math.Max(capacity, 16));
+            var size = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(capacity, 16));
             keys   = new ulong[size];
             values = new int[size];
             mask   = size - 1;
@@ -737,7 +737,7 @@ public partial class VoxelPathfind
         public void TrimExcess()
         {
             if (keys.Length <= 2048) return;
-            var size = VoxelMathUtil.RoundUpPowerOf2(Math.Max(Count * 2, 16));
+            var size = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(Count * 2, 16));
             if (size >= keys.Length) return;
             var newKeys   = new ulong[size];
             var newValues = new int[size];
@@ -903,7 +903,7 @@ public partial class VoxelPathfind
             if (TryBuildDirectPath(proxyEndpoint.voxel, toVoxel, proxyEndpoint.p, toPos, out var directTail))
             {
                 logger.Debug("[算路] 飞行体素粗层代理搜索后直连终点成功");
-                return VoxelPathUtil.MergePathSegments(proxyPath, directTail, SCORE_EPSILON);
+                return MergePathSegments(proxyPath, directTail, SCORE_EPSILON);
             }
 
             var tailPath = RunTailSearchFromProxy
@@ -928,7 +928,7 @@ public partial class VoxelPathfind
                         $"[算路] 飞行体素粗层代理搜索后二次粗搜接力完成：访问节点 = {visitedNodes}，路径点 = {tailPath.Count}" :
                         $"[算路] 飞行体素粗层代理搜索后短程接力完成：访问节点 = {visitedNodes}，路径点 = {tailPath.Count}"
                 );
-                return VoxelPathUtil.MergePathSegments(proxyPath, tailPath, SCORE_EPSILON);
+                return MergePathSegments(proxyPath, tailPath, SCORE_EPSILON);
             }
 
             logger.Debug
@@ -937,7 +937,7 @@ public partial class VoxelPathfind
                     $"[算路] 飞行体素粗层代理搜索后二次粗搜接力未达终点（{lastTermination}），访问节点 = {visitedNodes}" :
                     $"[算路] 飞行体素粗层代理搜索后短程接力未达终点（{lastTermination}），访问节点 = {visitedNodes}"
             );
-            return VoxelPathUtil.MergePathSegments(proxyPath, tailPath, SCORE_EPSILON);
+            return MergePathSegments(proxyPath, tailPath, SCORE_EPSILON);
         }
 
         logger.Debug
@@ -1444,6 +1444,51 @@ public partial class VoxelPathfind
         Vector3 Min,
         Vector3 Max
     );
+
+    private static int DetermineEffectiveLookBackDepth
+    (
+        float currentBestScore,
+        float currentNodeGScore,
+        float epsilon
+    )
+    {
+        const int MAX_ANCESTOR_LOOK_BACK = 6;
+
+        if (currentBestScore == float.MaxValue)
+            return MAX_ANCESTOR_LOOK_BACK;
+
+        var improvementRatio = (currentNodeGScore - currentBestScore) / MathF.Max(currentNodeGScore, epsilon);
+        if (improvementRatio < 0.05f)
+            return 2;
+        if (improvementRatio < 0.15f)
+            return 4;
+
+        return MAX_ANCESTOR_LOOK_BACK;
+    }
+
+    private static List<(ulong voxel, Vector3 p)> MergePathSegments
+    (
+        List<(ulong voxel, Vector3 p)> head,
+        List<(ulong voxel, Vector3 p)> tail,
+        float                          epsilon
+    )
+    {
+        if (head.Count == 0)
+            return tail;
+        if (tail.Count == 0)
+            return head;
+
+        List<(ulong voxel, Vector3 p)> merged = new(head.Count + tail.Count);
+        merged.AddRange(head);
+
+        var tailStartIndex = head[^1].voxel == tail[0].voxel && Vector3.DistanceSquared(head[^1].p, tail[0].p) <= epsilon * epsilon ?
+                                 1 :
+                                 0;
+        for (var i = tailStartIndex; i < tail.Count; ++i)
+            merged.Add(tail[i]);
+
+        return merged;
+    }
 
     private readonly record struct TopologyCandidate
     (

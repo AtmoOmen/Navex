@@ -1,10 +1,11 @@
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Navex.Editor.View;
+using Navex.Hosting;
 using Navex.UI.Debug.Collision;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Layout;
 using Navex.UI.Debug.Mesh;
-using Navex.UI.Editor;
 using Navex.UI.Views;
 
 namespace Navex.UI.Windows;
@@ -21,6 +22,7 @@ internal sealed class MainWindow : Window
 
     public MainWindow
     (
+        PluginInfo              pluginInfo,
         DebugDrawer             debugDrawer,
         SettingsView            settingsView,
         WaypointOverlayRenderer waypointOverlay,
@@ -28,7 +30,7 @@ internal sealed class MainWindow : Window
         DebugGameCollision      debugGameColl,
         DebugNavmeshManager     debugNavmeshManager,
         CustomizationEditorView customizationEditor
-    ) : base($"Navex {Plugin.Version}###Navex.MainWindow")
+    ) : base($"Navex {pluginInfo.Version}###Navex.MainWindow")
     {
         this.debugDrawer         = debugDrawer;
         this.settingsView        = settingsView;

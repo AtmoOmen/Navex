@@ -4,8 +4,8 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DotRecast.Detour;
+using System.Diagnostics;
 using Navex.Core.Build.Flight;
-using Navex.Core.Utils;
 using ZstdSharp;
 
 namespace Navex.Core.Build;
@@ -56,7 +56,7 @@ internal static class NavmeshCacheCodec
     {
         EnsureLittleEndian();
 
-        var meshTimer   = StopWatchTimer.Create();
+        var meshStart   = Stopwatch.GetTimestamp();
         var mesh        = navmesh.Mesh;
         var meshParams  = mesh.GetParams();
         var maxVerts    = mesh.GetMaxVertsPerPoly();
@@ -111,8 +111,8 @@ internal static class NavmeshCacheCodec
             meshUncompressedTotal += chunk.UncompressedBytes;
         }
 
-        var meshDuration = meshTimer.Value();
-        var volTimer     = StopWatchTimer.Create();
+        var meshDuration = Stopwatch.GetElapsedTime(meshStart);
+        var volStart     = Stopwatch.GetTimestamp();
         var volume       = navmesh.Volume;
 
         volume?.EnsureMaterialized();
@@ -158,7 +158,7 @@ internal static class NavmeshCacheCodec
             }
         }
 
-        var volumeDuration = volTimer.Value();
+        var volumeDuration = Stopwatch.GetElapsedTime(volStart);
 
         writer.Write(Navmesh.MAGIC);
         writer.Write(Navmesh.VERSION);
@@ -259,7 +259,7 @@ internal static class NavmeshCacheCodec
         var customizationApplied = reader.ReadBoolean();
         var hasVolume            = reader.ReadBoolean();
 
-        var meshTimer = StopWatchTimer.Create();
+        var meshStart = Stopwatch.GetTimestamp();
         var meshParams = new DtNavMeshParams
         {
             orig       = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()),
@@ -398,8 +398,8 @@ internal static class NavmeshCacheCodec
             }
         }
 
-        var meshDuration = meshTimer.Value();
-        var volTimer     = StopWatchTimer.Create();
+        var meshDuration = Stopwatch.GetElapsedTime(meshStart);
+        var volStart     = Stopwatch.GetTimestamp();
         var volCompTotal = 0L;
         var volRawTotal  = 0L;
 
@@ -481,7 +481,7 @@ internal static class NavmeshCacheCodec
             }
         }
 
-        var volumeDuration  = volTimer.Value();
+        var volumeDuration  = Stopwatch.GetElapsedTime(volStart);
         var meshTelemetry   = new Navmesh.CacheSegmentTelemetry(Navmesh.CacheSegmentKind.Mesh,   meshCompressedTotal, meshUncompressedTotal, meshDuration);
         var volumeTelemetry = new Navmesh.CacheSegmentTelemetry(Navmesh.CacheSegmentKind.Volume, volCompTotal,        volRawTotal,           volumeDuration);
         var navmesh         = new Navmesh(customizationVersion, buildSignature, customizationApplied, mesh, volume);

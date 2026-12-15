@@ -4,7 +4,7 @@ using DotRecast.Detour;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Extensions;
-using Navex.Core.Utils;
+using System.Diagnostics;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Debug.Recast;
@@ -259,7 +259,7 @@ public class DebugDetourNavmesh
             perTile.VisuRough = new(dd.RenderContext, tile.data.header.vertCount, tile.data.header.polyCount * primsPerPoly, (int)InstanceID.Count, false);
             using var builder = perTile.VisuRough.Map(dd.RenderContext);
 
-            var timer = StopWatchTimer.Create();
+            var startTime = Stopwatch.GetTimestamp();
 
             // instances differ only by color
             builder.AddInstance(new(Matrix4x3.Identity, IntColor(tileIndex, 0.75f)));
@@ -298,7 +298,7 @@ public class DebugDetourNavmesh
                 }
             }
 
-            Service.Log.Debug($"导航网格粗略可视化区块 #{tileIndex} 构建耗时：{timer.Value().TotalMilliseconds:f3}ms");
+            dd.Log.Debug($"导航网格粗略可视化区块 #{tileIndex} 构建耗时：{Stopwatch.GetElapsedTime(startTime).TotalMilliseconds:f3}ms");
         }
 
         return perTile.VisuRough;
@@ -378,7 +378,7 @@ public class DebugDetourNavmesh
 
     private void VisualizeWithClosedList()
     {
-        var playerPosition        = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition        = dd.WorldState.LocalPlayer?.Position;
         var maxHorizontalDistance = _closedListRenderHorizontalDistance;
         var maxVerticalDistance   = _closedListRenderVerticalDistance;
 
@@ -835,7 +835,7 @@ public class DebugDetourNavmesh
         }
         catch (IndexOutOfRangeException)
         {
-            Service.Log.Debug($"vertex {i} is out of bounds for tile");
+            dd.Log.Debug($"vertex {i} is out of bounds for tile");
             throw;
         }
     }

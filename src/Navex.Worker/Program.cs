@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Navex.Core.Build;
 using Navex.Core.Build.Models;
+using Navex.Worker;
 
 var pipeName     = ReadOption(args, "--pipe");
 var manifestPath = ReadOption(args, "--manifest");
@@ -40,7 +41,7 @@ try
     using (var sceneReader = new BinaryReader(sceneStream, Encoding.UTF8, true))
         scene = BuildScene.Read(sceneReader);
 
-    var builder             = new NavmeshBuilder(scene, manifest.Settings);
+    var builder             = new NavmeshBuilder(scene, manifest.Settings, new ConsoleNavigationLogger());
     var totalProgressWeight = Math.Max(builder.TotalEstimatedTileWeight, 1);
     var finishedWeight      = 0L;
     reporterTask = Task.Run

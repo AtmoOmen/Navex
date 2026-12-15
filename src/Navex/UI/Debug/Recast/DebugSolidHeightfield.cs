@@ -1,7 +1,7 @@
 using System.Numerics;
 using DotRecast.Recast;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
-using Navex.Core.Utils;
+using System.Diagnostics;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Rendering;
@@ -69,7 +69,7 @@ public class DebugSolidHeightfield : DebugRecast
         if (!nr.Opened)
             return;
 
-        DrawBaseInfo(_tree, _hf.width, _hf.height, _hf.bmin, _hf.bmax, _hf.cs, _hf.ch);
+        DrawBaseInfo(_tree, _dd, _hf.width, _hf.height, _hf.bmin, _hf.bmax, _hf.cs, _hf.ch);
         _tree.LeafNode($"边界大小：{_hf.borderSize}");
 
         using var nc = _tree.Node("单元格");
@@ -123,7 +123,7 @@ public class DebugSolidHeightfield : DebugRecast
             using var builder = _visu.Map(_dd.RenderContext);
             var       box     = new AnalyticMeshBox(builder);
 
-            var       timer = StopWatchTimer.Create();
+            var       startTime = Stopwatch.GetTimestamp();
             // TODO: one thing i don't like about current visualization is the lack of edges and/or any depth cues
             var       icell = 0;
             var       icnt  = 0;
@@ -156,7 +156,7 @@ public class DebugSolidHeightfield : DebugRecast
                 world.M43 += _hf.cs;
             }
 
-            Service.Log.Debug($"hf visualization build time: {timer.Value().TotalMilliseconds:f3}ms");
+            _dd.Log.Debug($"hf visualization build time: {Stopwatch.GetElapsedTime(startTime).TotalMilliseconds:f3}ms");
         }
 
         return _visu;

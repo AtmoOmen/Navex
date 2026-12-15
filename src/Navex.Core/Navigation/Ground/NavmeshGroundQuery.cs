@@ -5,8 +5,8 @@ using Navex.Core.Build;
 using Navex.Core.Build.Ground;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Ground.Models;
+using System.Diagnostics;
 using Navex.Core.Extensions;
-using Navex.Core.Utils;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Logging;
 using Navex.Core.Navigation.Models;
@@ -45,7 +45,7 @@ public sealed class NavmeshGroundQuery
         query.LastPath.Clear();
         cancel.ThrowIfCancellationRequested();
 
-        var timer    = StopWatchTimer.Create();
+        var startTime = Stopwatch.GetTimestamp();
         var startRef = query.FindNearestMeshPoly(from, allowUnreachable: false);
         var endRef   = query.FindNearestMeshPoly(to,   allowUnreachable: false);
 
@@ -100,7 +100,7 @@ public sealed class NavmeshGroundQuery
         query.LastPath.AddRange(corridor);
         cancel.ThrowIfCancellationRequested();
 
-        LogMeshResult(from, plannerResult, startRef, endRef, lastPoly, timer.Value());
+        LogMeshResult(from, plannerResult, startRef, endRef, lastPoly, Stopwatch.GetElapsedTime(startTime));
         return plannerResult;
     }
 

@@ -1,9 +1,8 @@
 using System.Numerics;
 using Dalamud.Game.ClientState.Objects.SubKinds;
-using Navex.Internal;
-using Navex.Core.Navigation.Enums;
+using Navex.Core.Navigation.Planning;
+using Navex.Hosting;
 using Navex.Movement.Planning;
-using Navex.Query;
 
 namespace Navex.Movement.Execution;
 
@@ -11,13 +10,14 @@ internal sealed class MovementExecutionContext
 {
     public required PluginConfig       Config                 { get; init; }
     public required IPlayerCharacter   Player                 { get; init; }
-    public required NavmeshQuery?      Query                  { get; init; }
+    public required RoutePlanner?      Planner                { get; init; }
     public required MovementPlan       Plan                   { get; init; }
     public required int                SegmentIndex           { get; init; }
     public required MovementSegment    Segment                { get; init; }
     public required int                ActiveWaypointIndex    { get; init; }
     public required IReadOnlyList<int> SegmentWaypointIndices { get; init; }
     public required bool               MovementAllowed        { get; init; }
+    public required bool               IsClientPathActive     { get; init; }
     public          Vector3?           PreviousPosition       { get; init; }
 
     public int  WaypointCount         => Segment.Waypoints.Count;

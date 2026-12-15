@@ -1,12 +1,12 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
-using Navex.Build;
-using Navex.Build.Scene;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Models;
-using Navex.Core.Utils;
+using Navex.Game;
+using Navex.Game.Scene;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Rendering;
@@ -16,13 +16,14 @@ namespace Navex.UI.Debug.Collision;
 
 public class DebugExtractedCollision : IDisposable
 {
-    private SceneDefinition    _scene;
-    private SceneExtractor     _extractor;
-    private UITree             _tree;
-    private DebugDrawer        _dd;
-    private DebugGameCollision _coll;
-    private EffectMesh.Data?   _visu;
-    private string             _configDirectory;
+    private readonly GameLayoutService _layoutService;
+    private          SceneDefinition   _scene;
+    private          SceneExtractor    _extractor;
+    private          UITree            _tree;
+    private          DebugDrawer       _dd;
+    private          DebugGameCollision _coll;
+    private          EffectMesh.Data?  _visu;
+    private          string            _configDirectory;
 
     public DebugExtractedCollision
     (
@@ -31,6 +32,7 @@ public class DebugExtractedCollision : IDisposable
         UITree             tree,
         DebugDrawer        dd,
         DebugGameCollision coll,
+        GameLayoutService  layoutService,
         string             configDir
     )
     {
@@ -39,6 +41,7 @@ public class DebugExtractedCollision : IDisposable
         _tree            = tree;
         _dd              = dd;
         _coll            = coll;
+        _layoutService   = layoutService;
         _configDirectory = configDir;
     }
 
@@ -272,7 +275,7 @@ public class DebugExtractedCollision : IDisposable
             _visu = new(_dd.RenderContext, nv, np, ni, false);
             using var builder = _visu.Map(_dd.RenderContext);
 
-            var timer = StopWatchTimer.Create();
+            var startTime = Stopwatch.GetTimestamp();
             nv = np   = ni = 0;
 
             foreach (var mesh in _extractor.Meshes.Values)
@@ -297,7 +300,7 @@ public class DebugExtractedCollision : IDisposable
                 ni += mesh.Instances.Count;
             }
 
-            Service.Log.Debug($"网格可视化构建耗时：{timer.Value().TotalMilliseconds:f3}ms");
+            _dd.Log.Debug($"网格可视化构建耗时：{Stopwatch.GetElapsedTime(startTime).TotalMilliseconds:f3}ms");
         }
 
         return _visu;
@@ -401,7 +404,7 @@ public class DebugExtractedCollision : IDisposable
 
     private void ExportMesh()
     {
-        var key     = NavmeshManager.GetCacheKey(_scene);
+        var key     = _layoutService.GetCacheKey(_scene);
         var outFile = new FileInfo($"{_configDirectory}/export/{key}.obj");
 
         var verts = new List<Vector3>();
@@ -433,6 +436,6 @@ public class DebugExtractedCollision : IDisposable
         foreach (var p in polys)
             writer.WriteLine($"f {p.V1 + 1} {p.V2 + 1} {p.V3 + 1}");
 
-        Service.Log.Debug($"wrote DotRecast geom file to {outFile}");
+        _dd.Log.Debug($"wrote DotRecast geom file to {outFile}");
     }
 }

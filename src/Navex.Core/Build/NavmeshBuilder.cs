@@ -12,7 +12,7 @@ using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Models;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
-using Navex.Core.Utils;
+using Navex.Core.Logging;
 using Matrix4x3 = Navex.Core.Geometry.Matrix4x3;
 using SceneExtractor = Navex.Core.Build.BuildScene;
 
@@ -197,12 +197,16 @@ public class NavmeshBuilder
     private int   _voxelizerNumY = 1;
     private int   _voxelizerNumZ = 1;
 
+    private readonly INavigationLogger logger;
+
     public NavmeshBuilder
     (
-        SceneExtractor  scene,
-        NavmeshSettings settings
+        SceneExtractor     scene,
+        NavmeshSettings    settings,
+        INavigationLogger? logger = null
     )
     {
+        this.logger    = logger ?? NullNavigationLogger.Instance;
         Settings       = settings;
         Flyable        = settings.Flyable;
         BuildSignature = Settings.BuildSignature();
@@ -211,7 +215,7 @@ public class NavmeshBuilder
         BoundsMin = new(WorldBoundsMin);
         BoundsMax = new(WorldBoundsMax);
         NumTilesX = NumTilesZ = ResolveGroundTileCount(Scene, Settings);
-        NavmeshBuildLog.Debug($"[NavmeshBuilder] 开始构建 {NumTilesX}x{NumTilesZ} 路网，自定义版本 = {settings.CustomizationVersion}");
+        this.logger.Debug($"[NavmeshBuilder] 开始构建 {NumTilesX}x{NumTilesZ} 路网，自定义版本 = {settings.CustomizationVersion}");
 
         var navmeshParams = new DtNavMeshParams
         {
@@ -287,7 +291,7 @@ public class NavmeshBuilder
             _voxelizerNumZ = l1z * l2z;
         }
 
-        var bucketTimer    = StopWatchTimer.Create();
+        var bucketStart    = Stopwatch.GetTimestamp();
         var bucketedInputs = BucketTileInputs();
         _tileInputs               = bucketedInputs.Inputs;
         _tileBuildOrder           = bucketedInputs.TileBuildOrder;
@@ -297,7 +301,7 @@ public class NavmeshBuilder
         _totalRasterJobReferences = bucketedInputs.TotalRasterJobReferences;
         _preparedTerrainBytes     = bucketedInputs.PreparedTerrainBytes;
         TotalEstimatedTileWeight  = bucketedInputs.TotalEstimatedTileWeight;
-        NavmeshBuildLog.Debug($"[NavmeshBuilder] 瓦片分桶耗时 {bucketTimer.Value().TotalMilliseconds:f1} ms");
+        this.logger.Debug($"[NavmeshBuilder] 瓦片分桶耗时 {Stopwatch.GetElapsedTime(bucketStart).TotalMilliseconds:f1} ms");
 
         return;
 
@@ -494,24 +498,24 @@ public class NavmeshBuilder
         };
     }
 
-    private static void LogBuildTelemetry
+    private void LogBuildTelemetry
     (
         BuildTelemetrySummary telemetry
     )
     {
-        NavmeshBuildLog.Debug
+        logger.Debug
         (
             $"[NavmeshBuilder] 构建线程信息：可用核心数 = {telemetry.MaxAvailableCores}，实际线程数 = {telemetry.ThreadCount}"
         );
-        NavmeshBuildLog.Debug
+        logger.Debug
         (
             $"[NavmeshBuilder] Raster job 统计：唯一 job 数 = {telemetry.UniqueRasterJobCount}，覆盖倍率 = {telemetry.JobCoverageMultiplier:f2}，地形预处理缓存 = {telemetry.PreparedTerrainBytes / 1024.0 / 1024.0:f2} MiB"
         );
-        NavmeshBuildLog.Debug("[NavmeshBuilder] 阶段统计（总计 / 单瓦片均值 / 最慢瓦片）");
+        logger.Debug("[NavmeshBuilder] 阶段统计（总计 / 单瓦片均值 / 最慢瓦片）");
 
         foreach (var phase in telemetry.Phases)
         {
-            NavmeshBuildLog.Debug
+            logger.Debug
             (
                 $"[NavmeshBuilder] {phase.Name}: 总计 {TicksToMilliseconds(phase.TotalTicks):f1} ms，占比 {phase.ShareOfPhaseTicks:P1}，均值 {TicksToMilliseconds(phase.AverageTicks):f2} ms，最慢瓦片 {phase.SlowestTileX}x{phase.SlowestTileZ} = {TicksToMilliseconds(phase.MaxTicks):f1} ms"
             );
@@ -519,17 +523,17 @@ public class NavmeshBuilder
 
         var detailPhase = telemetry.Phases.FirstOrDefault(phase => phase.Name == "Recast: 细节网格");
         if (detailPhase is { ShareOfPhaseTicks: >= 0.30 })
-            NavmeshBuildLog.Information("[NavmeshBuilder] 细节网格耗时占比较高，如仅需快速验证，可启用“快速构建（关闭细节网格）”");
+            logger.Information("[NavmeshBuilder] 细节网格耗时占比较高，如仅需快速验证，可启用“快速构建（关闭细节网格）”");
 
         if (telemetry.SlowTiles.Count > 0)
         {
             var slowestTiles = string.Join("，", telemetry.SlowTiles.Select(tile => $"{tile.TileX}x{tile.TileZ} = {TicksToMilliseconds(tile.TotalTicks):f1} ms"));
-            NavmeshBuildLog.Debug($"[NavmeshBuilder] 最慢瓦片 Top {telemetry.SlowTiles.Count}: {slowestTiles}");
+            logger.Debug($"[NavmeshBuilder] 最慢瓦片 Top {telemetry.SlowTiles.Count}: {slowestTiles}");
         }
 
         foreach (var tile in telemetry.SlowTiles)
         {
-            NavmeshBuildLog.Debug
+            logger.Debug
             (
                 $"[NavmeshBuilder] 慢瓦片 {tile.TileX}x{tile.TileZ}: 几何 job {tile.GeometryJobCount}，地形 job {tile.TerrainJobCount}，唯一 job {tile.UniqueJobCount}，Primitive {tile.PrimitiveCount}，预估 span 权重 {tile.EstimatedSpanWeight}，紧凑前 span {tile.PreCompactSpanCount}，Poly {tile.PolyCount}，Vert {tile.VertCount}，DetailTri {tile.DetailTriCount}"
             );
@@ -546,7 +550,7 @@ public class NavmeshBuilder
         var tileCount   = NumTilesX * NumTilesZ;
         var threadCount = Math.Max(1, Environment.ProcessorCount);
         var builtTiles  = new TileBuildResult[tileCount];
-        var buildTimer  = StopWatchTimer.Create();
+        var buildStart  = Stopwatch.GetTimestamp();
         var nextIndex   = -1;
 
         Parallel.For
@@ -571,7 +575,7 @@ public class NavmeshBuilder
             }
         );
 
-        var parallelDuration = buildTimer.Value();
+        var parallelDuration = Stopwatch.GetElapsedTime(buildStart);
         LastBuildTelemetry = SummarizeBuildTelemetry
         (
             builtTiles,
@@ -582,7 +586,7 @@ public class NavmeshBuilder
             _totalRasterJobReferences,
             _preparedTerrainBytes
         );
-        NavmeshBuildLog.Debug
+        logger.Debug
         (
             $"[NavmeshBuilder] 并行瓦片构建耗时 {parallelDuration.TotalMilliseconds:f1} ms，可用核心数 = {Environment.ProcessorCount}，实际线程数 = {threadCount}"
         );
@@ -596,7 +600,7 @@ public class NavmeshBuilder
         bool                           collectIntermediates
     )
     {
-        var mergeTimer = StopWatchTimer.Create();
+        var mergeStart = Stopwatch.GetTimestamp();
         List<RcBuilderResult> debugResults = collectIntermediates ?
                                                  new(builtTiles.Count) :
                                                  [];
@@ -626,7 +630,7 @@ public class NavmeshBuilder
 
         Navmesh.GeneratedClimbDownLinkCount = climbLinks;
         Navmesh.GeneratedEdgeJumpLinkCount  = jumpLinks;
-        NavmeshBuildLog.Debug($"[NavmeshBuilder] 结果合并耗时 {mergeTimer.Value().TotalMilliseconds:f1} ms");
+        logger.Debug($"[NavmeshBuilder] 结果合并耗时 {Stopwatch.GetElapsedTime(mergeStart).TotalMilliseconds:f1} ms");
         return debugResults;
     }
 
@@ -1051,7 +1055,7 @@ public class NavmeshBuilder
                     if (!acceptedLinks!.Add(key))
                         continue;
 
-                    navmeshConfig.AddOffMeshConnection(start, end, Settings.AgentRadius, false, 0, area, flags, kind);
+                    navmeshConfig.AddOffMeshConnection(start, end, Settings.AgentRadius, false, 0, area, flags, kind, null, logger);
                     prev = p;
                     acceptedCount++;
                 }
@@ -1084,7 +1088,8 @@ public class NavmeshBuilder
                 (NavmeshArea)connection.Area,
                 (NavmeshPolyFlags)connection.Flags,
                 (NavmeshOffMeshKind)connection.Kind,
-                connection.TraversalProfile
+                connection.TraversalProfile,
+                logger
             );
         }
     }

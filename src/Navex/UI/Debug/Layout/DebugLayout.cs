@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Group;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
@@ -6,7 +7,7 @@ using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using FFXIVClientStructs.Interop;
 using Lumina.Excel.Sheets;
-using Navex.Build.Scene;
+using Navex.Game;
 using Navex.UI.Debug.Collision;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
@@ -28,24 +29,27 @@ public unsafe partial class DebugLayout : IDisposable
         public Collider*        Collider;
     }
 
-    private UITree                          _tree = new();
-    private DebugGameCollision              _coll;
-    private DebugDrawer                     _dd;
-    private Dictionary<ulong, InstanceData> _insts               = new();
-    private bool                            _groupByLayerGroup   = true;
-    private bool                            _groupByLayer        = true;
-    private bool                            _groupByInstanceType = true;
-    private bool                            _groupByMaterial;
-    private string                          _filterById = "";
+    private readonly IDataManager                    _dataManager;
+    private          UITree                          _tree = new();
+    private          DebugGameCollision              _coll;
+    private          DebugDrawer                     _dd;
+    private          Dictionary<ulong, InstanceData> _insts               = new();
+    private          bool                            _groupByLayerGroup   = true;
+    private          bool                            _groupByLayer        = true;
+    private          bool                            _groupByInstanceType = true;
+    private          bool                            _groupByMaterial;
+    private          string                          _filterById = "";
 
     public DebugLayout
     (
         DebugDrawer        dd,
-        DebugGameCollision coll
+        DebugGameCollision coll,
+        IDataManager       dataManager
     )
     {
-        _dd   = dd;
-        _coll = coll;
+        _dd          = dd;
+        _coll        = coll;
+        _dataManager = dataManager;
     }
 
     public void Dispose()
@@ -55,9 +59,10 @@ public unsafe partial class DebugLayout : IDisposable
     public void Draw()
     {
         DrawWorld(LayoutWorld.Instance());
-        var terr = Service.LuminaRow<TerritoryType>(Service.ClientState.TerritoryType);
+        var terrID = _dd.WorldState.CurrentTerritoryID;
+        var terr   = _dd.WorldState.GetLuminaRow<TerritoryType>(terrID);
         if (terr != null)
-            DrawFile($"Territory {Service.ClientState.TerritoryType}", $"bg/{terr.Value.Bg}.lvb");
+            DrawFile($"Territory {terrID}", $"bg/{terr.Value.Bg}.lvb");
         DrawComparison(LayoutWorld.Instance()->ActiveLayout);
         _insts.Clear();
     }
@@ -127,8 +132,8 @@ public unsafe partial class DebugLayout : IDisposable
 
         if (ni.Opened)
         {
-            tree.LeafNode($"Primary: {inst->HavePrimary()} '{LayoutUtil.ReadString(inst->GetPrimaryPath())}'");
-            tree.LeafNode($"Secondary: {inst->HaveSecondary()} '{LayoutUtil.ReadString(inst->GetSecondaryPath())}'");
+            tree.LeafNode($"Primary: {inst->HavePrimary()} '{GameLayoutService.ReadString(inst->GetPrimaryPath())}'");
+            tree.LeafNode($"Secondary: {inst->HaveSecondary()} '{GameLayoutService.ReadString(inst->GetSecondaryPath())}'");
             tree.LeafNode($"Translation: {*inst->GetTranslationImpl()}");
             tree.LeafNode($"Rotation: {*inst->GetRotationImpl()}");
             tree.LeafNode($"Scale: {*inst->GetScaleImpl()}");
@@ -349,7 +354,7 @@ public unsafe partial class DebugLayout : IDisposable
 
         _tree.LeafNode($"初始化状态：{manager->InitState}");
         _tree.LeafNode($"初始化参数：类型={manager->Type}，领地 ID={manager->TerritoryTypeId}，CFC={manager->CfcId}，筛选键={manager->LayerFilterKey:X}");
-        _tree.LeafNode($"季节/节日 (Festivals)：状态={manager->FestivalStatus} [{LayoutUtil.FestivalsString(manager->ActiveFestivals)}]");
+        _tree.LeafNode($"季节/节日 (Festivals)：状态={manager->FestivalStatus} [{GameLayoutService.FormatFestivals(manager->ActiveFestivals)}]");
         _tree.LeafNode($"流式加载管理器：{(nint)manager->StreamingManager:X}");
         _tree.LeafNode($"环境管理器：{(nint)manager->Environment:X}");
         _tree.LeafNode($"OBSet 管理器：{(nint)manager->OBSetManager:X}");
@@ -433,7 +438,7 @@ public unsafe partial class DebugLayout : IDisposable
         {
             if (n.Opened)
             {
-                var activeFilter = LayoutUtil.FindFilter(manager);
+                var activeFilter = GameLayoutService.FindFilter(manager);
                 foreach (var (k, v) in manager->Filters)
                     _tree.LeafNode($"{k:X} = terr={v.Value->TerritoryTypeId} cfc={v.Value->CfcId}{(v.Value == activeFilter ? " (激活)" : "")}");
             }
@@ -518,7 +523,7 @@ public unsafe partial class DebugLayout : IDisposable
         if (!n.Opened)
             return;
 
-        var lgb = Service.DataManager.GetFile(path);
+        var lgb = _dataManager.GetFile(path);
         if (lgb == null)
             return;
 
@@ -562,10 +567,10 @@ public unsafe partial class DebugLayout : IDisposable
             return false;
         var general = header->General;
         _tree.LeafNode($"Have layer groups: {general->HaveLayerGroups}");
-        _tree.LeafNode($"Terrain: {LayoutUtil.ReadString(general->PathTerrain)}");
+        _tree.LeafNode($"Terrain: {GameLayoutService.ReadString(general->PathTerrain)}");
         _tree.LeafNode($"Env spaces: {general->NumEnvSpaces} at +{general->OffsetEnvSpaces}");
-        _tree.LeafNode($"Sky visibility: {LayoutUtil.ReadString(general->PathSkyVisibility)}");
-        _tree.LeafNode($"LCB: {LayoutUtil.ReadString(general->PathLCB)} (uw={general->HaveLCBUW})");
+        _tree.LeafNode($"Sky visibility: {GameLayoutService.ReadString(general->PathSkyVisibility)}");
+        _tree.LeafNode($"LCB: {GameLayoutService.ReadString(general->PathLCB)} (uw={general->HaveLCBUW})");
 
         using (var ng = _tree.Node
                    ($"Embedded layer groups ({header->NumEmbeddedLayerGroups} at +{header->OffsetEmbeddedLayerGroups})", header->NumEmbeddedLayerGroups == 0))
@@ -583,7 +588,7 @@ public unsafe partial class DebugLayout : IDisposable
             if (ng.Opened)
             {
                 for (var i = 0; i < header->NumLayerGroupResources; ++i)
-                    DrawFile($"Layer group {i}", LayoutUtil.ReadString(header->LayerGroupResource(header->LayerGroupResourceOffsets[i])));
+                    DrawFile($"Layer group {i}", GameLayoutService.ReadString(header->LayerGroupResource(header->LayerGroupResourceOffsets[i])));
             }
         }
 
@@ -615,7 +620,7 @@ public unsafe partial class DebugLayout : IDisposable
     {
         using var n = _tree.Node
         (
-            $"{tag}: {header->Id} '{LayoutUtil.ReadString(header->LayerGroupName)}', {header->NumLayers} layers at +{header->OffsetLayers}",
+            $"{tag}: {header->Id} '{GameLayoutService.ReadString(header->LayerGroupName)}', {header->NumLayers} layers at +{header->OffsetLayers}",
             header->NumLayers == 0
         );
         if (!n.Opened)
@@ -633,7 +638,7 @@ public unsafe partial class DebugLayout : IDisposable
             var layerUnks = ""; // $", u20={layer->u20}, u1C={layer->u1C}, u10={layer->u10}, u11={layer->u11}";
             using var nl = _tree.Node
             (
-                $"[{layer->Key:X4}] '{LayoutUtil.ReadString(layer->LayerName)}': festival={layer->Festival.Id}/{layer->Festival.Phase}, filter={filterString}, {layer->NumInstances} instances at +{layer->OffsetInstances}{layerUnks}, offset=+{header->OffsetLayers}+{layerOffset}",
+                $"[{layer->Key:X4}] '{GameLayoutService.ReadString(layer->LayerName)}': festival={layer->Festival.Id}/{layer->Festival.Phase}, filter={filterString}, {layer->NumInstances} instances at +{layer->OffsetInstances}{layerUnks}, offset=+{header->OffsetLayers}+{layerOffset}",
                 layer->NumInstances == 0 /*, layer->u20 != 0 || layer->u1C != 0 ? 0xff0000ff : 0xffffffff*/
             );
 
@@ -645,7 +650,7 @@ public unsafe partial class DebugLayout : IDisposable
                     var instUnk  = ""; // $", u8={instance->u8}";
                     using var ni = _tree.Node
                     (
-                        $"[{instance->Key:X}] '{LayoutUtil.ReadString(instance->Name)}': type={instance->Type}{instUnk}, trans={instance->Transform.Translation}, rot={instance->Transform.Rotation}, scale={instance->Transform.Scale}, offset=+{layer->OffsetInstances}+{instOffset}"
+                        $"[{instance->Key:X}] '{GameLayoutService.ReadString(instance->Name)}': type={instance->Type}{instUnk}, trans={instance->Transform.Translation}, rot={instance->Transform.Rotation}, scale={instance->Transform.Scale}, offset=+{layer->OffsetInstances}+{instOffset}"
                     );
 
                     if (ni.Opened)
@@ -654,8 +659,8 @@ public unsafe partial class DebugLayout : IDisposable
                         {
                             case InstanceType.BgPart:
                                 var instanceBgPart = (FileLayerGroupInstanceBgPart*)instance;
-                                _tree.LeafNode($"Mdl: {LayoutUtil.ReadString(instanceBgPart->PathMdl)}");
-                                _tree.LeafNode($"Pcb: {LayoutUtil.ReadString(instanceBgPart->PathPcb)}");
+                                _tree.LeafNode($"Mdl: {GameLayoutService.ReadString(instanceBgPart->PathMdl)}");
+                                _tree.LeafNode($"Pcb: {GameLayoutService.ReadString(instanceBgPart->PathPcb)}");
                                 _tree.LeafNode($"Collider type: {instanceBgPart->ColliderType}");
                                 _tree.LeafNode
                                 (
@@ -681,7 +686,7 @@ public unsafe partial class DebugLayout : IDisposable
                             case InstanceType.SharedGroup:
                             case InstanceType.HelperObject:
                                 var instancePrefab = (FileLayerGroupInstanceSharedGroup*)instance;
-                                DrawFile("Path", LayoutUtil.ReadString(instancePrefab->Path));
+                                DrawFile("Path", GameLayoutService.ReadString(instancePrefab->Path));
                                 //_tree.LeafNode($"Unks: types={instancePrefab->u34} {instancePrefab->u40}, other={instancePrefab->u38} {instancePrefab->u3C}");
                                 break;
                             case InstanceType.CollisionBox:
@@ -693,7 +698,7 @@ public unsafe partial class DebugLayout : IDisposable
                                 );
                                 _tree.LeafNode($"Misc: active={instanceCollGen->ActiveByDefault}, layer43h={instanceCollGen->Layer43h}");
                                 //_tree.LeafNode($"Unks: u34={instanceCollGen->u34}");
-                                _tree.LeafNode($"Pcb: {LayoutUtil.ReadString(instanceCollGen->Path)}");
+                                _tree.LeafNode($"Pcb: {GameLayoutService.ReadString(instanceCollGen->Path)}");
                                 break;
                         }
                     }
@@ -709,7 +714,7 @@ public unsafe partial class DebugLayout : IDisposable
         LayoutManager* layout
     )
     {
-        var activeFilter = LayoutUtil.FindFilter(layout);
+        var activeFilter = GameLayoutService.FindFilter(layout);
         var terrId = activeFilter != null ?
                          activeFilter->TerritoryTypeId :
                          layout->TerritoryTypeId;
@@ -717,7 +722,7 @@ public unsafe partial class DebugLayout : IDisposable
                         activeFilter->CfcId :
                         layout->CfcId;
 
-        var terr = Service.LuminaRow<TerritoryType>(terrId);
+        var terr = _dd.WorldState.GetLuminaRow<TerritoryType>(terrId);
         if (terr == null || layout == null)
             return;
 
@@ -725,7 +730,7 @@ public unsafe partial class DebugLayout : IDisposable
         if (!n.Opened)
             return;
 
-        var lvb = Service.DataManager.GetFile($"bg/{terr.Value.Bg}.lvb");
+        var lvb = _dataManager.GetFile($"bg/{terr.Value.Bg}.lvb");
 
         if (lvb != null)
         {

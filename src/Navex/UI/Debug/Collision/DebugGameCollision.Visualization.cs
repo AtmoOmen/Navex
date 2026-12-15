@@ -11,14 +11,14 @@ namespace Navex.UI.Debug.Collision;
 public unsafe partial class DebugGameCollision
 {
     public bool HasRenderDistanceReferencePosition =>
-        Service.ObjectTable.LocalPlayer != null;
+        _dd.WorldState.LocalPlayer != null;
 
     public bool IsBoundsWithinEditorRenderDistance
     (
         AABB bounds
     )
     {
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         return playerPosition == null ||
                IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, playerPosition.Value, _renderHorizontalDistance, _renderVerticalDistance);
     }
@@ -29,7 +29,7 @@ public unsafe partial class DebugGameCollision
         Vector3 end
     )
     {
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         if (playerPosition == null)
             return true;
 
@@ -42,7 +42,7 @@ public unsafe partial class DebugGameCollision
         AABB bounds
     )
     {
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         if (playerPosition == null)
             return 0f;
 
@@ -64,7 +64,7 @@ public unsafe partial class DebugGameCollision
         if (coll == null)
             return;
 
-        var playerPosition = Service.ObjectTable.LocalPlayer?.Position;
+        var playerPosition = _dd.WorldState.LocalPlayer?.Position;
         if (!ShouldVisualizeCollider(coll, playerPosition))
             return;
 
@@ -141,7 +141,7 @@ public unsafe partial class DebugGameCollision
 
         Vector3 trans;
         coll->GetTranslation(&trans);
-        _dd.DrawWorldLine(Service.ObjectTable.LocalPlayer?.Position ?? default, trans, 0xFFFF00FF);
+        _dd.DrawWorldLine(_dd.WorldState.LocalPlayer?.Position ?? default, trans, 0xFFFF00FF);
     }
 
     private void VisualizeColliderMesh
@@ -260,7 +260,7 @@ public unsafe partial class DebugGameCollision
         uint          color
     )
     {
-        var numSegments = CurveApproxUtil.CalculateCircleSegments(world.Row0.Length(), 360.Degrees(), 0.1f);
+        var numSegments = DebugDrawer.CalculateCircleSegments(world.Row0.Length(), 360.Degrees(), 0.1f);
         var prev1       = world.TransformCoordinate(new(0, +1, 1));
         var prev2       = world.TransformCoordinate(new(0, -1, 1));
 
@@ -290,7 +290,7 @@ public unsafe partial class DebugGameCollision
     )
     {
         _dd.DrawWorldSphere(worldPos, 0.1f, color);
-        if (Service.ObjectTable.LocalPlayer is { } p)
+        if (_dd.WorldState.LocalPlayer is { } p)
             _dd.DrawWorldLine(p.Position, worldPos, color);
     }
 

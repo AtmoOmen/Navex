@@ -2,7 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Navex.Core.Build.Flight;
-using Navex.Core.Navigation.Flight.Utils;
+using Navex.Core.Extensions;
 using Navex.Core.Navigation.Flight.Models;
 
 namespace Navex.Core.Navigation.Flight;
@@ -121,7 +121,7 @@ public partial class VoxelPathfind
 
         foreach (var (l1Voxel, l1Dist) in l1DistanceField)
         {
-            var l0Index = VoxelIndexUtil.ExtractL0Index(l1Voxel);
+            var l0Index = new VoxelID(l1Voxel).L0Index;
             if (!l0DistanceField.TryGetValue(l0Index, out var existing) || l1Dist < existing)
                 l0DistanceField[l0Index] = l1Dist;
         }
@@ -197,7 +197,7 @@ public partial class VoxelPathfind
 
         foreach (var (l1Voxel, l1Dist) in l1DistanceField)
         {
-            var l0Index = VoxelIndexUtil.ExtractL0Index(l1Voxel);
+            var l0Index = new VoxelID(l1Voxel).L0Index;
             if (!l0DistanceField.TryGetValue(l0Index, out var existing) || l1Dist < existing)
                 l0DistanceField[l0Index] = l1Dist;
         }
@@ -270,7 +270,7 @@ public partial class VoxelPathfind
         currentL1CorridorRadius = corridorRadius;
         l0PathSet               = [];
         foreach (var l1Voxel in pathSet)
-            l0PathSet.Add(VoxelIndexUtil.ExtractL0Index(l1Voxel));
+            l0PathSet.Add(new VoxelID(l1Voxel).L0Index);
 
         if (corridorRadius <= 0)
         {
@@ -319,7 +319,7 @@ public partial class VoxelPathfind
 
         foreach (var (l1Voxel, distance) in distances)
         {
-            var l0Index = VoxelIndexUtil.ExtractL0Index(l1Voxel);
+            var l0Index = new VoxelID(l1Voxel).L0Index;
             if (!l0CorridorDistance.TryGetValue(l0Index, out var existing) || distance < existing)
                 l0CorridorDistance[l0Index] = distance;
         }
@@ -343,7 +343,7 @@ public partial class VoxelPathfind
     {
         var horizontalDelta    = new Vector2(toPos.X - fromPos.X, toPos.Z - fromPos.Z);
         var horizontalDistance = horizontalDelta.Length();
-        var forward = VoxelMathUtil.TryNormalize(horizontalDelta, out var normalizedForward) ?
+        var forward = horizontalDelta.TryNormalize(out var normalizedForward) ?
                           normalizedForward :
                           Vector2.UnitX;
         var right            = new Vector2(-forward.Y, forward.X);
@@ -363,7 +363,7 @@ public partial class VoxelPathfind
         bool    mixedGoal
     )
     {
-        var horizontalL1Cells = VoxelMathUtil.HorizontalDistanceXZ(fromPos, toPos) / MathF.Max(MathF.Max(l1Desc.CellSize.X, l1Desc.CellSize.Z), SCORE_EPSILON);
+        var horizontalL1Cells = fromPos.HorizontalDistanceXZ(toPos) / MathF.Max(MathF.Max(l1Desc.CellSize.X, l1Desc.CellSize.Z), SCORE_EPSILON);
         var verticalL1Cells   = MathF.Abs(fromPos.Y - toPos.Y)                     / MathF.Max(l1Desc.CellSize.Y,                               SCORE_EPSILON);
         var estimatedCells    = horizontalL1Cells + (verticalL1Cells * LONG_RANGE_L1_BEST_EFFORT_VERTICAL_DISTANCE_BUDGET_SCALE);
         var distanceBudget    = (int)(estimatedCells                 * LONG_RANGE_L1_BEST_EFFORT_DISTANCE_BUDGET_PER_CELL);
@@ -470,7 +470,7 @@ public partial class VoxelPathfind
                            goalFacePenalty;
             }
 
-            return VoxelIndexUtil.HasL1Face(goalReachableFaces, state.EntryFace) ?
+            return HasL1Face(goalReachableFaces, state.EntryFace) ?
                        0f :
                        goalFacePenalty;
         }
@@ -542,7 +542,7 @@ public partial class VoxelPathfind
                 var reachedGoal = current.Voxel == toL1 &&
                                   (current.EntryFace == L1_FACE_INSIDE ?
                                        directGoalConnected :
-                                       VoxelIndexUtil.HasL1Face(goalReachableFaces, current.EntryFace));
+                                       HasL1Face(goalReachableFaces, current.EntryFace));
 
                 if (reachedGoal)
                 {
@@ -571,7 +571,7 @@ public partial class VoxelPathfind
                 for (var i = 0; i < nbCount; i++)
                 {
                     ref readonly var n = ref nbBuffer[i];
-                    if (!VoxelIndexUtil.HasL1Face(exitFaceMask, n.Dir))
+                    if (!HasL1Face(exitFaceMask, n.Dir))
                         continue;
 
                     var nextState = new L1TraversalState(n.Voxel, (byte)(n.Dir ^ 1));
@@ -587,7 +587,7 @@ public partial class VoxelPathfind
                     if (!isEmpty)
                     {
                         var entryReachableFaces = GetReachableL1FacesFromEntry(n.Voxel, nextState.EntryFace);
-                        var canReachGoal        = n.Voxel == toL1 && VoxelIndexUtil.HasL1Face(goalReachableFaces, nextState.EntryFace);
+                        var canReachGoal        = n.Voxel == toL1 && HasL1Face(goalReachableFaces, nextState.EntryFace);
                         if (entryReachableFaces == 0 && !canReachGoal)
                             continue;
                     }

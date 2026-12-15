@@ -2,7 +2,7 @@ using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.Interop;
-using Navex.Build.Scene;
+using Navex.Game;
 
 namespace Navex.UI.Debug.Layout;
 
@@ -38,7 +38,7 @@ public unsafe partial class DebugLayout
 
         foreach (var off in scene->LayerGroupResourceOffsets)
         {
-            var lcb = Service.DataManager.GetFile(LayoutUtil.ReadString(scene->LayerGroupResource(off)));
+            var lcb = _dataManager.GetFile(GameLayoutService.ReadString(scene->LayerGroupResource(off)));
 
             if (lcb != null)
             {
@@ -61,7 +61,7 @@ public unsafe partial class DebugLayout
         foreach (var layerOff in lg->LayerOffsets)
         {
             var layer          = lg->Layer(layerOff);
-            var expectedInGame = LayoutUtil.LayerActiveFestival(layer, festivals) && LayoutUtil.LayerActiveFilter(layer, filterId);
+            var expectedInGame = GameLayoutService.IsLayerActiveForFestival(layer, festivals) && GameLayoutService.IsLayerActiveForFilter(layer, filterId);
             FillInstancesFromFileLayer(layer, lg->Id, layer->Key, 0, 32, expectedInGame);
         }
     }
@@ -79,11 +79,11 @@ public unsafe partial class DebugLayout
         if (scene == null || subShift < 0)
             return;
         if (scene->NumLayerGroupResources != 0)
-            Service.Log.Error($"Prefab {prefabKey:X} has {scene->NumLayerGroupResources} layer group resources");
+            _dd.Log.Error($"Prefab {prefabKey:X} has {scene->NumLayerGroupResources} layer group resources");
 
         if (scene->NumEmbeddedLayerGroups != 1)
         {
-            Service.Log.Error($"Prefab {prefabKey:X} has {scene->NumEmbeddedLayerGroups} embedded layer groups");
+            _dd.Log.Error($"Prefab {prefabKey:X} has {scene->NumEmbeddedLayerGroups} embedded layer groups");
             return;
         }
 
@@ -91,7 +91,7 @@ public unsafe partial class DebugLayout
 
         if (lg.NumLayers != 1)
         {
-            Service.Log.Error($"Prefab {prefabKey:X} has {lg.NumLayers} layers");
+            _dd.Log.Error($"Prefab {prefabKey:X} has {lg.NumLayers} layers");
             return;
         }
 
@@ -117,7 +117,7 @@ public unsafe partial class DebugLayout
 
             if (_insts.ContainsKey(key))
             {
-                Service.Log.Error($"Duplicate instances with key {key:X16}");
+                _dd.Log.Error($"Duplicate instances with key {key:X16}");
                 continue;
             }
 
@@ -139,7 +139,7 @@ public unsafe partial class DebugLayout
             if (inst->Type is InstanceType.SharedGroup or InstanceType.HelperObject)
             {
                 var instPrefab = (FileLayerGroupInstanceSharedGroup*)inst;
-                var sgb        = Service.DataManager.GetFile(LayoutUtil.ReadString(instPrefab->Path));
+                var sgb        = _dataManager.GetFile(GameLayoutService.ReadString(instPrefab->Path));
 
                 if (sgb != null)
                 {
@@ -283,7 +283,7 @@ public unsafe partial class DebugLayout
                     if (inst.Instance != null)
                     {
                         var trans = inst.Instance->GetTranslationImpl();
-                        _dd.DrawWorldLine(Service.ObjectTable.LocalPlayer?.Position ?? default, *trans, 0xFFFF00FF);
+                        _dd.DrawWorldLine(_dd.WorldState.LocalPlayer?.Position ?? default, *trans, 0xFFFF00FF);
                     }
                 }
                 else _coll.VisualizeCollider(inst.Collider, default, default);

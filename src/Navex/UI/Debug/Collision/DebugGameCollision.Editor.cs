@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using Dalamud.Interface.Utility;
 using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
-using Navex.Build.Scene;
+using Navex.Game;
 using Navex.Core.Build.Models;
 using SceneMesh = Navex.Core.Build.Models.Mesh;
 
@@ -88,7 +88,7 @@ public unsafe partial class DebugGameCollision
 
         var renderer = GetDynamicMeshes();
         var world    = instance.WorldTransform.ToGame();
-        var player   = Service.ObjectTable.LocalPlayer?.Position;
+        var player   = _dd.WorldState.LocalPlayer?.Position;
 
         foreach (var part in mesh.PartSpan)
         {

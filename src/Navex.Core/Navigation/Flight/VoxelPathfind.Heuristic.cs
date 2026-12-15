@@ -1,7 +1,8 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Navex.Core.Build.Flight;
-using Navex.Core.Navigation.Flight.Utils;
+using Navex.Core.Extensions;
+using Navex.Core.Navigation.Flight.Models;
 
 namespace Navex.Core.Navigation.Flight;
 
@@ -134,7 +135,7 @@ public partial class VoxelPathfind
             }
         }
 
-        return VoxelIndexUtil.GetPackedReachableL1Faces(packedConnectivity, entryFace);
+        return GetPackedReachableL1Faces(packedConnectivity, entryFace);
     }
 
     private ushort GetReachableL1FacesFromPoint
@@ -178,7 +179,7 @@ public partial class VoxelPathfind
         {
             ulong packed = 0;
             for (var face = 0; face < 6; ++face)
-                packed = VoxelIndexUtil.SetPackedReachableL1Faces(packed, face, L1_ALL_FACES_MASK);
+                packed = SetPackedReachableL1Faces(packed, face, L1_ALL_FACES_MASK);
             return packed;
         }
 
@@ -210,11 +211,11 @@ public partial class VoxelPathfind
 
             for (var face = 0; face < 6; ++face)
             {
-                if (!VoxelIndexUtil.HasL1Face(reachableFaces, face))
+                if (!HasL1Face(reachableFaces, face))
                     continue;
 
-                var combinedReachable = (ushort)(VoxelIndexUtil.GetPackedReachableL1Faces(packedConnectivity, face) | reachableFaces);
-                packedConnectivity = VoxelIndexUtil.SetPackedReachableL1Faces(packedConnectivity, face, combinedReachable);
+                var combinedReachable = (ushort)(GetPackedReachableL1Faces(packedConnectivity, face) | reachableFaces);
+                packedConnectivity = SetPackedReachableL1Faces(packedConnectivity, face, combinedReachable);
             }
         }
 
@@ -301,7 +302,7 @@ public partial class VoxelPathfind
     {
         seedIndex = 0;
 
-        if (VoxelIndexUtil.TryExtractL2IndexWithinL1(actualVoxel, l1Voxel, out seedIndex))
+        if (new VoxelID(actualVoxel).TryGetL2IndexWithinL1(l1Voxel, out seedIndex))
             return true;
 
         seedIndex = ResolvePointL2IndexWithinL1(l1Voxel, point);
@@ -404,10 +405,10 @@ public partial class VoxelPathfind
         Vector3 referencePoint
     )
     {
-        if (VoxelIndexUtil.TryExtractL1Parent(voxel, out var l1Voxel))
+        if (new VoxelID(voxel).TryGetL1Parent(out var l1Voxel))
             return l1Voxel;
 
-        var l0Index  = VoxelIndexUtil.ExtractL0Index(voxel);
+        var l0Index  = new VoxelID(voxel).L0Index;
         var bounds   = Volume.VoxelBounds(voxel, 0);
         var span     = bounds.max - bounds.min;
         var clamped  = Vector3.Clamp(referencePoint, bounds.min, bounds.max - new Vector3(SCORE_EPSILON));
@@ -433,10 +434,10 @@ public partial class VoxelPathfind
         if (l1PathSet == null)
             return true;
 
-        if (VoxelIndexUtil.TryExtractL1Parent(voxel, out var l1Voxel))
+        if (new VoxelID(voxel).TryGetL1Parent(out var l1Voxel))
             return l1PathSet.Contains(l1Voxel);
 
-        return l0PathSet?.Contains(VoxelIndexUtil.ExtractL0Index(voxel)) ?? false;
+        return l0PathSet?.Contains(new VoxelID(voxel).L0Index) ?? false;
     }
 
     private bool TryGetVoxelCorridorDistance
@@ -449,10 +450,10 @@ public partial class VoxelPathfind
         if (l1CorridorDistance == null)
             return false;
 
-        if (VoxelIndexUtil.TryExtractL1Parent(voxel, out var l1Voxel))
+        if (new VoxelID(voxel).TryGetL1Parent(out var l1Voxel))
             return l1CorridorDistance.TryGetValue(l1Voxel, out distance);
 
-        return l0CorridorDistance?.TryGetValue(VoxelIndexUtil.ExtractL0Index(voxel), out distance) ?? false;
+        return l0CorridorDistance?.TryGetValue(new VoxelID(voxel).L0Index, out distance) ?? false;
     }
 
     private bool TryGetVoxelL1DistanceFloor
@@ -465,10 +466,10 @@ public partial class VoxelPathfind
         if (l1DistanceField == null)
             return false;
 
-        if (VoxelIndexUtil.TryExtractL1Parent(voxel, out var l1Voxel))
+        if (new VoxelID(voxel).TryGetL1Parent(out var l1Voxel))
             return l1DistanceField.TryGetValue(l1Voxel, out distance);
 
-        return l0DistanceField?.TryGetValue(VoxelIndexUtil.ExtractL0Index(voxel), out distance) ?? false;
+        return l0DistanceField?.TryGetValue(new VoxelID(voxel).L0Index, out distance) ?? false;
     }
 
     private bool TryCreateGuidedCorridor
@@ -770,7 +771,7 @@ public partial class VoxelPathfind
         Vector3              goal
     )
     {
-        var horizontalGoalDist  = VoxelMathUtil.HorizontalDistanceXZ(position, goal);
+        var horizontalGoalDist  = position.HorizontalDistanceXZ(goal);
         var aboveGoal           = MathF.Max(position.Y - goal.Y,     0f);
         var belowGoal           = MathF.Max(goal.Y     - position.Y, 0f);
         var relativeFromStart   = position - bias.Start;
@@ -1348,4 +1349,31 @@ public partial class VoxelPathfind
         var dz = a.Z + (abz * t) - avoidCenter.Z;
         return (dx * dx) + (dz * dz);
     }
+
+    private static ushort GetPackedReachableL1Faces
+    (
+        ulong packedConnectivity,
+        int   face
+    ) =>
+        (ushort)((packedConnectivity >> (face * 6)) & 0x3f);
+
+    private static ulong SetPackedReachableL1Faces
+    (
+        ulong  packedConnectivity,
+        int    face,
+        ushort reachableFaces
+    )
+    {
+        var shift = face * 6;
+        packedConnectivity &= ~((ulong)0x3f << shift);
+        packedConnectivity |= (ulong)(reachableFaces & 0x3f) << shift;
+        return packedConnectivity;
+    }
+
+    private static bool HasL1Face
+    (
+        ushort faceMask,
+        int    face
+    ) =>
+        (faceMask & (1 << face)) != 0;
 }

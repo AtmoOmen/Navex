@@ -6,16 +6,17 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using DotRecast.Detour;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using Navex.Build;
-using Navex.Build.Ground;
 using Navex.Core.Build;
 using Navex.Core.Build.Flight;
 using Navex.Core.Extensions;
-using Navex.Movement;
-using Navex.Movement.Execution;
-using Navex.Query;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Navigation.Models;
+using Navex.Core.Navigation.Planning;
+using Navex.Hosting;
+using Navex.Movement;
+using Navex.Movement.Execution;
+using Navex.Navigation;
+using Navex.Navigation.Ground;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Debug.Volume;
@@ -41,11 +42,15 @@ internal class DebugNavmeshManager : IDisposable
         uint              EndColor
     );
 
-    private NavmeshManager       manager;
-    private MovementPlanExecutor movementExecutor;
-    private AsyncMoveRequest     asyncMove;
-    private UITree               tree = new();
-    private DebugDrawer          dd;
+    private readonly ActiveNavmeshState      navmeshState;
+    private readonly NavmeshLoadPipeline     loadPipeline;
+    private readonly PathfindingCoordinator  pathfinding;
+    private readonly FloodFill               floodFill;
+    private readonly DalamudNavigationLogger navigationLogger;
+    private readonly MovementPlanExecutor    movementExecutor;
+    private readonly AsyncMoveRequest        asyncMove;
+    private readonly UITree                  tree = new();
+    private readonly DebugDrawer             dd;
 
     private DebugDetourNavmesh? drawNavmesh;
     private DebugVoxelMap?      debugVoxelMap;
@@ -63,23 +68,31 @@ internal class DebugNavmeshManager : IDisposable
 
     public DebugNavmeshManager
     (
-        DebugDrawer          dd,
-        NavmeshManager       manager,
-        MovementPlanExecutor movementExecutor,
-        AsyncMoveRequest     move
+        DebugDrawer             dd,
+        ActiveNavmeshState      navmeshState,
+        NavmeshLoadPipeline     loadPipeline,
+        PathfindingCoordinator  pathfinding,
+        FloodFill               floodFill,
+        DalamudNavigationLogger navigationLogger,
+        MovementPlanExecutor    movementExecutor,
+        AsyncMoveRequest        move
     )
     {
-        this.manager                  =  manager;
-        this.movementExecutor         =  movementExecutor;
-        asyncMove                     =  move;
-        this.dd                       =  dd;
-        this.manager.OnNavmeshChanged += OnNavmeshChanged;
+        this.dd                =  dd;
+        this.navmeshState      =  navmeshState;
+        this.loadPipeline      =  loadPipeline;
+        this.pathfinding       =  pathfinding;
+        this.floodFill         =  floodFill;
+        this.navigationLogger  =  navigationLogger;
+        this.movementExecutor  =  movementExecutor;
+        asyncMove              =  move;
+        this.navmeshState.Changed += OnNavmeshChanged;
     }
 
     public void Dispose()
     {
         CancelRenderPathTask();
-        manager.OnNavmeshChanged -= OnNavmeshChanged;
+        navmeshState.Changed -= OnNavmeshChanged;
         drawNavmesh?.Dispose();
         debugVoxelMap?.Dispose();
     }
@@ -88,11 +101,11 @@ internal class DebugNavmeshManager : IDisposable
     {
         if (ImGui.CollapsingHeader("导航路网", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextUnformatted($"场景键: {manager.CurrentKey}");
+            ImGui.TextUnformatted($"场景键: {navmeshState.CurrentKey}");
 
             ImGui.Spacing();
 
-            var progress = manager.LoadTaskProgress;
+            var progress = loadPipeline.LoadTaskProgress;
 
             if (progress >= 0)
             {
@@ -104,34 +117,37 @@ internal class DebugNavmeshManager : IDisposable
             else
             {
                 if (ImGui.Button("重新加载"))
-                    manager.Reload(true);
+                    loadPipeline.Reload(true);
 
                 ImGui.SameLine();
                 if (ImGui.Button("重新构建"))
-                    manager.Reload(false);
+                    loadPipeline.Reload(false);
             }
         }
 
-        if (manager.Navmesh == null || manager.Query == null)
+        if (navmeshState.Navmesh == null ||
+            navmeshState.Planner == null)
             return;
 
         TryCollectRenderedPathResult();
 
         if (ImGui.CollapsingHeader("寻路", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextUnformatted($"正在执行: {(manager.PathfindInProgress ? 1 : 0)}\t正在等待: {manager.NumQueuedPathfindRequests}");
+            ImGui.TextUnformatted($"正在执行: {(pathfinding.PathfindInProgress ? 1 : 0)}\t正在等待: {pathfinding.NumQueuedPathfindRequests}");
             if (renderPathTask != null)
                 ImGui.TextUnformatted($"渲染算路执行中: {(renderPathFlyMode ? "空间" : "地面")} / {(renderStraightPathMode ? "StraightPath" : "普通")}");
             ImGui.TextUnformatted($"已缓存渲染路径: {renderedPaths.Count}");
             ImGui.Checkbox("显示原始漏斗路径对照", ref showRawGroundPath);
 
-            ImGui.Checkbox("允许移动", ref movementExecutor.MovementAllowed);
+            var movementAllowed = movementExecutor.MovementAllowed;
+            if (ImGui.Checkbox("允许移动", ref movementAllowed))
+                movementExecutor.MovementAllowed = movementAllowed;
 
             ImGui.NewLine();
 
             ImGui.TextUnformatted($"目标位置: {target}");
 
-            var player = Service.ObjectTable.LocalPlayer;
+            var player = dd.WorldState.LocalPlayer;
 
             using (ImRaii.Disabled(player == null))
             {
@@ -154,7 +170,7 @@ internal class DebugNavmeshManager : IDisposable
                 using (ImRaii.Disabled(AgentMap.Instance()->FlagMarkerCount == 0))
                 {
                     if (ImGui.Button("地图标记位置"))
-                        target = manager.Query.FindFlagPoint() ?? default;
+                        target = navmeshState.FindFlagPoint() ?? default;
                 }
             }
 
@@ -204,14 +220,14 @@ internal class DebugNavmeshManager : IDisposable
 
             if (player != null)
             {
-                if (FloodFill.Get() is { } floodFill)
+                if (floodFill.IsLoaded)
                 {
                     ImGui.SameLine();
 
                     using (ImRaii.Disabled(recordSeedTask is { IsCompleted: false }))
                     {
                         if (ImGui.Button("记录种子点"))
-                            recordSeedTask = RecordSeedPoint(floodFill, Service.ClientState.TerritoryType, player.Position);
+                            recordSeedTask = RecordSeedPointAsync(dd.WorldState.CurrentTerritoryID, player.Position);
                     }
                 }
 
@@ -220,14 +236,14 @@ internal class DebugNavmeshManager : IDisposable
                     CopyReachablePolygons(player.Position);
 
                 DrawPosition("玩家", player.Position);
-                var floor = manager.Query.FindPointOnFloor(player.Position);
+                var floor = navmeshState.Planner.FindPointOnFloor(player.Position);
                 if (floor != null)
                     DrawPosition("地面", floor.Value);
             }
 
             if (target != Vector3.Zero)
                 DrawPosition("目标", target);
-            var flag = manager.Query.FindFlagPoint();
+            var flag = navmeshState.FindFlagPoint();
             if (flag != null)
                 DrawPosition("标点", flag.Value);
         }
@@ -238,7 +254,7 @@ internal class DebugNavmeshManager : IDisposable
             {
                 if (nd.Opened)
                 {
-                    var diagnostics = manager.Query.GetGroundDiagnostics();
+                    var diagnostics = navmeshState.Planner.GetGroundDiagnostics();
                     var partialRate = diagnostics.GroundQueries > 0 ?
                                           diagnostics.PartialQueries / (double)diagnostics.GroundQueries :
                                           0;
@@ -251,16 +267,16 @@ internal class DebugNavmeshManager : IDisposable
                 }
             }
 
-            drawNavmesh ??= new(manager.Navmesh.Mesh, manager.Query.MeshQuery, manager.Query.LastPath, tree, dd);
+            drawNavmesh ??= new(navmeshState.Navmesh.Mesh, navmeshState.Planner.MeshQuery, navmeshState.Planner.LastPath, tree, dd);
             drawNavmesh.Draw();
 
-            if (manager.Navmesh.Volume != null)
+            if (navmeshState.Navmesh.Volume != null)
             {
-                debugVoxelMap ??= new(manager.Navmesh.Volume, manager.Query.VolumeQuery, manager.Query, tree, dd);
+                debugVoxelMap ??= new(navmeshState.Navmesh.Volume, navmeshState.Planner.VolumeQuery, navmeshState.Planner, tree, dd);
                 debugVoxelMap.Draw();
             }
 
-            debugLinks ??= new(manager.Navmesh, dd);
+            debugLinks ??= new(navmeshState.Navmesh, dd);
             debugLinks.Draw();
         }
     }
@@ -274,13 +290,13 @@ internal class DebugNavmeshManager : IDisposable
         if (position == Vector3.Zero)
             return;
 
-        manager.Navmesh!.Mesh.CalcTileLoc(position.ToRecast(), out var tileX, out var tileZ);
-        var nearestAll            = manager.Query!.FindNearestMeshPoly(position);
-        var nearestReachable      = manager.Query.FindNearestMeshPoly(position, allowUnreachable: false);
-        var nearestPointAll       = manager.Query.FindNearestPointOnMesh(position);
-        var nearestPointReachable = manager.Query.FindNearestPointOnMesh(position, allowUnreachable: false);
-        var floorAll              = manager.Query.FindPointOnFloor(position);
-        var floorReachable        = manager.Query.FindPointOnFloor(position, allowUnreachable: false);
+        navmeshState.Navmesh!.Mesh.CalcTileLoc(position.ToRecast(), out var tileX, out var tileZ);
+        var nearestAll            = navmeshState.Planner!.FindNearestMeshPoly(position);
+        var nearestReachable      = navmeshState.Planner.FindNearestMeshPoly(position, allowUnreachable: false);
+        var nearestPointAll       = navmeshState.Planner.FindNearestPointOnMesh(position);
+        var nearestPointReachable = navmeshState.Planner.FindNearestPointOnMesh(position, allowUnreachable: false);
+        var floorAll              = navmeshState.Planner.FindPointOnFloor(position);
+        var floorReachable        = navmeshState.Planner.FindPointOnFloor(position, allowUnreachable: false);
 
         tree.LeafNode
         (
@@ -290,10 +306,11 @@ internal class DebugNavmeshManager : IDisposable
         tree.LeafNode($"{tag}最近点 Reachable：{FormatVector(nearestPointReachable)}");
         tree.LeafNode($"{tag}地板投影 All：{FormatVector(floorAll)}");
         tree.LeafNode($"{tag}地板投影 Reachable：{FormatVector(floorReachable)}");
-        var voxel = manager.Query.FindNearestVolumeVoxel(position);
-        if (tree.LeafNode($"{tag}体素：{voxel:X}###{tag}voxel").SelectedOrHovered && voxel != VoxelMap.INVALID_VOXEL)
+        var voxel = navmeshState.Planner.FindNearestVolumeVoxel(position);
+        if (tree.LeafNode($"{tag}体素：{voxel:X}###{tag}voxel").SelectedOrHovered &&
+            voxel != VoxelMap.INVALID_VOXEL)
             debugVoxelMap?.VisualizeVoxel(voxel);
-        var voxelSurface = manager.Query.FindNearestVolumeVoxelSurfaceAware(position);
+        var voxelSurface = navmeshState.Planner.FindNearestVolumeVoxelSurfaceAware(position);
         if (tree.LeafNode
             (
                 $"{tag}体素 Flight：{voxelSurface.Voxel:X}，地表锚定={(voxelSurface.UsedSurfaceAnchor ? "是" : "否")}，搜索点={voxelSurface.SearchPoint:f3}，安全点={voxelSurface.SafePoint:f3}###{tag}voxelFlight"
@@ -320,23 +337,22 @@ internal class DebugNavmeshManager : IDisposable
     (
         Vector3 startingPos
     ) =>
-        manager.BuildBitmap([startingPos], "D:\\navmesh.bmp", 0.5f);
+        pathfinding.BuildBitmap([startingPos], "D:\\navmesh.bmp", 0.5f);
 
-    private static async Task RecordSeedPoint
+    private async Task RecordSeedPointAsync
     (
-        FloodFill floodFill,
-        uint      territoryID,
-        Vector3   position
+        uint    territoryID,
+        Vector3 position
     )
     {
         try
         {
             floodFill.AddPoint(territoryID, position);
-            await floodFill.Serialize();
+            await floodFill.SerializeAsync();
         }
         catch (Exception ex)
         {
-            Plugin.DuoLog(ex, "保存种子点失败");
+            navigationLogger.LogAndChatError(ex, "保存种子点失败");
         }
     }
 
@@ -345,16 +361,16 @@ internal class DebugNavmeshManager : IDisposable
         Vector3 startingPosition
     )
     {
-        var startPoly = manager.Query!.FindNearestMeshPoly(startingPosition);
+        var startPoly = navmeshState.Planner!.FindNearestMeshPoly(startingPosition);
         if (startPoly == 0)
             return;
 
-        var reachablePolys = manager.Query.FindReachableMeshPolys(startPoly);
+        var reachablePolys = navmeshState.Planner.FindReachableMeshPolys(startPoly);
         var text           = new StringBuilder();
 
         foreach (var polyRef in reachablePolys)
         {
-            manager.Navmesh!.Mesh.GetTileAndPolyByRefUnsafe(polyRef, out var tile, out var poly);
+            navmeshState.Navmesh!.Mesh.GetTileAndPolyByRefUnsafe(polyRef, out var tile, out var poly);
             if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
                 continue;
 
@@ -384,7 +400,7 @@ internal class DebugNavmeshManager : IDisposable
     private void OnNavmeshChanged
     (
         Navmesh?      navmesh,
-        NavmeshQuery? query
+        RoutePlanner? planner
     )
     {
         CancelRenderPathTask();
@@ -409,8 +425,8 @@ internal class DebugNavmeshManager : IDisposable
         renderPathRequestStart = from;
         renderPathCancelSource = new();
         renderPathTask = straightPath ?
-                             manager.QueryStraightPathDetailed(from, to, fly, externalCancel: renderPathCancelSource.Token) :
-                             manager.QueryPathDetailed(from, to, fly, externalCancel: renderPathCancelSource.Token);
+                             pathfinding.QueryStraightPathDetailedAsync(from, to, fly, externalCancel: renderPathCancelSource.Token) :
+                             pathfinding.QueryPathDetailedAsync(from, to, fly, externalCancel: renderPathCancelSource.Token);
     }
 
     private void TryCollectRenderedPathResult()
@@ -444,10 +460,11 @@ internal class DebugNavmeshManager : IDisposable
         }
         catch (OperationCanceledException)
         {
+            // ignored
         }
         catch (Exception ex)
         {
-            Plugin.DuoLog(ex, "渲染算路失败");
+            navigationLogger.LogAndChatError(ex, "渲染算路失败");
         }
         finally
         {

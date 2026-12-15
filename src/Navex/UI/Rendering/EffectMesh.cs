@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D;
@@ -217,7 +218,8 @@ public class EffectMesh : IDisposable
 
     public EffectMesh
     (
-        RenderContext ctx
+        RenderContext ctx,
+        IPluginLog    log
     )
     {
         var shader = """
@@ -294,15 +296,15 @@ public class EffectMesh : IDisposable
                      }
                      """;
         var vs = ShaderBytecode.Compile(shader, "vs", "vs_5_0");
-        Service.Log.Debug($"VS compile: {vs.Message}");
+        log.Debug($"VS compile: {vs.Message}");
         _vs = new(ctx.Device, vs.Bytecode);
 
         var psUnlit = ShaderBytecode.Compile(shader, "psUnlit", "ps_5_0");
-        Service.Log.Debug($"PS Unlit compile: {psUnlit.Message}");
+        log.Debug($"PS Unlit compile: {psUnlit.Message}");
         _psUnlit = new(ctx.Device, psUnlit.Bytecode);
 
         var ps = ShaderBytecode.Compile(shader, "ps", "ps_5_0");
-        Service.Log.Debug($"PS compile: {ps.Message}");
+        log.Debug($"PS compile: {ps.Message}");
         _ps = new(ctx.Device, ps.Bytecode);
 
         _constantBuffer = new(ctx.Device, 4 * 64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);

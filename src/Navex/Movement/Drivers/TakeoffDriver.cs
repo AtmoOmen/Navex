@@ -1,12 +1,17 @@
 using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Plugin.Services;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Movement.Execution;
 
 namespace Navex.Movement.Drivers;
 
-internal sealed class TakeoffDriver : IMovementSegmentDriver
+internal sealed class TakeoffDriver
+(
+    ICondition condition
+)
+    : IMovementSegmentDriver
 {
     private const float FACING_TOLERANCE_RAD      = 5 * Angle.DEG_TO_RAD;
     private const float ELEVATED_WAYPOINT_DELTA_Y = 0.1f;
@@ -32,7 +37,7 @@ internal sealed class TakeoffDriver : IMovementSegmentDriver
         if (IsAirborne)
             return new(CreateIdleCommand(context.Player.Position));
 
-        if (!Service.Condition[ConditionFlag.Mounted])
+        if (!condition[ConditionFlag.Mounted])
         {
             TransitionTo(TakeoffState.Align);
             return new(CreateIdleCommand(context.Player.Position));
@@ -63,7 +68,8 @@ internal sealed class TakeoffDriver : IMovementSegmentDriver
         alignedFrameCount = 0;
     }
 
-    private static bool IsAirborne => Service.Condition[ConditionFlag.InFlight] || Service.Condition[ConditionFlag.Diving];
+    private bool IsAirborne => condition[ConditionFlag.InFlight] ||
+                               condition[ConditionFlag.Diving];
 
     private SegmentDriverUpdate UpdateAlignState
     (

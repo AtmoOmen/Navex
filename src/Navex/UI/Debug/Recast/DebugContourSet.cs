@@ -36,7 +36,7 @@ public class DebugContourSet : DebugRecast
         if (!nr.Opened)
             return;
 
-        DrawBaseInfo(_tree, _cset.width, _cset.height, _cset.bmin, _cset.bmax, _cset.cs, _cset.ch);
+        DrawBaseInfo(_tree, _dd, _cset.width, _cset.height, _cset.bmin, _cset.bmax, _cset.cs, _cset.ch);
         _tree.LeafNode($"杂项：边界大小={_cset.borderSize}，最大误差={_cset.maxError}");
 
         using (var nc = _tree.Node($"轮廓 ({_cset.conts.Count})###contours"))

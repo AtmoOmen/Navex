@@ -1,6 +1,4 @@
 using System.Numerics;
-using Dalamud.Game.ClientState.Conditions;
-using Navex.Core.Build.Ground;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Movement.Execution;
 
@@ -212,20 +210,17 @@ internal static class WaypointProgression
 
             if (marker.CornerIndex == waypointIndex)
             {
-                proceed = IsClientPathActive();
+                proceed = context.IsClientPathActive;
                 return true;
             }
 
             if (marker.CornerIndex + 1 == waypointIndex)
             {
-                proceed = !IsClientPathActive();
+                proceed = !context.IsClientPathActive;
                 return true;
             }
         }
 
         return false;
     }
-
-    private static bool IsClientPathActive() =>
-        Service.Condition.Any(ConditionFlag.Jumping61, ConditionFlag.Unknown101);
 }

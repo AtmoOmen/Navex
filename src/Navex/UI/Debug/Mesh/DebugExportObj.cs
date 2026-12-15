@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
@@ -8,6 +9,9 @@ using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 namespace Navex.UI.Debug.Mesh;
 
 public class DebugExportObj
+(
+    IDataManager dataManager
+)
 {
     private class MegaMesh
     {
@@ -61,7 +65,7 @@ public class DebugExportObj
 
                     if (includeStreamedMeshes)
                     {
-                        var f = Service.DataManager.GetFile($"{basePath}/tr{e.MeshId:d4}.pcb");
+                        var f = dataManager.GetFile($"{basePath}/tr{e.MeshId:d4}.pcb");
 
                         if (f != null)
                         {

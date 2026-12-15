@@ -2,7 +2,7 @@ using System.Numerics;
 using DotRecast.Recast;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 using Navex.Core.Extensions;
-using Navex.Core.Utils;
+using System.Diagnostics;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Rendering;
@@ -43,7 +43,7 @@ public class DebugPolyMesh : DebugRecast
         if (!nr.Opened)
             return;
 
-        DrawBaseInfo(_tree, _mesh.bmin, _mesh.bmax, _mesh.cs, _mesh.ch);
+        DrawBaseInfo(_tree, _dd, _mesh.bmin, _mesh.bmax, _mesh.cs, _mesh.ch);
         _tree.LeafNode($"杂项：边界大小={_mesh.borderSize}，最大边缘误差={_mesh.maxEdgeError}，最大顶点数/多边形={_mesh.nvp}");
 
         using (var nv = _tree.Node($"顶点 ({_mesh.nverts})###verts", _mesh.nverts == 0))
@@ -104,7 +104,7 @@ public class DebugPolyMesh : DebugRecast
             _visu = new EffectMesh.Data(_dd.RenderContext, _mesh.nverts, _mesh.npolys * primsPerPoly, 2, false);
             using var builder = _visu.Map(_dd.RenderContext);
 
-            var timer = StopWatchTimer.Create();
+            var startTime = Stopwatch.GetTimestamp();
 
             // one 'instance' per area
             builder.AddInstance(new(Matrix4x3.Identity, _colAreaNull));
@@ -139,7 +139,7 @@ public class DebugPolyMesh : DebugRecast
                 startingPrimitive += primsPerPoly;
             }
 
-            Service.Log.Debug($"polymesh visualization build time: {timer.Value().TotalMilliseconds:f3}ms");
+            _dd.Log.Debug($"polymesh visualization build time: {Stopwatch.GetElapsedTime(startTime).TotalMilliseconds:f3}ms");
         }
 
         return _visu;
