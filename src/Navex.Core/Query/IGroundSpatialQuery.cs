@@ -1,0 +1,35 @@
+using System.Numerics;
+using Navex.Core.Data;
+
+namespace Navex.Core.Query;
+
+public interface IGroundSpatialQuery
+{
+    Vector3? FindNearestPoint
+    (
+        GroundNavData data,
+        Vector3       point,
+        Vector3       halfExtents
+    );
+
+    Vector3? FindPointOnFloor
+    (
+        GroundNavData data,
+        Vector3       point,
+        float         halfExtentXZ = 5f
+    );
+
+    Vector3? FindRandomPointAroundCircle
+    (
+        GroundNavData data,
+        Vector3       center,
+        float         maxRadius
+    );
+
+    bool IsPointOnMesh
+    (
+        GroundNavData data,
+        Vector3       point,
+        float         halfExtentY = 5f
+    );
+}
