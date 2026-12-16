@@ -5,6 +5,7 @@ using DotRecast.Detour;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Data;
 using Navex.Core.Extensions;
+using Navex.Core.World;
 
 namespace Navex.Core.Query.Ground;
 
@@ -14,7 +15,7 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
     (
         (int)NavmeshPolyFlags.Ground,
         (int)NavmeshPolyFlags.Unreachable,
-        null
+        []
     );
 
     public Vector3? FindNearestPoint
@@ -51,16 +52,97 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
     {
         ArgumentNullException.ThrowIfNull(data);
 
-        var query   = new DtNavMeshQuery(data.Mesh);
-        var recastP = point.ToRecast();
+        var query = new DtNavMeshQuery(data.Mesh);
+        var clampedMaxY = float.IsFinite(point.Y) && point.Y < WorldBounds.MAX ?
+                              Math.Clamp(point.Y + 0.5f, WorldBounds.MIN, WorldBounds.MAX) :
+                              WorldBounds.MAX;
+        var centerY = (WorldBounds.MIN + clampedMaxY) * 0.5f;
+        var halfY   = MathF.Max(1f, (clampedMaxY - WorldBounds.MIN) * 0.5f);
 
-        if (TryFindOnFloor(query, recastP, new(halfExtentXZ, 5f, halfExtentXZ), out var localHit))
+        var polys = new long[128];
+        var status = query.QueryPolygons
+        (
+            new(point.X, centerY, point.Z),
+            new(halfExtentXZ, halfY, halfExtentXZ),
+            GroundOnlyFilter,
+            polys,
+            out var polyCount,
+            polys.Length
+        );
+
+        if (status.Failed() ||
+            polyCount == 0)
         {
-            return localHit;
+            return null;
         }
 
-        return TryFindOnFloor(query, recastP, new(halfExtentXZ, 256f, halfExtentXZ), out var wideHit) ?
-                   wideHit :
+        var probeY        = Math.Clamp(point.Y, WorldBounds.MIN, WorldBounds.MAX);
+        var probe         = new RcVec3f(point.X, probeY, point.Z);
+        var foundOver     = false;
+        var bestOverY     = float.NegativeInfinity;
+        var bestOverPoint = Vector3.Zero;
+
+        var foundNear      = false;
+        var bestNearDistSq = float.MaxValue;
+        var bestNearY      = float.NegativeInfinity;
+        var bestNearPoint  = Vector3.Zero;
+
+        for (var i = 0; i < polyCount; ++i)
+        {
+            var polyRef = polys[i];
+
+            if (query.ClosestPointOnPoly(polyRef, probe, out var closest, out var posOverPoly).Failed())
+            {
+                continue;
+            }
+
+            if (query.GetPolyHeight(polyRef, closest, out var exactY).Succeeded())
+            {
+                closest.Y = exactY;
+            }
+
+            if (closest.Y > clampedMaxY)
+            {
+                continue;
+            }
+
+            var candidate = closest.ToSystem();
+
+            if (posOverPoly)
+            {
+                if (!foundOver ||
+                    candidate.Y > bestOverY)
+                {
+                    foundOver     = true;
+                    bestOverY     = candidate.Y;
+                    bestOverPoint = candidate;
+                }
+
+                continue;
+            }
+
+            var dx     = candidate.X - point.X;
+            var dz     = candidate.Z - point.Z;
+            var distSq = (dx * dx)   + (dz * dz);
+
+            if (!foundNear                      ||
+                distSq < bestNearDistSq - 0.01f ||
+                (MathF.Abs(distSq - bestNearDistSq) <= 0.01f && candidate.Y > bestNearY))
+            {
+                foundNear      = true;
+                bestNearDistSq = distSq;
+                bestNearY      = candidate.Y;
+                bestNearPoint  = candidate;
+            }
+        }
+
+        if (foundOver)
+        {
+            return bestOverPoint;
+        }
+
+        return foundNear ?
+                   bestNearPoint :
                    null;
     }
 
@@ -138,40 +220,5 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
         var dz      = nearest.Z - point.Z;
         return (dx * dx) + (dz * dz)          <= 0.35f * 0.35f &&
                MathF.Abs(nearest.Y - point.Y) <= halfExtentY;
-    }
-
-    private static bool TryFindOnFloor
-    (
-        DtNavMeshQuery query,
-        RcVec3f        point,
-        RcVec3f        halfExtents,
-        out Vector3    result
-    )
-    {
-        result = default;
-
-        var status = query.FindNearestPoly
-        (
-            point,
-            halfExtents,
-            GroundOnlyFilter,
-            out var polyRef,
-            out var nearestPt,
-            out _
-        );
-
-        if (status.Failed() ||
-            polyRef == 0)
-        {
-            return false;
-        }
-
-        if (query.GetPolyHeight(polyRef, nearestPt, out var height).Succeeded())
-        {
-            nearestPt.Y = height;
-        }
-
-        result = nearestPt.ToSystem();
-        return true;
     }
 }

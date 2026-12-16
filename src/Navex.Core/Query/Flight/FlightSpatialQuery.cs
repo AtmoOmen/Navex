@@ -55,9 +55,12 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
             return point;
         }
 
-        cx = Math.Clamp((int)MathF.Floor((point.X - volume.BoundsMin.X) * volume.InvLeafCellSize),   0, volume.TotalVoxelsX - 1);
-        cy = Math.Clamp((int)MathF.Floor((point.Y - volume.BoundsMin.Y) * volume.InvLeafCellHeight), 0, volume.TotalVoxelsY - 1);
-        cz = Math.Clamp((int)MathF.Floor((point.Z - volume.BoundsMin.Z) * volume.InvLeafCellSize),   0, volume.TotalVoxelsZ - 1);
+        var clampedX = Math.Clamp(point.X, volume.BoundsMin.X, volume.BoundsMax.X);
+        var clampedY = Math.Clamp(point.Y, volume.BoundsMin.Y, volume.BoundsMax.Y);
+        var clampedZ = Math.Clamp(point.Z, volume.BoundsMin.Z, volume.BoundsMax.Z);
+        cx = Math.Clamp((int)MathF.Floor((clampedX - volume.BoundsMin.X) * volume.InvLeafCellSize),   0, volume.TotalVoxelsX - 1);
+        cy = Math.Clamp((int)MathF.Floor((clampedY - volume.BoundsMin.Y) * volume.InvLeafCellHeight), 0, volume.TotalVoxelsY - 1);
+        cz = Math.Clamp((int)MathF.Floor((clampedZ - volume.BoundsMin.Z) * volume.InvLeafCellSize),   0, volume.TotalVoxelsZ - 1);
 
         if (!volume.IsSolidVoxel(cx, cy, cz))
         {

@@ -1,14 +1,13 @@
 using Dalamud.Plugin.Services;
 using Navex.Hosting;
-using Navex.Navigation;
 
-namespace Navex.Movement;
+namespace Navex.Runtime;
 
-internal sealed class SceneTransitionPathCleaner
+internal sealed class SceneTransitionCleaner
 (
-    IClientState        clientState,
-    NavmeshLoadPipeline loadPipeline,
-    AsyncMoveRequest    asyncMoveRequest
+    IClientState           clientState,
+    NavigationMoveExecutor moveExecutor,
+    NavDataLoader          dataLoader
 )
     : IPluginLifecycle
 {
@@ -23,7 +22,7 @@ internal sealed class SceneTransitionPathCleaner
         uint territoryType
     )
     {
-        asyncMoveRequest.Stop();
-        loadPipeline.ClearForSceneChange();
+        moveExecutor.Stop();
+        dataLoader.ClearForSceneChange();
     }
 }

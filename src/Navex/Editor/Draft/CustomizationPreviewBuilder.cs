@@ -1,14 +1,16 @@
 using Dalamud.Plugin.Services;
-using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
+using Navex.Core.Data;
 using Navex.Customization.Abstractions;
 using Navex.Game.Scene;
-using Navex.Navigation;
+using Navex.Runtime;
 
 namespace Navex.Editor.Draft;
 
 internal sealed class CustomizationPreviewBuilder
 (
-    NavmeshLoadPipeline         loadPipeline,
+    IGroundBuilder              groundBuilder,
+    IFlightBuilder              flightBuilder,
     INavmeshCustomizationSource customizationSource,
     IDataManager                dataManager,
     IPluginLog                  log
@@ -27,22 +29,42 @@ internal sealed class CustomizationPreviewBuilder
     (
         Operation           Mode,
         SceneExtractor      Extractor,
-        Navmesh?            Navigation,
+        NavData?            Navigation,
         CustomizationDraft? Imported
     );
 
+    private sealed class BuildProgress : IBuildProgressReporter
+    {
+        private readonly float         start;
+        private readonly float         span;
+        private readonly Action<float> setter;
+
+        public BuildProgress
+        (
+            float         start,
+            float         span,
+            Action<float> setter
+        )
+        {
+            this.start  = start;
+            this.span   = span;
+            this.setter = setter;
+        }
+
+        public void Report
+        (
+            double value
+        ) =>
+            setter(Math.Clamp(start + ((float)value * span), 0f, 1f));
+    }
+
     private CancellationTokenSource? cancellation;
     private Task<Result>?            pending;
-    private BuildProgress            progress = new();
-
-    private sealed class BuildProgress
-    {
-        public volatile float Value;
-    }
+    private float                    progressValue;
 
     public bool Running => pending != null;
 
-    public float Progress => progress.Value;
+    public float Progress => Volatile.Read(ref progressValue);
 
     public void Start
     (
@@ -53,8 +75,8 @@ internal sealed class CustomizationPreviewBuilder
     {
         Cancel();
         cancellation = new();
-        var token   = cancellation.Token;
-        var tracker = progress = new();
+        Volatile.Write(ref progressValue, 0f);
+        var token = cancellation.Token;
         var customization = mode switch
         {
             Operation.Import   => customizationSource.ResolveForScene(scene),
@@ -64,56 +86,54 @@ internal sealed class CustomizationPreviewBuilder
 
         pending = Task.Run
         (
-            async () =>
+            () =>
             {
                 var extractor = new SceneExtractor(scene, dataManager);
                 token.ThrowIfCancellationRequested();
                 customization.CustomizeScene(extractor);
-                if (mode is Operation.Extract or Operation.Original)
-                    return new Result(mode, extractor, null, null);
 
-                var settings  = NavmeshLoadPipeline.PrepareBuildSettings(scene, customization);
-                var signature = settings.BuildSignature();
-                token.ThrowIfCancellationRequested();
-                var navigation = await loadPipeline.BuildExternalNavmeshAsync
-                                 (
-                                     $"editor-{scene.TerritoryID}-{Guid.NewGuid():N}",
-                                     extractor,
-                                     settings,
-                                     settings.CustomizationVersion,
-                                     signature,
-                                     value => tracker.Value = Math.Clamp((float)value, 0, 1),
-                                     token
-                                 );
+                if (mode is Operation.Extract or Operation.Original)
+                {
+                    return new Result(mode, extractor, null, null);
+                }
+
+                var links = NavDataLoader.BuildLogicalLinks(customization);
+
+                if (mode == Operation.Import)
+                {
+                    var imported = CustomizationDraftSeedBuilder.Capture(scene, extractor, customization, links, customizationSource, dataManager, token);
+                    return new Result(mode, extractor, null, imported);
+                }
+
+                var key           = $"editor-{scene.TerritoryID}-{Guid.NewGuid():N}";
+                var groundOptions = NavDataLoader.CreateGroundOptions(scene, customization);
+                var flyable       = customization.IsFlyingSupported(scene);
+                var groundSpan = flyable ?
+                                     0.6f :
+                                     1f;
+                var groundReporter = new BuildProgress(0f, groundSpan, v => Volatile.Write(ref progressValue, v));
+                var ground         = groundBuilder.Build(key, extractor, groundOptions, groundReporter, token);
 
                 try
                 {
-                    token.ThrowIfCancellationRequested();
-                    navigation.RegisterBuildTimeOffMeshConnections(settings.OffMeshConnections);
-                    customization.CustomizeMesh(navigation, [.. scene.FestivalLayers]);
+                    FlightNavData? flight = null;
 
-                    if (mode == Operation.Import)
+                    if (flyable)
                     {
-                        var imported = CustomizationDraftSeedBuilder.Capture(scene, extractor, customization, navigation, customizationSource, dataManager, token);
-                        navigation.ReleaseRetainedState();
-                        return new Result(mode, extractor, null, imported);
+                        var flightOptions = new FlightBuildOptions
+                        {
+                            CustomizationVersion = customization.Version
+                        };
+                        var flightReporter = new BuildProgress(0.6f, 0.4f, v => Volatile.Write(ref progressValue, v));
+                        flight = flightBuilder.Build(key, extractor, flightOptions, flightReporter, token);
                     }
 
-                    navigation.PrepareForQueries();
-                    return new Result
-                    (
-                        mode,
-                        extractor,
-                        navigation with
-                        {
-                            CustomizationApplied = true
-                        },
-                        null
-                    );
+                    var navData = new NavData(key, ground, flight, links);
+                    return new Result(mode, extractor, navData, null);
                 }
                 catch
                 {
-                    navigation.ReleaseRetainedState();
+                    ground.Release();
                     throw;
                 }
             },
@@ -124,13 +144,18 @@ internal sealed class CustomizationPreviewBuilder
     public Result? Poll()
     {
         if (pending is not { IsCompleted: true } completed)
+        {
             return null;
+        }
 
         pending = null;
         cancellation?.Dispose();
         cancellation = null;
+
         if (completed.Exception is { } failure)
+        {
             throw failure.GetBaseException();
+        }
 
         return completed.IsCompletedSuccessfully ?
                    completed.Result :
@@ -143,7 +168,9 @@ internal sealed class CustomizationPreviewBuilder
     public void Cancel()
     {
         if (pending == null)
+        {
             return;
+        }
 
         cancellation!.Cancel();
         _            = DiscardAsync(pending, cancellation);
@@ -160,7 +187,7 @@ internal sealed class CustomizationPreviewBuilder
         try
         {
             var result = await task.ConfigureAwait(false);
-            result.Navigation?.ReleaseRetainedState();
+            result.Navigation?.Release();
         }
         catch (OperationCanceledException)
         {

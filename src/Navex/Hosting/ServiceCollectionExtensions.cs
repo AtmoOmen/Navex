@@ -1,7 +1,15 @@
 using System.Reflection;
 using Dalamud.Plugin;
 using Microsoft.Extensions.DependencyInjection;
+using Navex.Core.Build.Abstractions;
+using Navex.Core.Build.Flight;
+using Navex.Core.Build.Ground;
+using Navex.Core.Codec;
 using Navex.Core.Logging;
+using Navex.Core.Query;
+using Navex.Core.Query.Flight;
+using Navex.Core.Query.Ground;
+using Navex.Core.Query.Hybrid;
 using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
@@ -9,12 +17,7 @@ using Navex.Editor.Draft;
 using Navex.Editor.View;
 using Navex.Game;
 using Navex.Integration;
-using Navex.Movement;
-using Navex.Movement.Drivers;
-using Navex.Movement.Execution;
-using Navex.Movement.Planning;
-using Navex.Navigation;
-using Navex.Navigation.Ground;
+using Navex.Runtime;
 using Navex.UI;
 using Navex.UI.Debug.Collision;
 using Navex.UI.Debug.Common;
@@ -59,22 +62,24 @@ internal static class ServiceCollectionExtensions
             RegisterCustomizations(services, assembly);
             services.AddSingleton<INavmeshCustomizationSource, CustomizationRegistry>();
 
-            services.AddSingleton<ActiveNavmeshState>();
-            services.AddSingleton<NavmeshCacheStore>();
-            services.AddSingleton<ExternalNavmeshBuildClient>();
-            services.AddSingleton<FloodFill>();
-            services.AddSingleton<NavmeshUnreachablePruner>();
-            services.AddSingleton<PathfindingCoordinator>();
-            services.AddSingleton<NavmeshLoadPipeline>();
-            services.AddSingleton<PathPlanStore>();
+            services.AddSingleton<IGroundBuilder, GroundNavBuilder>();
+            services.AddSingleton<IFlightBuilder, FlightNavBuilder>();
+            services.AddSingleton<IGroundNavCodec, GroundNavCodec>();
+            services.AddSingleton<IFlightNavCodec, FlightNavCodec>();
+            services.AddSingleton<IGroundSpatialQuery, GroundSpatialQuery>();
+            services.AddSingleton<IFlightSpatialQuery, FlightSpatialQuery>();
+            services.AddSingleton<IGroundPlanner, GroundPlanner>();
+            services.AddSingleton<IFlightPlanner, FlightPlanner>();
+            services.AddSingleton<IHybridPlanner, HybridPlanner>();
 
-            services.AddSingleton<TraverseDriver>();
-            services.AddSingleton<TakeoffDriver>();
-            services.AddSingleton<MovementPlanBuilder>();
-            services.AddSingleton<MovementUnstuckController>();
-            services.AddSingleton<MovementPlanExecutor>();
-            services.AddSingleton<AsyncMoveRequest>();
-            services.AddSingleton<SceneTransitionPathCleaner>();
+            services.AddSingleton<NavDataStore>();
+            services.AddSingleton<NavigationService>();
+            services.AddSingleton<NavCacheStore>();
+            services.AddSingleton<WorkerBuildClient>();
+            services.AddSingleton<NavDataLoader>();
+            services.AddSingleton<NavigationPlanStore>();
+            services.AddSingleton<NavigationMoveExecutor>();
+            services.AddSingleton<SceneTransitionCleaner>();
 
             services.AddSingleton<PluginDTR>();
             services.AddSingleton<PluginCommands>();
@@ -96,7 +101,7 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<CustomizationEditorView>();
 
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<UIFontService>());
-            services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<SceneTransitionPathCleaner>());
+            services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<SceneTransitionCleaner>());
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<PluginDTR>());
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<WindowHost>());
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<PluginCommands>());

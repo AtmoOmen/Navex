@@ -490,11 +490,11 @@ internal sealed partial class CustomizationEditorView
         ImGui.Separator();
         ImGui.TextColored(Accent, "导航预览");
         ImGui.TextWrapped("构建仅生成独立预览。应用会替换当前区域的导航网格，重载区域或重新进入后恢复插件定制。");
-        var unavailable = builder.Running                      ||
-                          loadPipeline.LoadTaskProgress >= 0   ||
-                          pathfinding.PathfindInProgress       ||
-                          navmeshState.CurrentKey != layoutKey ||
-                          navmeshState.Navmesh    == null;
+        var unavailable = builder.Running                         ||
+                          dataLoader.GroundLoadProgress >= 0f     ||
+                          navigationService.HasActiveQueries      ||
+                          dataLoader.ActiveLayoutKey != layoutKey ||
+                          dataStore.Current          == null;
         if (unavailable)
             ImGui.TextWrapped("应用和恢复需要当前区域已加载导航网格，且没有正在进行的构建或寻路任务。");
 
@@ -511,7 +511,7 @@ internal sealed partial class CustomizationEditorView
             var navigation = preview;
             preview = null;
             ReleasePreview();
-            navmeshState.SetActive(navigation);
+            dataStore.Publish(navigation);
             status = "已将预览应用到当前导航";
         }
 
@@ -521,7 +521,7 @@ internal sealed partial class CustomizationEditorView
 
         if (ImGui.Button("恢复区域导航"))
         {
-            loadPipeline.Reload(true);
+            dataLoader.Reload(true);
             status = "正在重新加载区域导航";
         }
 
@@ -530,12 +530,20 @@ internal sealed partial class CustomizationEditorView
             return;
 
         ImGui.Separator();
-        ImGui.TextWrapped($"网格连接 {preview.Links.Count} · 攀爬 {preview.GeneratedClimbDownLinkCount} · 跳跃 {preview.GeneratedEdgeJumpLinkCount}");
+
+        if (preview.Ground is { } ground)
+        {
+            ImGui.TextWrapped
+            (
+                $"逻辑连接 {preview.Links.Count} · 跳落 {ground.GeneratedClimbDownLinkCount} · 边缘跳 {ground.GeneratedEdgeJumpLinkCount} · 向上跳 {ground.GeneratedUpwardJumpLinkCount}"
+            );
+        }
+
         ImGui.TextDisabled
         (
-            preview.Volume == null ?
-                "无飞行体积" :
-                "已生成飞行体积"
+            preview.Flight == null ?
+                "无飞行导航" :
+                $"已生成飞行导航（节点 {preview.Flight.Graph.Nodes.Length}，连通分量 {preview.Flight.Graph.ComponentCount}）"
         );
         ImGui.TextWrapped("悬停或选择下方区块和连接节点，在游戏画面中查看预览。");
         visualization?.Draw();

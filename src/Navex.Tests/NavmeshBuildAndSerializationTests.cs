@@ -1,7 +1,11 @@
-using System.Numerics;
+using System.Text;
 using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Enums;
+using Navex.Core.Build.Flight;
+using Navex.Core.Build.Ground;
 using Navex.Core.Build.Models;
+using Navex.Core.Codec;
 using Navex.Core.Geometry;
 
 namespace Navex.Tests;
@@ -9,27 +13,57 @@ namespace Navex.Tests;
 public sealed class NavmeshBuildAndSerializationTests
 {
     [Fact]
-    public void FlatGroundBuildsAndRoundTrips()
+    public void GroundAndFlightRoundTripThroughIndependentCodecs()
     {
-        var settings = new NavmeshSettings
+        var scene         = CreateFlatGround();
+        var groundOptions = new GroundBuildOptions { CustomizationVersion = 1 };
+        var flightOptions = new FlightBuildOptions { CustomizationVersion = 1 };
+
+        var groundBuilder = new GroundNavBuilder();
+        var flightBuilder = new FlightNavBuilder();
+        var groundCodec   = new GroundNavCodec();
+        var flightCodec   = new FlightNavCodec();
+
+        var groundData = groundBuilder.Build("flat-ground", scene, groundOptions);
+        var flightData = flightBuilder.Build("flat-ground", scene, flightOptions);
+
+        try
         {
-            Flyable              = false,
-            CustomizationVersion = 1
-        };
-        var builder = new NavmeshBuilder(CreateFlatGround(), settings);
-        builder.Build();
+            using var groundStream = new MemoryStream();
 
-        using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
-            builder.Navmesh.Serialize(writer);
+            using (var writer = new BinaryWriter(groundStream, Encoding.UTF8, true))
+            {
+                groundCodec.Write(writer, groundData);
+            }
 
-        stream.Position = 0;
-        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
-        var restored = Navmesh.Deserialize(reader, settings.CustomizationVersion, builder.Navmesh.BuildSignature).Navmesh;
-        restored.PrepareForQueries();
+            groundStream.Position = 0;
+            using var groundReader   = new BinaryReader(groundStream, Encoding.UTF8, true);
+            var       restoredGround = groundCodec.TryRead(groundReader, groundOptions.CustomizationVersion, groundOptions.ComputeBuildSignature());
 
-        Assert.Equal(builder.Navmesh.BuildSignature, restored.BuildSignature);
-        Assert.NotEqual(0, restored.Mesh.GetMaxTiles());
+            Assert.NotNull(restoredGround);
+            Assert.Equal(groundData.Metadata.BuildSignature, restoredGround.Data.Metadata.BuildSignature);
+            Assert.NotEqual(0, restoredGround.Data.Mesh.GetMaxTiles());
+            restoredGround.Data.Release();
+
+            using var flightStream = new MemoryStream();
+
+            using (var writer = new BinaryWriter(flightStream, Encoding.UTF8, true))
+            {
+                flightCodec.Write(writer, flightData);
+            }
+
+            flightStream.Position = 0;
+            using var flightReader   = new BinaryReader(flightStream, Encoding.UTF8, true);
+            var       restoredFlight = flightCodec.TryRead(flightReader, flightOptions.CustomizationVersion, flightOptions.ComputeBuildSignature());
+
+            Assert.NotNull(restoredFlight);
+            Assert.Equal(flightData.Metadata.BuildSignature, restoredFlight.Data.Metadata.BuildSignature);
+            Assert.Equal(flightData.Graph.Nodes.Length,      restoredFlight.Data.Graph.Nodes.Length);
+        }
+        finally
+        {
+            groundData.Release();
+        }
     }
 
     private static BuildScene CreateFlatGround()

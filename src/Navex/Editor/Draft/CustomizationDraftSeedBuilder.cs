@@ -3,6 +3,7 @@ using Dalamud.Plugin.Services;
 using Navex.Core.Build;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Models;
+using Navex.Core.Data;
 using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Game.Scene;
@@ -17,7 +18,7 @@ internal static class CustomizationDraftSeedBuilder
         SceneDefinition             scene,
         SceneExtractor              customized,
         NavmeshCustomization        customization,
-        Navmesh                     navmesh,
+        LogicalLinkSet              links,
         INavmeshCustomizationSource customizationSource,
         IDataManager                dataManager,
         CancellationToken           cancel
@@ -58,9 +59,9 @@ internal static class CustomizationDraftSeedBuilder
                 }
             );
 
-        foreach (var link in navmesh.Links)
+        foreach (var link in links.Links)
         {
-            if (link.Kind is not (NavmeshOffMeshKind.Shortcut or NavmeshOffMeshKind.ClientPath or NavmeshOffMeshKind.Teleport))
+            if (link.Kind is not (LogicalLinkKind.Shortcut or LogicalLinkKind.ClientPath or LogicalLinkKind.Teleport))
                 continue;
 
             draft.MeshLinks.Add
@@ -69,14 +70,13 @@ internal static class CustomizationDraftSeedBuilder
                 {
                     Kind = link.Kind switch
                     {
-                        NavmeshOffMeshKind.Shortcut   => DraftMeshLinkKind.Shortcut,
-                        NavmeshOffMeshKind.ClientPath => DraftMeshLinkKind.ClientPath,
-                        _                             => DraftMeshLinkKind.Points
+                        LogicalLinkKind.Shortcut   => DraftMeshLinkKind.Shortcut,
+                        LogicalLinkKind.ClientPath => DraftMeshLinkKind.ClientPath,
+                        _                          => DraftMeshLinkKind.Points
                     },
-                    Start            = link.Start,
-                    End              = link.End,
-                    Bidirectional    = link.Bidirectional,
-                    TraversalProfile = link.TraversalProfile
+                    Start         = link.Start,
+                    End           = link.End,
+                    Bidirectional = link.Bidirectional
                 }
             );
         }

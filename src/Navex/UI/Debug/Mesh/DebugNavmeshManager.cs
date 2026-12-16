@@ -1,593 +1,176 @@
-using System.Globalization;
 using System.Numerics;
-using System.Text;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility;
-using Dalamud.Interface.Utility.Raii;
-using DotRecast.Detour;
-using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using Navex.Core.Build;
-using Navex.Core.Build.Flight;
-using Navex.Core.Extensions;
-using Navex.Core.Navigation.Models;
-using Navex.Core.Navigation.Planning;
-using Navex.Hosting;
-using Navex.Movement;
-using Navex.Movement.Execution;
-using Navex.Navigation;
-using Navex.Navigation.Ground;
+using Navex.Core.Data;
+using Navex.Core.Plan;
+using Navex.Runtime;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
-using Navex.UI.Debug.Volume;
 
 namespace Navex.UI.Debug.Mesh;
 
-internal class DebugNavmeshManager : IDisposable
+internal sealed class DebugNavmeshManager : IDisposable
 {
-    private const float DuplicateRenderedPointDistanceSq = 0.000001f;
-    private const uint  PathRawGroundLineColor           = 0xFF5C6BC0u;
-    private const uint  PathRawGroundPointColor          = 0xFF3949ABu;
-    private const uint  PathRequestedStartLinkColor      = 0xFFEC407Au;
-    private const uint  PathActualStartColor             = 0xFF8E24AAu;
-    private const uint  PathConsumedPrefixColor          = 0xFF757575u;
-
-    private sealed record RenderedPath
-    (
-        Vector3           RequestStart,
-        PostprocessedPath Result,
-        uint              LineColor,
-        uint              PointColor,
-        uint              StartColor,
-        uint              EndColor
-    );
-
-    private readonly ActiveNavmeshState      navmeshState;
-    private readonly NavmeshLoadPipeline     loadPipeline;
-    private readonly PathfindingCoordinator  pathfinding;
-    private readonly FloodFill               floodFill;
-    private readonly DalamudNavigationLogger navigationLogger;
-    private readonly MovementPlanExecutor    movementExecutor;
-    private readonly AsyncMoveRequest        asyncMove;
-    private readonly UITree                  tree = new();
-    private readonly DebugDrawer             dd;
+    private readonly DebugDrawer            dd;
+    private readonly NavDataStore           dataStore;
+    private readonly NavDataLoader          dataLoader;
+    private readonly NavigationService      navigationService;
+    private readonly NavigationMoveExecutor moveExecutor;
+    private readonly UITree                 tree = new();
 
     private DebugDetourNavmesh? drawNavmesh;
-    private DebugVoxelMap?      debugVoxelMap;
     private DebugLinks?         debugLinks;
-
-    private Vector3                  target;
-    private Task<PostprocessedPath>? renderPathTask;
-    private CancellationTokenSource? renderPathCancelSource;
-    private List<RenderedPath>       renderedPaths = [];
-    private bool                     renderPathFlyMode;
-    private Vector3                  renderPathRequestStart;
-    private bool                     renderStraightPathMode;
-    private bool                     showRawGroundPath = true;
-    private Task?                    recordSeedTask;
+    private Vector3             target;
+    private bool                preferFlight;
+    private NavigationPath?     previewPath;
 
     public DebugNavmeshManager
     (
-        DebugDrawer             dd,
-        ActiveNavmeshState      navmeshState,
-        NavmeshLoadPipeline     loadPipeline,
-        PathfindingCoordinator  pathfinding,
-        FloodFill               floodFill,
-        DalamudNavigationLogger navigationLogger,
-        MovementPlanExecutor    movementExecutor,
-        AsyncMoveRequest        move
+        DebugDrawer            dd,
+        NavDataStore           dataStore,
+        NavDataLoader          dataLoader,
+        NavigationService      navigationService,
+        NavigationMoveExecutor moveExecutor
     )
     {
-        this.dd                   =  dd;
-        this.navmeshState         =  navmeshState;
-        this.loadPipeline         =  loadPipeline;
-        this.pathfinding          =  pathfinding;
-        this.floodFill            =  floodFill;
-        this.navigationLogger     =  navigationLogger;
-        this.movementExecutor     =  movementExecutor;
-        asyncMove                 =  move;
-        this.navmeshState.Changed += OnNavmeshChanged;
+        this.dd                = dd;
+        this.dataStore         = dataStore;
+        this.dataLoader        = dataLoader;
+        this.navigationService = navigationService;
+        this.moveExecutor      = moveExecutor;
+
+        this.dataStore.Changed += OnNavDataChanged;
+        OnNavDataChanged(this.dataStore.Current);
     }
 
     public void Dispose()
     {
-        CancelRenderPathTask();
-        navmeshState.Changed -= OnNavmeshChanged;
+        dataStore.Changed -= OnNavDataChanged;
         drawNavmesh?.Dispose();
-        debugVoxelMap?.Dispose();
     }
 
     public void Draw()
     {
-        if (ImGui.CollapsingHeader("导航路网", ImGuiTreeNodeFlags.DefaultOpen))
+        var current = dataStore.Current;
+        ImGui.TextUnformatted($"当前场景键: {(string.IsNullOrEmpty(dataStore.CurrentSceneKey) ? "<无>" : dataStore.CurrentSceneKey)}");
+        ImGui.TextUnformatted($"地面导航: {(current?.HasGround == true ? "就绪" : "未就绪")} | 飞行导航: {(current?.HasFlight == true ? "就绪" : "未就绪")}");
+        ImGui.TextUnformatted($"并发算路数: {navigationService.ActiveQueryCount} | 移动状态: {moveExecutor.GetState()}");
+
+        if (current?.Ground is { } ground)
         {
-            ImGui.TextUnformatted($"场景键: {navmeshState.CurrentKey}");
-
-            ImGui.Spacing();
-
-            var progress = loadPipeline.LoadTaskProgress;
-
-            if (progress >= 0)
-            {
-                ImGui.ProgressBar(progress, ImGuiHelpers.ScaledVector2(200, 0));
-
-                ImGui.SameLine();
-                ImGui.TextUnformatted("构建进度");
-            }
-            else
-            {
-                if (ImGui.Button("重新加载"))
-                    loadPipeline.Reload(true);
-
-                ImGui.SameLine();
-                if (ImGui.Button("重新构建"))
-                    loadPipeline.Reload(false);
-            }
-        }
-
-        if (navmeshState.Navmesh == null ||
-            navmeshState.Planner == null)
-            return;
-
-        TryCollectRenderedPathResult();
-
-        if (ImGui.CollapsingHeader("寻路", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            ImGui.TextUnformatted($"正在执行: {(pathfinding.PathfindInProgress ? 1 : 0)}\t正在等待: {pathfinding.NumQueuedPathfindRequests}");
-            if (renderPathTask != null)
-                ImGui.TextUnformatted($"渲染算路执行中: {(renderPathFlyMode ? "空间" : "地面")} / {(renderStraightPathMode ? "StraightPath" : "普通")}");
-            ImGui.TextUnformatted($"已缓存渲染路径: {renderedPaths.Count}");
-            ImGui.Checkbox("显示原始漏斗路径对照", ref showRawGroundPath);
-
-            var movementAllowed = movementExecutor.MovementAllowed;
-            if (ImGui.Checkbox("允许移动", ref movementAllowed))
-                movementExecutor.MovementAllowed = movementAllowed;
-
-            ImGui.NewLine();
-
-            ImGui.TextUnformatted($"目标位置: {target}");
-
-            if (ImGui.Button("当前位置"))
-                target = dd.WorldState.ReferencePosition;
-
-            ImGui.SameLine();
-
-            var selectedTarget = dd.WorldState.Target;
-
-            using (ImRaii.Disabled(selectedTarget == null))
-            {
-                if (ImGui.Button("目标位置"))
-                    target = selectedTarget?.Position ?? default;
-            }
-
-            unsafe
-            {
-                ImGui.SameLine();
-
-                using (ImRaii.Disabled(AgentMap.Instance()->FlagMarkerCount == 0))
-                {
-                    if (ImGui.Button("地图标记位置"))
-                        target = navmeshState.FindFlagPoint() ?? default;
-                }
-            }
-
-            using (ImRaii.Disabled(target == Vector3.Zero))
-            {
-                if (ImGui.Button("地面寻路"))
-                    asyncMove.MoveTo(target, false);
-
-                ImGui.SameLine();
-                if (ImGui.Button("空间寻路"))
-                    asyncMove.MoveTo(target, true);
-
-                ImGui.SameLine(0, ImGui.GetStyle().ItemSpacing.X * ImGuiHelpers.GlobalScale);
-                if (ImGui.Button("取消寻路"))
-                    asyncMove.Stop();
-            }
-
-            var playerPosition = dd.WorldState.ReferencePosition;
-
-            using (ImRaii.Disabled(target == Vector3.Zero || renderPathTask != null))
-            {
-                if (ImGui.Button("发起寻路(渲染)"))
-                    StartRenderedPathQuery(playerPosition, target, false, false);
-
-                ImGui.SameLine();
-                if (ImGui.Button("发起直线路径(渲染)"))
-                    StartRenderedPathQuery(playerPosition, target, false, true);
-
-                ImGui.SameLine();
-                if (ImGui.Button("发起空间寻路(渲染)"))
-                    StartRenderedPathQuery(playerPosition, target, true, false);
-            }
-
-            ImGui.SameLine();
-
-            using (ImRaii.Disabled(renderedPaths.Count == 0 && renderPathTask == null))
-            {
-                if (ImGui.Button("清除渲染结果"))
-                {
-                    CancelRenderPathTask();
-                    renderedPaths.Clear();
-                }
-            }
-
-            ImGui.NewLine();
-
-            if (ImGui.Button("导出位图 (玩家中心)"))
-                ExportBitmap(playerPosition);
-
-            if (floodFill.IsLoaded)
-            {
-                ImGui.SameLine();
-
-                using (ImRaii.Disabled(recordSeedTask is { IsCompleted: false }))
-                {
-                    if (ImGui.Button("记录种子点"))
-                        recordSeedTask = RecordSeedPointAsync(dd.WorldState.CurrentTerritoryID, playerPosition);
-                }
-            }
-
-            ImGui.SameLine();
-            if (ImGui.Button("复制玩家连通区域"))
-                CopyReachablePolygons(playerPosition);
-
-            DrawPosition("玩家", playerPosition);
-            var floor = navmeshState.Planner.FindPointOnFloor(playerPosition);
-            if (floor != null)
-                DrawPosition("地面", floor.Value);
-
-            if (target != Vector3.Zero)
-                DrawPosition("目标", target);
-            var flag = navmeshState.FindFlagPoint();
-            if (flag != null)
-                DrawPosition("标点", flag.Value);
-        }
-
-        if (ImGui.CollapsingHeader("统计", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            using (var nd = tree.Node("地面寻路"))
-            {
-                if (nd.Opened)
-                {
-                    var diagnostics = navmeshState.Planner.GetGroundDiagnostics();
-                    var partialRate = diagnostics.GroundQueries > 0 ?
-                                          diagnostics.PartialQueries / (double)diagnostics.GroundQueries :
-                                          0;
-                    tree.LeafNode($"总查询次数：{diagnostics.GroundQueries}");
-                    tree.LeafNode($"失败次数：{diagnostics.FailedQueries}");
-                    tree.LeafNode($"Partial 次数：{diagnostics.PartialQueries}，占比 {partialRate:P1}");
-                    tree.LeafNode($"容差命中次数：{diagnostics.ReachedWithinRangeQueries}");
-                    tree.LeafNode($"自动向下攀爬链接：{diagnostics.GeneratedClimbLinksAccepted}");
-                    tree.LeafNode($"自动边缘跳跃链接：{diagnostics.GeneratedJumpLinksAccepted}");
-                }
-            }
-
-            drawNavmesh ??= new(navmeshState.Navmesh.Mesh, navmeshState.Planner.MeshQuery, navmeshState.Planner.LastPath, tree, dd);
-            drawNavmesh.Draw();
-
-            if (navmeshState.Navmesh.Volume != null)
-            {
-                debugVoxelMap ??= new(navmeshState.Navmesh.Volume, navmeshState.Planner.VolumeQuery, navmeshState.Planner, tree, dd);
-                debugVoxelMap.Draw();
-            }
-
-            debugLinks ??= new(navmeshState.Navmesh, dd);
-            debugLinks.Draw();
-        }
-    }
-
-    private void DrawPosition
-    (
-        string  tag,
-        Vector3 position
-    )
-    {
-        if (position == Vector3.Zero)
-            return;
-
-        navmeshState.Navmesh!.Mesh.CalcTileLoc(position.ToRecast(), out var tileX, out var tileZ);
-        var nearestAll            = navmeshState.Planner!.FindNearestMeshPoly(position);
-        var nearestReachable      = navmeshState.Planner.FindNearestMeshPoly(position, allowUnreachable: false);
-        var nearestPointAll       = navmeshState.Planner.FindNearestPointOnMesh(position);
-        var nearestPointReachable = navmeshState.Planner.FindNearestPointOnMesh(position, allowUnreachable: false);
-        var floorAll              = navmeshState.Planner.FindPointOnFloor(position);
-        var floorReachable        = navmeshState.Planner.FindPointOnFloor(position, allowUnreachable: false);
-
-        tree.LeafNode
-        (
-            $"{tag}位置：{position:f3}，区块 (Tile)：{tileX}x{tileZ}，最近多边形 All/Reachable：{FormatPolyRef(nearestAll)} / {FormatPolyRef(nearestReachable)}"
-        );
-        tree.LeafNode($"{tag}最近点 All：{FormatVector(nearestPointAll)}");
-        tree.LeafNode($"{tag}最近点 Reachable：{FormatVector(nearestPointReachable)}");
-        tree.LeafNode($"{tag}地板投影 All：{FormatVector(floorAll)}");
-        tree.LeafNode($"{tag}地板投影 Reachable：{FormatVector(floorReachable)}");
-        var voxel = navmeshState.Planner.FindNearestVolumeVoxel(position);
-        if (tree.LeafNode($"{tag}体素：{voxel:X}###{tag}voxel").SelectedOrHovered &&
-            voxel != VoxelMap.INVALID_VOXEL)
-            debugVoxelMap?.VisualizeVoxel(voxel);
-        var voxelSurface = navmeshState.Planner.FindNearestVolumeVoxelSurfaceAware(position);
-        if (tree.LeafNode
+            ImGui.TextUnformatted
             (
-                $"{tag}体素 Flight：{voxelSurface.Voxel:X}，地表锚定={(voxelSurface.UsedSurfaceAnchor ? "是" : "否")}，搜索点={voxelSurface.SearchPoint:f3}，安全点={voxelSurface.SafePoint:f3}###{tag}voxelFlight"
-            ).SelectedOrHovered &&
-            voxelSurface.Voxel != VoxelMap.INVALID_VOXEL)
-            debugVoxelMap?.VisualizeVoxel(voxelSurface.Voxel);
-    }
-
-    private static string FormatPolyRef
-    (
-        long polyRef
-    ) => polyRef != 0 ?
-             polyRef.ToString("X") :
-             "<none>";
-
-    private static string FormatVector
-    (
-        Vector3? value
-    ) => value is { } point ?
-             point.ToString("f3", CultureInfo.InvariantCulture) :
-             "<none>";
-
-    private void ExportBitmap
-    (
-        Vector3 startingPos
-    ) =>
-        pathfinding.BuildBitmap([startingPos], "D:\\navmesh.bmp", 0.5f);
-
-    private async Task RecordSeedPointAsync
-    (
-        uint    territoryID,
-        Vector3 position
-    )
-    {
-        try
-        {
-            floodFill.AddPoint(territoryID, position);
-            await floodFill.SerializeAsync();
-        }
-        catch (Exception ex)
-        {
-            navigationLogger.LogAndChatError(ex, "保存种子点失败");
-        }
-    }
-
-    private void CopyReachablePolygons
-    (
-        Vector3 startingPosition
-    )
-    {
-        var startPoly = navmeshState.Planner!.FindNearestMeshPoly(startingPosition);
-        if (startPoly == 0)
-            return;
-
-        var reachablePolys = navmeshState.Planner.FindReachableMeshPolys(startPoly);
-        var text           = new StringBuilder();
-
-        foreach (var polyRef in reachablePolys)
-        {
-            navmeshState.Navmesh!.Mesh.GetTileAndPolyByRefUnsafe(polyRef, out var tile, out var poly);
-            if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND)
-                continue;
-
-            for (var i = 0; i < poly.vertCount; i++)
-            {
-                var vertex = NavmeshBitmap.GetVertex(tile, poly.verts[i]);
-                text.Append(CultureInfo.InvariantCulture, $"{vertex.X:F3},{vertex.Z:F3};");
-            }
-
-            text.Append('\n');
+                $"地面自动链接: 跳落 {ground.GeneratedClimbDownLinkCount} | 边缘跳 {ground.GeneratedEdgeJumpLinkCount} | 向上跳 {ground.GeneratedUpwardJumpLinkCount} | 逻辑边 {current.Links.Count}"
+            );
         }
 
-        ImGui.SetClipboardText(text.ToString());
+        if (current?.Flight is { } flight)
+        {
+            ImGui.TextUnformatted
+            (
+                $"飞行稀疏体素: L0={flight.Volume.L0Cells.Length}, L1={flight.Volume.L1Cells.Length}, L2Words={flight.Volume.L2Bits.Length} | 高层图: 节点 {flight.Graph.Nodes.Length}, 门户 {flight.Graph.Portals.Length}, 连通分量 {flight.Graph.ComponentCount}"
+            );
+        }
+
+        if (ImGui.Button("重载缓存"))
+        {
+            dataLoader.Reload(true);
+        }
+
+        ImGui.SameLine();
+
+        if (ImGui.Button("强制重建"))
+        {
+            dataLoader.Reload(false);
+        }
+
+        ImGui.SameLine();
+
+        if (ImGui.Button("停止移动"))
+        {
+            moveExecutor.Stop();
+        }
+
+        ImGui.Separator();
+        ImGui.InputFloat3("测试目标", ref target);
+        ImGui.SameLine();
+
+        if (ImGui.Button("设为当前位置"))
+        {
+            target = dd.WorldState.ReferencePosition;
+        }
+
+        ImGui.Checkbox("优先飞行", ref preferFlight);
+
+        if (ImGui.Button("测试算路") &&
+            current != null)
+        {
+            var start = dd.WorldState.ReferencePosition;
+            _ = navigationService.PlanHybridAsync(new(start, target, preferFlight)).ContinueWith
+            (
+                t =>
+                {
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        previewPath = t.Result;
+                    }
+                },
+                TaskScheduler.Default
+            );
+        }
+
+        ImGui.SameLine();
+
+        if (ImGui.Button("移动到目标"))
+        {
+            moveExecutor.MoveTo(target, preferFlight);
+        }
+
+        if (previewPath is { } path)
+        {
+            ImGui.TextUnformatted($"测试结果: {path.Status}，步骤数: {path.Steps.Count}");
+        }
+
+        ImGui.Separator();
+        drawNavmesh?.Draw();
+        debugLinks?.Draw();
     }
 
     public void DrawRenderedPaths()
     {
-        foreach (var renderedPath in renderedPaths)
+        if (previewPath is not { } path)
         {
-            DrawRenderedPath(renderedPath);
+            return;
+        }
 
-            if (showRawGroundPath)
-                DrawRawGroundPath(renderedPath);
+        foreach (var step in path.Steps)
+        {
+            var color = step.Action switch
+            {
+                NavigationActionKind.Fly      => 0xFF00FFFFu,
+                NavigationActionKind.Jump     => 0xFF3498DBu,
+                NavigationActionKind.Drop     => 0xFF2ECC71u,
+                NavigationActionKind.Takeoff  => 0xFFF1C40Fu,
+                NavigationActionKind.Land     => 0xFFE67E22u,
+                NavigationActionKind.Teleport => 0xFFE74C3Cu,
+                _                             => 0xFF00FF00u
+            };
+            dd.DrawWorldLine(step.Start, step.End, color, 2);
+            dd.DrawWorldPointFilled(step.End, 3f, color);
         }
     }
 
-    private void OnNavmeshChanged
+    private void OnNavDataChanged
     (
-        Navmesh?      navmesh,
-        RoutePlanner? planner
+        NavData? data
     )
     {
-        CancelRenderPathTask();
-        renderedPaths.Clear();
         drawNavmesh?.Dispose();
-        drawNavmesh = null;
-        debugVoxelMap?.Dispose();
-        debugVoxelMap = null;
-    }
-
-    private void StartRenderedPathQuery
-    (
-        Vector3 from,
-        Vector3 to,
-        bool    fly,
-        bool    straightPath
-    )
-    {
-        CancelRenderPathTask();
-        renderPathFlyMode      = fly;
-        renderStraightPathMode = straightPath;
-        renderPathRequestStart = from;
-        renderPathCancelSource = new();
-        renderPathTask = straightPath ?
-                             pathfinding.QueryStraightPathDetailedAsync(from, to, fly, externalCancel: renderPathCancelSource.Token) :
-                             pathfinding.QueryPathDetailedAsync(from, to, fly, externalCancel: renderPathCancelSource.Token);
-    }
-
-    private void TryCollectRenderedPathResult()
-    {
-        if (renderPathTask is not { IsCompleted: true })
-            return;
-
-        try
-        {
-            var result = renderPathTask.Result;
-
-            if (result.Succeeded)
-            {
-                var renderedPath = renderStraightPathMode ?
-                                       new RenderedPath(renderPathRequestStart, result, 0xFF00BCD4u, 0xFF0097A7u, 0xFF1E88E5u, 0xFFE53935u) :
-                                       new RenderedPath
-                                       (
-                                           renderPathRequestStart,
-                                           result,
-                                           renderPathFlyMode ?
-                                               0xFF2ECC71u :
-                                               0xFFF39C12u,
-                                           renderPathFlyMode ?
-                                               0xFF27AE60u :
-                                               0xFFD35400u,
-                                           0xFF3498DBu,
-                                           0xFFE74C3Cu
-                                       );
-                renderedPaths.Add(renderedPath);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // ignored
-        }
-        catch (Exception ex)
-        {
-            navigationLogger.LogAndChatError(ex, "渲染算路失败");
-        }
-        finally
-        {
-            renderPathTask.Dispose();
-            renderPathTask = null;
-            renderPathCancelSource?.Dispose();
-            renderPathCancelSource = null;
-        }
-    }
-
-    private void CancelRenderPathTask()
-    {
-        renderPathCancelSource?.Cancel();
-
-        if (renderPathTask is { IsCompleted: true })
-        {
-            renderPathTask.Dispose();
-            renderPathTask = null;
-        }
-
-        renderPathCancelSource?.Dispose();
-        renderPathCancelSource = null;
-    }
-
-    private void DrawRenderedPath
-    (
-        RenderedPath renderedPath
-    )
-    {
-        List<Vector3> points = [];
-        var firstSegment = renderedPath.Result.Segments.Count > 0 ?
-                               renderedPath.Result.Segments[0] :
-                               null;
-        var actualStart = firstSegment?.StartPosition ??
-                          (renderedPath.Result.Waypoints.Count > 0 ?
-                               renderedPath.Result.Waypoints[0] :
-                               renderedPath.Result.FinalDestination);
-        var initialWaypointIndex = firstSegment?.GroundCorridor?.InitialCornerIndex ?? 0;
-
-        DrawConsumedPrefix(firstSegment, actualStart, initialWaypointIndex);
-
-        points.Add
-        (
-            initialWaypointIndex > 0 ?
-                renderedPath.RequestStart :
-                actualStart
-        );
-
-        {
-            var firstWaypointSkipped = false;
-
-            foreach (var segment in renderedPath.Result.Segments)
-            {
-                var waypointStart = !firstWaypointSkipped ?
-                                        Math.Clamp(initialWaypointIndex, 0, segment.Waypoints.Count) :
-                                        0;
-                firstWaypointSkipped = true;
-
-                for (var i = waypointStart; i < segment.Waypoints.Count; ++i)
-                {
-                    var waypoint = segment.Waypoints[i];
-                    if (Vector3.DistanceSquared(points[^1], waypoint) > DuplicateRenderedPointDistanceSq)
-                        points.Add(waypoint);
-                }
-            }
-
-            if (Vector3.DistanceSquared(points[^1], renderedPath.Result.FinalDestination) > DuplicateRenderedPointDistanceSq)
-                points.Add(renderedPath.Result.FinalDestination);
-
-            for (var i = 1; i < points.Count; ++i)
-            {
-                dd.DrawWorldLine(points[i - 1], points[i], renderedPath.LineColor, 2);
-                dd.DrawWorldPointFilled(points[i], 3, renderedPath.PointColor);
-            }
-        }
-
-        dd.DrawWorldPointFilled(renderedPath.RequestStart,            4, renderedPath.StartColor);
-        dd.DrawWorldPointFilled(actualStart,                          4, PathActualStartColor);
-        dd.DrawWorldPointFilled(renderedPath.Result.FinalDestination, 4, renderedPath.EndColor);
-
-        if (Vector3.DistanceSquared(renderedPath.RequestStart, actualStart) > DuplicateRenderedPointDistanceSq)
-            dd.DrawWorldLine(renderedPath.RequestStart, actualStart, PathRequestedStartLinkColor, 2);
-    }
-
-    private void DrawRawGroundPath
-    (
-        RenderedPath renderedPath
-    )
-    {
-        foreach (var segment in renderedPath.Result.Segments)
-        {
-            if (segment.GroundCorridor is not { RawCorners.Count: > 0 } groundCorridor)
-                continue;
-
-            for (var i = 0; i < groundCorridor.RawCorners.Count; ++i)
-            {
-                var point = groundCorridor.RawCorners[i].Position;
-                if (i > 0)
-                    dd.DrawWorldLine(groundCorridor.RawCorners[i - 1].Position, point, PathRawGroundLineColor);
-
-                dd.DrawWorldPointFilled(point, 2, PathRawGroundPointColor);
-            }
-        }
-    }
-
-    private void DrawConsumedPrefix
-    (
-        PostprocessedPathSegment? firstSegment,
-        Vector3                   actualStart,
-        int                       initialWaypointIndex
-    )
-    {
-        if (firstSegment == null || initialWaypointIndex <= 0 || firstSegment.Waypoints.Count == 0)
-            return;
-
-        List<Vector3> prefix = [actualStart];
-
-        for (var i = 0; i < Math.Min(initialWaypointIndex, firstSegment.Waypoints.Count); ++i)
-        {
-            var waypoint = firstSegment.Waypoints[i];
-            if (Vector3.DistanceSquared(prefix[^1], waypoint) > DuplicateRenderedPointDistanceSq)
-                prefix.Add(waypoint);
-        }
-
-        for (var i = 1; i < prefix.Count; ++i)
-        {
-            dd.DrawWorldLine(prefix[i - 1], prefix[i], PathConsumedPrefixColor);
-            dd.DrawWorldPointFilled(prefix[i], 2, PathConsumedPrefixColor);
-        }
+        drawNavmesh = data?.Ground is { } ground ?
+                          new DebugDetourNavmesh(ground.Mesh, null, [], tree, dd) :
+                          null;
+        debugLinks = data != null ?
+                         new DebugLinks(data.Links, dd) :
+                         null;
+        previewPath = null;
     }
 }

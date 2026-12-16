@@ -23,14 +23,14 @@ public sealed class GroundPlanner : IGroundPlanner
     (
         (int)NavmeshPolyFlags.Ground,
         (int)NavmeshPolyFlags.Unreachable,
-        null
+        []
     );
 
     private static readonly DtQueryDefaultFilter TraversableFilter = new
     (
         (int)NavmeshPolyFlags.AllTraversable,
         (int)NavmeshPolyFlags.Unreachable,
-        null
+        []
     );
 
     private readonly record struct OverlayEdge

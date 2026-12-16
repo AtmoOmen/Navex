@@ -3,15 +3,13 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Plugin.Services;
 using Lumina.Excel.Sheets;
-using Navex.Core.Build;
-using Navex.Core.Logging;
-using Navex.Core.Navigation.Planning;
+using Navex.Core.Data;
 using Navex.Customization.Abstractions;
 using Navex.Editor.Draft;
 using Navex.Game;
 using Navex.Game.Scene;
 using Navex.Hosting;
-using Navex.Navigation;
+using Navex.Runtime;
 using Navex.UI.Debug.Collision;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Mesh;
@@ -21,17 +19,15 @@ namespace Navex.Editor.View;
 
 internal sealed partial class CustomizationEditorView
 (
-    PluginConfigStore           configStore,
     PluginPaths                 paths,
     DebugDrawer                 drawer,
     DebugGameCollision          collision,
-    ActiveNavmeshState          navmeshState,
-    NavmeshLoadPipeline         loadPipeline,
-    PathfindingCoordinator      pathfinding,
+    NavDataStore                dataStore,
+    NavDataLoader               dataLoader,
+    NavigationService           navigationService,
     GameLayoutService           layoutService,
     GameWorldState              worldState,
     INavmeshCustomizationSource customizationSource,
-    INavigationLogger           navigationLogger,
     CustomizationPreviewBuilder builder,
     WorldEditor                 world,
     DraftInspector              inspector,
@@ -66,8 +62,7 @@ internal sealed partial class CustomizationEditorView
 
     private SceneBrowser?       browser;
     private SceneExtractor?     scene;
-    private Navmesh?            preview;
-    private RoutePlanner?       planner;
+    private NavData?            preview;
     private DebugDetourNavmesh? visualization;
     private DebugLinks?         links;
     private Operation           operation;
@@ -122,9 +117,9 @@ internal sealed partial class CustomizationEditorView
             Save();
 
         if (worldState.CurrentTerritoryID != store.TerritoryID ||
-            !worldState.IsTerritoryFullyLoaded ||
-            (navmeshState.CurrentKey.Length > 0 ?
-                 navmeshState.CurrentKey :
+            !worldState.IsTerritoryFullyLoaded                 ||
+            (dataLoader.ActiveLayoutKey.Length > 0 ?
+                 dataLoader.ActiveLayoutKey :
                  layoutService.GetCurrentLayoutKey()) !=
             layoutKey)
         {
@@ -163,10 +158,11 @@ internal sealed partial class CustomizationEditorView
             if (result.Navigation != null)
             {
                 ReleasePreview();
-                preview         = result.Navigation;
-                planner         = new(preview, new(configStore.Current.PathTolerance), navigationLogger);
-                visualization   = new(preview.Mesh, planner.MeshQuery, planner.LastPath, new(), drawer);
-                links           = new(preview, drawer);
+                preview = result.Navigation;
+                visualization = preview.Ground is { } ground ?
+                                    new DebugDetourNavmesh(ground.Mesh, null, [], new(), drawer) :
+                                    null;
+                links           = new(preview.Links, drawer);
                 previewRevision = buildRevision;
                 status          = "构建完成，可在预览页检查导航网格";
             }
@@ -188,10 +184,8 @@ internal sealed partial class CustomizationEditorView
     private void ReleasePreview()
     {
         visualization?.Dispose();
-        planner?.ReleaseRetainedState();
-        preview?.ReleaseRetainedState();
+        preview?.Release();
         visualization   = null;
-        planner         = null;
         preview         = null;
         links           = null;
         previewRevision = -1;
@@ -200,17 +194,17 @@ internal sealed partial class CustomizationEditorView
     private bool LoadTerritory()
     {
         var territory = worldState.CurrentTerritoryID;
-        if (territory == 0 ||
+        if (territory == 0                     ||
             !worldState.IsTerritoryFullyLoaded ||
             worldState.IsInCutscene)
             return false;
 
-        if (layoutKey.Length != 0 &&
+        if (layoutKey.Length  != 0 &&
             store.TerritoryID == territory)
             return true;
 
         var key = layoutService.GetCurrentLayoutKey();
-        if (key.Length == 0 ||
+        if (key.Length      == 0 ||
             failedTerritory == territory)
             return false;
 
@@ -228,7 +222,7 @@ internal sealed partial class CustomizationEditorView
                 loaded.TerritoryName = row?.PlaceName.Value.Name.ToString() ?? territory.ToString();
                 loaded.TerritoryKey  = row?.Bg.ToString()                   ?? territory.ToString();
 
-                if (loaded.SchemaVersion == 0 &&
+                if (loaded.SchemaVersion    == 0 &&
                     loaded.Workspaces.Count != 0)
                 {
                     var layout        = layoutService.CaptureActiveScene();

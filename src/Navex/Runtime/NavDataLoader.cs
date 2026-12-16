@@ -1,0 +1,330 @@
+using Dalamud.Plugin.Services;
+using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
+using Navex.Core.Build.Ground.Enums;
+using Navex.Core.Data;
+using Navex.Customization;
+using Navex.Customization.Abstractions;
+using Navex.Game;
+using Navex.Game.Scene;
+using Navex.Hosting;
+
+namespace Navex.Runtime;
+
+public sealed class NavDataLoader
+(
+    PluginConfigStore           configStore,
+    GameLayoutService           layoutService,
+    GameWorldState              worldState,
+    NavDataStore                dataStore,
+    NavCacheStore               cacheStore,
+    WorkerBuildClient           workerClient,
+    NavigationService           navigationService,
+    INavmeshCustomizationSource customizationSource,
+    IFramework                  framework,
+    IDataManager                dataManager,
+    IPluginLog                  log
+) : IDisposable
+{
+    private readonly Lock stateLock = new();
+
+    private CancellationTokenSource? loadCancelSource;
+
+    private float groundProgress = -1f;
+
+    private float flightProgress = -1f;
+
+    public float GroundLoadProgress =>
+        Volatile.Read(ref groundProgress);
+
+    public float FlightLoadProgress =>
+        Volatile.Read(ref flightProgress);
+
+    public bool IsGroundReady =>
+        dataStore.Current?.HasGround == true;
+
+    public bool IsFlightReady =>
+        dataStore.Current?.HasFlight == true;
+
+    public string ActiveLayoutKey { get; private set; } = string.Empty;
+
+    public void Dispose() =>
+        CancelAndClear();
+
+    public void ClearForSceneChange()
+    {
+        ActiveLayoutKey = string.Empty;
+        CancelAndClear();
+    }
+
+    public void Update()
+    {
+        var currentKey = layoutService.GetCurrentLayoutKey();
+
+        if (string.Equals(currentKey, ActiveLayoutKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!configStore.Current.AutoLoadNavmesh)
+        {
+            if (ActiveLayoutKey.Length == 0)
+            {
+                return;
+            }
+
+            currentKey = string.Empty;
+        }
+
+        ActiveLayoutKey = currentKey;
+        Reload(true);
+    }
+
+    public bool Reload
+    (
+        bool allowCache
+    )
+    {
+        CancelAndClear();
+
+        if (ActiveLayoutKey.Length == 0)
+        {
+            return true;
+        }
+
+        var cts = new CancellationTokenSource();
+
+        lock (stateLock)
+        {
+            loadCancelSource = cts;
+        }
+
+        _ = Task.Run(() => RunTwoStageLoadAsync(allowCache, cts.Token), cts.Token);
+        return true;
+    }
+
+    private async Task RunTwoStageLoadAsync
+    (
+        bool              allowCache,
+        CancellationToken cancel
+    )
+    {
+        Volatile.Write(ref groundProgress, 0f);
+        Volatile.Write(ref flightProgress, -1f);
+
+        try
+        {
+            while (worldState.IsInCutscene ||
+                   !worldState.IsTerritoryFullyLoaded)
+            {
+                await Task.Delay(100, cancel);
+            }
+
+            var (cacheKey, scene) = await framework.Run
+                                    (
+                                        () =>
+                                        {
+                                            var captured = layoutService.CaptureActiveScene();
+                                            return (layoutService.GetCacheKey(captured), captured);
+                                        },
+                                        cancel
+                                    );
+
+            var         customization  = customizationSource.ResolveForScene(scene);
+            var         groundOptions  = CreateGroundOptions(scene, customization);
+            var         groundSig      = groundOptions.ComputeBuildSignature();
+            var         links          = BuildLogicalLinks(customization);
+            var         groundFile     = cacheStore.GetGroundCacheFile(cacheKey);
+            BuildScene? extractedScene = null;
+
+            var groundResult = allowCache ?
+                                   cacheStore.TryReadGround(groundFile, groundOptions.CustomizationVersion, groundSig, cancel) :
+                                   null;
+
+            if (groundResult == null)
+            {
+                extractedScene = ExtractBuildScene(scene, customization, cancel);
+                var builtFile = await workerClient.BuildGroundAsync
+                                (
+                                    cacheKey,
+                                    extractedScene,
+                                    groundOptions,
+                                    p => Volatile.Write(ref groundProgress, (float)p),
+                                    cancel
+                                );
+                cacheStore.MoveToCache(builtFile, groundFile);
+                groundResult = cacheStore.TryReadGround(groundFile, groundOptions.CustomizationVersion, groundSig, cancel) ??
+                               throw new InvalidOperationException("地面缓存写入后读取失败");
+            }
+
+            cancel.ThrowIfCancellationRequested();
+            dataStore.PublishGround(cacheKey, groundResult.Data, links);
+            Volatile.Write(ref groundProgress, -1f);
+            log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
+
+            if (!customization.IsFlyingSupported(scene))
+            {
+                return;
+            }
+
+            Volatile.Write(ref flightProgress, 0f);
+            var flightOptions = new FlightBuildOptions
+            {
+                CustomizationVersion = customization.Version
+            };
+            var flightSig  = flightOptions.ComputeBuildSignature();
+            var flightFile = cacheStore.GetFlightCacheFile(cacheKey);
+
+            var flightResult = allowCache ?
+                                   cacheStore.TryReadFlight(flightFile, flightOptions.CustomizationVersion, flightSig, cancel) :
+                                   null;
+
+            if (flightResult == null)
+            {
+                extractedScene ??= ExtractBuildScene(scene, customization, cancel);
+                var builtFile = await workerClient.BuildFlightAsync
+                                (
+                                    cacheKey,
+                                    extractedScene,
+                                    flightOptions,
+                                    p => Volatile.Write(ref flightProgress, (float)p),
+                                    cancel
+                                );
+                cacheStore.MoveToCache(builtFile, flightFile);
+                flightResult = cacheStore.TryReadFlight(flightFile, flightOptions.CustomizationVersion, flightSig, cancel) ??
+                               throw new InvalidOperationException("飞行缓存写入后读取失败");
+            }
+
+            cancel.ThrowIfCancellationRequested();
+            dataStore.TryAttachFlight(cacheKey, flightResult.Data);
+            log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey}");
+        }
+        catch (OperationCanceledException)
+        {
+            // ignored
+        }
+        catch (Exception ex)
+        {
+            log.Error($"[NavDataLoader] 加载导航数据失败: {ex}");
+        }
+        finally
+        {
+            Volatile.Write(ref groundProgress, -1f);
+            Volatile.Write(ref flightProgress, -1f);
+        }
+    }
+
+    private SceneExtractor ExtractBuildScene
+    (
+        SceneDefinition      scene,
+        NavmeshCustomization customization,
+        CancellationToken    cancel
+    )
+    {
+        var extractor = new SceneExtractor(scene, dataManager);
+        customization.CustomizeScene(extractor);
+        cancel.ThrowIfCancellationRequested();
+        return extractor;
+    }
+
+    internal static GroundBuildOptions CreateGroundOptions
+    (
+        SceneDefinition      scene,
+        NavmeshCustomization customization
+    )
+    {
+        var legacy = customization.GetBuildSettings(scene);
+        return new()
+        {
+            CellSize                   = legacy.CellSize,
+            CellHeight                 = legacy.CellHeight,
+            AgentMaxSlopeDeg           = legacy.AgentMaxSlopeDeg,
+            Filtering                  = legacy.Filtering,
+            RegionMinSize              = legacy.RegionMinSize,
+            RegionMergeSize            = legacy.RegionMergeSize,
+            Partitioning               = legacy.Partitioning,
+            PolyMaxEdgeLen             = legacy.PolyMaxEdgeLen,
+            PolyMaxSimplificationError = legacy.PolyMaxSimplificationError,
+            PolyMaxVerts               = legacy.PolyMaxVerts,
+            DetailSampleDist           = legacy.DetailSampleDist,
+            DetailMaxSampleError       = legacy.DetailMaxSampleError,
+            FastBuild                  = legacy.FastBuild,
+            GenerateClimbDownLinks     = legacy.GenerateEdgeClimbLinks,
+            GenerateEdgeJumpLinks      = legacy.GenerateEdgeJumpLinks,
+            ClimbDownMinHeight         = legacy.ClimbDownMinHeight,
+            ClimbDownMaxHeight         = legacy.ClimbDownMaxHeight,
+            EdgeJumpMinDrop            = legacy.EdgeJumpMinDrop,
+            EdgeJumpMaxDrop            = legacy.EdgeJumpMaxDrop,
+            GroundTolerance            = legacy.GroundTolerance,
+            CustomizationVersion       = customization.Version
+        };
+    }
+
+    internal static LogicalLinkSet BuildLogicalLinks
+    (
+        NavmeshCustomization customization
+    )
+    {
+        var builder = new OffMeshConnectionBuilder();
+        customization.CustomizeOffMeshConnections(builder);
+        var built = builder.Build();
+
+        if (built.Count == 0)
+        {
+            return LogicalLinkSet.Empty;
+        }
+
+        var links = new List<LogicalLink>(built.Count);
+
+        foreach (var conn in built)
+        {
+            var kind = (NavmeshOffMeshKind)conn.Kind switch
+            {
+                NavmeshOffMeshKind.Teleport            => LogicalLinkKind.Teleport,
+                NavmeshOffMeshKind.ClientPath          => LogicalLinkKind.ClientPath,
+                NavmeshOffMeshKind.GeneratedClimbDown  => LogicalLinkKind.Drop,
+                NavmeshOffMeshKind.GeneratedEdgeJump   => LogicalLinkKind.Jump,
+                NavmeshOffMeshKind.GeneratedUpwardJump => LogicalLinkKind.Jump,
+                _                                      => LogicalLinkKind.Shortcut
+            };
+
+            var distanceScale = kind is LogicalLinkKind.Teleport or LogicalLinkKind.ClientPath ?
+                                    0f :
+                                    1f;
+
+            links.Add
+            (
+                new
+                (
+                    conn.UserId,
+                    conn.Start,
+                    conn.End,
+                    kind,
+                    conn.Bidirectional,
+                    distanceScale,
+                    0.5f
+                )
+            );
+        }
+
+        return new(links);
+    }
+
+    private void CancelAndClear()
+    {
+        CancellationTokenSource? previous;
+
+        lock (stateLock)
+        {
+            previous         = loadCancelSource;
+            loadCancelSource = null;
+        }
+
+        previous?.Cancel();
+        previous?.Dispose();
+        navigationService.CancelAll();
+        dataStore.Clear();
+        Volatile.Write(ref groundProgress, -1f);
+        Volatile.Write(ref flightProgress, -1f);
+    }
+}

@@ -4,25 +4,21 @@ using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
 using Navex.Game;
 using Navex.Hosting;
-using Navex.Movement;
-using Navex.Movement.Execution;
-using Navex.Navigation;
+using Navex.Runtime;
 using Navex.UI;
 
 namespace Navex.Integration;
 
 internal sealed class PluginCommands
 (
-    ICommandManager      commandManager,
-    IChatGui             chatGui,
-    PluginConfigStore    configStore,
-    ActiveNavmeshState   navmeshState,
-    NavmeshLoadPipeline  loadPipeline,
-    MovementPlanExecutor movementExecutor,
-    AsyncMoveRequest     asyncMove,
-    WindowHost           windowHost,
-    GameWorldState       worldState,
-    IPluginLog           log
+    ICommandManager        commandManager,
+    IChatGui               chatGui,
+    PluginConfigStore      configStore,
+    NavDataLoader          dataLoader,
+    NavigationMoveExecutor moveExecutor,
+    WindowHost             windowHost,
+    GameWorldState         worldState,
+    IPluginLog             log
 )
     : IPluginLifecycle
 {
@@ -138,10 +134,10 @@ internal sealed class PluginCommands
         switch (args[1].ToLowerInvariant())
         {
             case "reload":
-                loadPipeline.Reload(true);
+                dataLoader.Reload(true);
                 break;
             case "rebuild":
-                loadPipeline.Reload(false);
+                dataLoader.Reload(false);
                 break;
             default:
                 chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
@@ -172,7 +168,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                asyncMove.Stop();
+                moveExecutor.Stop();
                 return;
 
             case "pause":
@@ -182,7 +178,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                movementExecutor.MovementAllowed = false;
+                moveExecutor.MovementAllowed = false;
                 return;
 
             case "resume":
@@ -192,7 +188,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                movementExecutor.MovementAllowed = true;
+                moveExecutor.MovementAllowed = true;
                 return;
 
             case "flag":
@@ -259,13 +255,13 @@ internal sealed class PluginCommands
         Localization loc
     )
     {
-        if (!navmeshState.IsReady)
+        if (!dataLoader.IsGroundReady)
         {
             chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
             return;
         }
 
-        asyncMove.MoveTo(destination, fly, tolerance);
+        moveExecutor.MoveTo(destination, fly, tolerance);
     }
 
     private void ExecuteMoveToFlag
@@ -281,13 +277,13 @@ internal sealed class PluginCommands
             return;
         }
 
-        if (!navmeshState.IsReady)
+        if (!dataLoader.IsGroundReady)
         {
             chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
             return;
         }
 
-        asyncMove.MoveToFlag(fly, tolerance);
+        moveExecutor.MoveToFlag(fly, tolerance);
     }
 
     private static bool TryParseMoveOptions
