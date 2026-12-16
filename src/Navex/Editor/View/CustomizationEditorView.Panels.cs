@@ -449,16 +449,14 @@ internal sealed partial class CustomizationEditorView
         }
 
         DrawNullableBoolOverride(active, "自动向上跳跃连接", ref draft.GenerateUpwardJumpLinksOverride);
-        DrawNullableBoolOverride(active, "自动向下攀爬连接", ref draft.GenerateClimbDownLinksOverride);
-        DrawNullableBoolOverride(active, "自动边缘跳跃连接", ref draft.GenerateEdgeJumpLinksOverride);
+        DrawNullableBoolOverride(active, "自动高差下落连接", ref draft.GenerateDropDownLinksOverride);
 
         if (ImGui.SmallButton("重置本组"))
         {
             active.Edit();
             draft.FlyingSupportedOverride         = null;
             draft.GenerateUpwardJumpLinksOverride = null;
-            draft.GenerateClimbDownLinksOverride  = null;
-            draft.GenerateEdgeJumpLinksOverride   = null;
+            draft.GenerateDropDownLinksOverride   = null;
         }
     }
 
@@ -564,7 +562,7 @@ internal sealed partial class CustomizationEditorView
         {
             ImGui.TextWrapped
             (
-                $"逻辑连接 {preview.Links.Count} · 跳落 {ground.GeneratedClimbDownLinkCount} · 边缘跳 {ground.GeneratedEdgeJumpLinkCount} · 向上跳 {ground.GeneratedUpwardJumpLinkCount}"
+                $"逻辑连接 {preview.Links.Count} · 下落 {ground.GeneratedDropDownLinkCount} · 向上跳 {ground.GeneratedUpwardJumpLinkCount}"
             );
         }
 

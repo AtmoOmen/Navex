@@ -13,7 +13,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
 {
     public const uint MAGIC = 0x4758564Eu;
 
-    public const int FORMAT_VERSION = 1;
+    public const int FORMAT_VERSION = 2;
 
     private const int ZSTD_COMPRESSION_LEVEL = 2;
 
@@ -113,8 +113,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
         writer.Write(data.Metadata.CacheKey);
         writer.Write(data.Metadata.CustomizationVersion);
         writer.Write(data.Metadata.BuildSignature);
-        writer.Write(data.GeneratedClimbDownLinkCount);
-        writer.Write(data.GeneratedEdgeJumpLinkCount);
+        writer.Write(data.GeneratedDropDownLinkCount);
         writer.Write(data.GeneratedUpwardJumpLinkCount);
 
         writer.Write(meshParams.orig.X);
@@ -181,8 +180,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
             return null;
         }
 
-        var climbDownCount  = reader.ReadInt32();
-        var edgeJumpCount   = reader.ReadInt32();
+        var dropDownCount   = reader.ReadInt32();
         var upwardJumpCount = reader.ReadInt32();
 
         var meshParams = new DtNavMeshParams
@@ -286,7 +284,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
         }
 
         var metadata = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
-        var ground   = new GroundNavData(metadata, mesh, climbDownCount, edgeJumpCount, upwardJumpCount);
+        var ground   = new GroundNavData(metadata, mesh, dropDownCount, upwardJumpCount);
         var duration = Stopwatch.GetElapsedTime(startTimestamp);
         return new(ground, compressedTotal, rawTotal, duration);
     }

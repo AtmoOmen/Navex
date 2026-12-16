@@ -4,7 +4,6 @@ using Navex.Customization.Attributes;
 using Navex.Customization.Extensions;
 using Navex.Game.Scene;
 using Navex.Core.Build;
-using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Models;
 using AABB = Navex.Core.Geometry.AABB;
@@ -15,17 +14,7 @@ namespace Navex.Customization.Implementations.Territory.FieldOperation;
 [CustomizationTerritory(1346)]
 internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
 {
-    public override int Version => 4;
-
-    public override GroundBuildOptions CustomizeGroundOptions
-    (
-        SceneDefinition    definition,
-        GroundBuildOptions options
-    ) =>
-        options with
-        {
-            GenerateEdgeJumpLinks = false
-        };
+    public override int Version => 5;
 
     public override void CustomizeScene
     (

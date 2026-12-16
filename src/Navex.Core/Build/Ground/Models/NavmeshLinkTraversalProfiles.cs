@@ -5,13 +5,13 @@ namespace Navex.Core.Build.Ground.Models;
 
 public static class NavmeshLinkTraversalProfiles
 {
-    public static readonly NavmeshLinkTraversalProfile Ground             = new(1f, 0f);
-    public static readonly NavmeshLinkTraversalProfile GeneratedClimbDown = new(1f, 0f);
-    public static readonly NavmeshLinkTraversalProfile GeneratedEdgeJump  = new(1f, 0f);
-    public static readonly NavmeshLinkTraversalProfile ManualOffMesh      = new(1f, 0f);
-    public static readonly NavmeshLinkTraversalProfile Shortcut           = new(1f, 0f);
-    public static readonly NavmeshLinkTraversalProfile Teleport           = new(0f, 0f);
-    public static readonly NavmeshLinkTraversalProfile ClientPath         = new(0f, 0f);
+    public static readonly NavmeshLinkTraversalProfile Ground              = new(1f, 0f);
+    public static readonly NavmeshLinkTraversalProfile GeneratedDropDown   = new(1f, 0f);
+    public static readonly NavmeshLinkTraversalProfile GeneratedUpwardJump = new(1f, 0f);
+    public static readonly NavmeshLinkTraversalProfile ManualOffMesh       = new(1f, 0f);
+    public static readonly NavmeshLinkTraversalProfile Shortcut            = new(1f, 0f);
+    public static readonly NavmeshLinkTraversalProfile Teleport            = new(0f, 0f);
+    public static readonly NavmeshLinkTraversalProfile ClientPath          = new(0f, 0f);
 
     public static NavmeshLinkTraversalProfile Resolve
     (
@@ -21,13 +21,13 @@ public static class NavmeshLinkTraversalProfiles
         overrideProfile ??
         kind switch
         {
-            NavmeshOffMeshKind.GeneratedClimbDown => GeneratedClimbDown,
-            NavmeshOffMeshKind.GeneratedEdgeJump  => GeneratedEdgeJump,
-            NavmeshOffMeshKind.ManualOffMesh      => ManualOffMesh,
-            NavmeshOffMeshKind.Shortcut           => Shortcut,
-            NavmeshOffMeshKind.Teleport           => Teleport,
-            NavmeshOffMeshKind.ClientPath         => ClientPath,
-            _                                     => Ground
+            NavmeshOffMeshKind.GeneratedDropDown   => GeneratedDropDown,
+            NavmeshOffMeshKind.GeneratedUpwardJump => GeneratedUpwardJump,
+            NavmeshOffMeshKind.ManualOffMesh       => ManualOffMesh,
+            NavmeshOffMeshKind.Shortcut            => Shortcut,
+            NavmeshOffMeshKind.Teleport            => Teleport,
+            NavmeshOffMeshKind.ClientPath          => ClientPath,
+            _                                      => Ground
         };
 
     public static NavmeshOffMeshKind? ResolveKind
@@ -36,13 +36,13 @@ public static class NavmeshLinkTraversalProfiles
     ) =>
         area switch
         {
-            NavmeshArea.GeneratedClimbDown => NavmeshOffMeshKind.GeneratedClimbDown,
-            NavmeshArea.GeneratedEdgeJump  => NavmeshOffMeshKind.GeneratedEdgeJump,
-            NavmeshArea.ManualOffMesh      => NavmeshOffMeshKind.ManualOffMesh,
-            NavmeshArea.Shortcut           => NavmeshOffMeshKind.Shortcut,
-            NavmeshArea.Teleport           => NavmeshOffMeshKind.Teleport,
-            NavmeshArea.ClientPath         => NavmeshOffMeshKind.ClientPath,
-            _                              => null
+            NavmeshArea.GeneratedDropDown   => NavmeshOffMeshKind.GeneratedDropDown,
+            NavmeshArea.GeneratedUpwardJump => NavmeshOffMeshKind.GeneratedUpwardJump,
+            NavmeshArea.ManualOffMesh       => NavmeshOffMeshKind.ManualOffMesh,
+            NavmeshArea.Shortcut            => NavmeshOffMeshKind.Shortcut,
+            NavmeshArea.Teleport            => NavmeshOffMeshKind.Teleport,
+            NavmeshArea.ClientPath          => NavmeshOffMeshKind.ClientPath,
+            _                               => null
         };
 
     public static float EstimateCost

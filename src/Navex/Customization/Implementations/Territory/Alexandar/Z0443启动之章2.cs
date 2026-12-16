@@ -1,9 +1,5 @@
-﻿using DotRecast.Detour;
-using Navex.Customization;
-using Navex.Customization.Abstractions;
+﻿using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
-using Navex.Customization.Extensions;
-using Navex.Core.Build.Ground;
 using Navex.Core.Build.Ground.Enums;
 
 namespace Navex.Customization.Implementations.Territory.Alexandar;
@@ -24,8 +20,8 @@ internal class Z0443启动之章2 : NavmeshCustomization
             0.5f,
             false,
             0,
-            NavmeshArea.GeneratedClimbDown,
-            NavmeshPolyFlags.GeneratedClimbDown,
-            NavmeshOffMeshKind.GeneratedClimbDown
+            NavmeshArea.GeneratedDropDown,
+            NavmeshPolyFlags.GeneratedDropDown,
+            NavmeshOffMeshKind.GeneratedDropDown
         );
 }

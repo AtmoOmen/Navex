@@ -5,5 +5,5 @@ public sealed record FlightBuildOptions
     public int CustomizationVersion { get; init; }
 
     public static string ComputeBuildSignature() =>
-        "v=2;r=0.45;h=1.55;";
+        "v=3;r=0.50;cy=1.01;";
 }

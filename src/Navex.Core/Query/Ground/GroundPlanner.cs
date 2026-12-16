@@ -555,8 +555,7 @@ public sealed class GroundPlanner : IGroundPlanner
         return (NavmeshArea)poly.GetArea() switch
         {
             NavmeshArea.GeneratedUpwardJump => NavigationActionKind.Jump,
-            NavmeshArea.GeneratedEdgeJump   => NavigationActionKind.Jump,
-            NavmeshArea.GeneratedClimbDown  => NavigationActionKind.Drop,
+            NavmeshArea.GeneratedDropDown   => NavigationActionKind.Drop,
             NavmeshArea.Teleport            => NavigationActionKind.Teleport,
             NavmeshArea.ClientPath          => NavigationActionKind.ClientPath,
             _                               => NavigationActionKind.Walk
@@ -583,9 +582,8 @@ public sealed class GroundPlanner : IGroundPlanner
         area switch
         {
             NavmeshArea.Ground              => 1.0f,
-            NavmeshArea.GeneratedClimbDown  => 1.35f,
+            NavmeshArea.GeneratedDropDown   => 1.35f,
             NavmeshArea.GeneratedUpwardJump => 1.45f,
-            NavmeshArea.GeneratedEdgeJump   => 1.6f,
             NavmeshArea.Shortcut            => 1.15f,
             _                               => 1.0f
         };

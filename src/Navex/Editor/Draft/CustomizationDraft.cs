@@ -8,8 +8,7 @@ public sealed class CustomizationDraft
 
     public bool? FlyingSupportedOverride;
     public bool? GenerateUpwardJumpLinksOverride;
-    public bool? GenerateClimbDownLinksOverride;
-    public bool? GenerateEdgeJumpLinksOverride;
+    public bool? GenerateDropDownLinksOverride;
 
     public List<DraftSceneMeshRemoval>       MeshRemovals       = [];
     public List<DraftSceneInstancePatch>     InstancePatches    = [];

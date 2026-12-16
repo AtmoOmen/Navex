@@ -60,8 +60,8 @@ internal class Z0444启动之章3 : NavmeshCustomization
             2f,
             false,
             0,
-            NavmeshArea.GeneratedEdgeJump,
-            NavmeshPolyFlags.GeneratedEdgeJump | NavmeshPolyFlags.ManualOffMesh,
+            NavmeshArea.GeneratedDropDown,
+            NavmeshPolyFlags.GeneratedDropDown | NavmeshPolyFlags.ManualOffMesh,
             NavmeshOffMeshKind.ManualOffMesh
         );
 

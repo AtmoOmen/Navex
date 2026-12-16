@@ -6,8 +6,7 @@ public sealed class GroundNavData
 (
     NavDataMetadata metadata,
     DtNavMesh       mesh,
-    int             generatedClimbDownLinkCount  = 0,
-    int             generatedEdgeJumpLinkCount   = 0,
+    int             generatedDropDownLinkCount   = 0,
     int             generatedUpwardJumpLinkCount = 0
 )
 {
@@ -15,9 +14,7 @@ public sealed class GroundNavData
 
     public DtNavMesh Mesh { get; } = mesh;
 
-    public int GeneratedClimbDownLinkCount { get; } = generatedClimbDownLinkCount;
-
-    public int GeneratedEdgeJumpLinkCount { get; } = generatedEdgeJumpLinkCount;
+    public int GeneratedDropDownLinkCount { get; } = generatedDropDownLinkCount;
 
     public int GeneratedUpwardJumpLinkCount { get; } = generatedUpwardJumpLinkCount;
 

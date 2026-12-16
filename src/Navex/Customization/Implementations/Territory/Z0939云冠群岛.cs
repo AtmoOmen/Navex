@@ -19,7 +19,7 @@ internal class Z0939云冠群岛 : NavmeshCustomization
     ) =>
         options with
         {
-            GenerateClimbDownLinks = false
+            GenerateDropDownLinks = false
         };
 
     public override void CustomizeScene(SceneExtractor scene) =>

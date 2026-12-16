@@ -41,9 +41,9 @@ internal static class UpwardJumpLinkGenerator
         var cs             = chf.cs;
         var ch             = chf.ch;
         var border         = chf.borderSize;
-        var minJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB / ch) + 1;
-        var maxJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.JUMP_HEIGHT           / ch);
-        var clearanceVoxel = (int)MathF.Ceiling(WorldCharacterPhysics.GROUND_AGENT_HEIGHT / ch);
+        var minJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT / ch) + 1;
+        var maxJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.JUMP_HEIGHT        / ch);
+        var clearanceVoxel = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT / ch);
 
         if (maxJumpVoxels < minJumpVoxels)
         {

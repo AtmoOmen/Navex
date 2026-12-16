@@ -68,6 +68,8 @@ public class DebugDetourNavmesh
             perTile.VisuRough?.Dispose();
             perTile.VisuDetail?.Dispose();
         }
+
+        GC.SuppressFinalize(this);
     }
 
     public void Draw()
@@ -812,15 +814,15 @@ public class DebugDetourNavmesh
         NavmeshArea area
     ) => area switch
     {
-        NavmeshArea.Null               => InstanceID.AreaNull,
-        NavmeshArea.Ground             => InstanceID.AreaGround,
-        NavmeshArea.GeneratedClimbDown => InstanceID.AreaClimb,
-        NavmeshArea.GeneratedEdgeJump  => InstanceID.AreaJump,
-        NavmeshArea.ManualOffMesh      => InstanceID.AreaManual,
-        NavmeshArea.Shortcut           => InstanceID.AreaShortcut,
-        NavmeshArea.Teleport           => InstanceID.AreaTeleport,
-        NavmeshArea.ClientPath         => InstanceID.AreaClientPath,
-        _                              => InstanceID.AreaGround
+        NavmeshArea.Null                => InstanceID.AreaNull,
+        NavmeshArea.Ground              => InstanceID.AreaGround,
+        NavmeshArea.GeneratedDropDown   => InstanceID.AreaClimb,
+        NavmeshArea.GeneratedUpwardJump => InstanceID.AreaJump,
+        NavmeshArea.ManualOffMesh       => InstanceID.AreaManual,
+        NavmeshArea.Shortcut            => InstanceID.AreaShortcut,
+        NavmeshArea.Teleport            => InstanceID.AreaTeleport,
+        NavmeshArea.ClientPath          => InstanceID.AreaClientPath,
+        _                               => InstanceID.AreaGround
     };
 
     private Vector3 GetVertex
@@ -840,7 +842,7 @@ public class DebugDetourNavmesh
         }
     }
 
-    private Vector3 GetDetailVertex
+    private static Vector3 GetDetailVertex
     (
         DtMeshTile tile,
         int        i

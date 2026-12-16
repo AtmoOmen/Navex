@@ -15,11 +15,11 @@ public enum NavmeshArea
     /// <summary>常规可行走地面。</summary>
     Ground = 1,
 
-    /// <summary>自动生成的高差跳落区域，角色从此处跳下至更低平台。</summary>
-    GeneratedClimbDown = 2,
+    /// <summary>自动生成的高差下落区域，角色从此处直接走下至更低平台。</summary>
+    GeneratedDropDown = 2,
 
-    /// <summary>自动生成的边缘跳跃区域，覆盖缝隙两侧的起跳与落地。</summary>
-    GeneratedEdgeJump = 3,
+    /// <summary>自动生成的向上跳跃区域，用于跨越高于攀爬阈值且不超过跳跃高度的台阶。</summary>
+    GeneratedUpwardJump = 3,
 
     /// <summary>手工定义的离网连接区域，用于需要精确控制的非标准移动路径。</summary>
     ManualOffMesh = 4,
@@ -31,8 +31,5 @@ public enum NavmeshArea
     ClientPath = 6,
 
     /// <summary>普通移动捷径，作为可用但不应过度偏好的人工连接。</summary>
-    Shortcut = 7,
-
-    /// <summary>自动生成的向上跳跃区域，用于跨越高于攀爬阈值且不超过跳跃高度的台阶。</summary>
-    GeneratedUpwardJump = 8
+    Shortcut = 7
 }

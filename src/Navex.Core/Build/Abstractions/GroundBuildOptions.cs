@@ -4,9 +4,7 @@ public sealed record GroundBuildOptions
 {
     public bool GenerateUpwardJumpLinks { get; init; } = true;
 
-    public bool GenerateClimbDownLinks { get; init; } = true;
-
-    public bool GenerateEdgeJumpLinks { get; init; }
+    public bool GenerateDropDownLinks { get; init; } = true;
 
     public int CustomizationVersion { get; init; }
 
@@ -15,12 +13,9 @@ public sealed record GroundBuildOptions
         var up = GenerateUpwardJumpLinks ?
                      '1' :
                      '0';
-        var down = GenerateClimbDownLinks ?
+        var drop = GenerateDropDownLinks ?
                        '1' :
                        '0';
-        var edge = GenerateEdgeJumpLinks ?
-                       '1' :
-                       '0';
-        return $"v=2;up={up};down={down};edge={edge};";
+        return $"v=3;up={up};drop={drop};";
     }
 }

@@ -18,7 +18,7 @@ using static DtDetour;
 
 public sealed class GroundNavBuilder : IGroundBuilder
 {
-    private const float CELL_SIZE = 0.25f;
+    private const float CELL_SIZE = 0.2f;
 
     private const float CELL_HEIGHT = 0.25f;
 
@@ -38,29 +38,22 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
     private const float DETAIL_MAX_SAMPLE_ERROR = 1f;
 
-    private const float CLIMB_DOWN_MIN_HEIGHT = 0.6f;
+    private const float DROP_DOWN_MIN_HEIGHT = 0.55f;
 
-    private const float CLIMB_DOWN_MAX_HEIGHT = 3.6f;
-
-    private const float EDGE_JUMP_MIN_DROP = 3.6f;
-
-    private const float EDGE_JUMP_MAX_DROP = 8f;
+    private const float DROP_DOWN_MAX_HEIGHT = 8f;
 
     private const float GROUND_TOLERANCE = 0.3f;
 
     private sealed class TileBuildResult
     (
         DtMeshData? meshData,
-        int         climbDownLinks,
-        int         edgeJumpLinks,
+        int         dropDownLinks,
         int         upwardJumpLinks
     )
     {
         public DtMeshData? MeshData { get; } = meshData;
 
-        public int ClimbDownLinks { get; } = climbDownLinks;
-
-        public int EdgeJumpLinks { get; } = edgeJumpLinks;
+        public int DropDownLinks { get; } = dropDownLinks;
 
         public int UpwardJumpLinks { get; } = upwardJumpLinks;
     }
@@ -172,8 +165,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             progress?.Report(1d);
         }
 
-        var totalClimbDown  = 0;
-        var totalEdgeJump   = 0;
+        var totalDropDown   = 0;
         var totalUpwardJump = 0;
 
         foreach (var built in builtResults)
@@ -183,8 +175,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 continue;
             }
 
-            totalClimbDown  += built.ClimbDownLinks;
-            totalEdgeJump   += built.EdgeJumpLinks;
+            totalDropDown   += built.DropDownLinks;
             totalUpwardJump += built.UpwardJumpLinks;
 
             if (built.MeshData != null)
@@ -201,17 +192,17 @@ public sealed class GroundNavBuilder : IGroundBuilder
             options.ComputeBuildSignature()
         );
 
-        return new(metadata, navMesh, totalClimbDown, totalEdgeJump, totalUpwardJump);
+        return new(metadata, navMesh, totalDropDown, totalUpwardJump);
     }
 
     private static TileGridSpec CreateGridSpec()
     {
         var tilesPerAxis         = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / TILE_WORLD_SIZE));
         var tileWorldSize        = WorldBounds.EXTENT / tilesPerAxis;
-        var walkableClimbVoxels  = (int)MathF.Floor(WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB / CELL_HEIGHT);
-        var walkableHeightVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.GROUND_AGENT_HEIGHT  / CELL_HEIGHT);
-        var walkableRadiusVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.GROUND_AGENT_RADIUS  / CELL_SIZE);
-        var normalCos            = MathF.Cos(WorldCharacterPhysics.GROUND_AGENT_MAX_SLOPE_DEG * (MathF.PI / 180f));
+        var walkableClimbVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT        / CELL_HEIGHT);
+        var walkableHeightVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT      / CELL_HEIGHT);
+        var walkableRadiusVoxels = (int)MathF.Floor(WorldCharacterPhysics.COLLISION_SPHERE_RADIUS / CELL_SIZE);
+        var normalCos            = MathF.Cos(WorldCharacterPhysics.MAX_WALKABLE_SLOPE_DEG * (MathF.PI / 180f));
         var borderSizeVoxels     = 3 + walkableRadiusVoxels;
         var borderSizeWorld      = borderSizeVoxels * CELL_SIZE;
         var tileSizeVoxels       = (int)MathF.Ceiling(tileWorldSize / CELL_SIZE) + (2 * borderSizeVoxels);
@@ -379,7 +370,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         if (chf.spanCount == 0)
         {
-            return new(null, 0, 0, 0);
+            return new(null, 0, 0);
         }
 
         RcAreas.ErodeWalkableArea(telemetry, spec.WalkableRadiusVoxels, chf);
@@ -402,7 +393,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         if (pmesh.npolys == 0)
         {
-            return new(null, 0, 0, 0);
+            return new(null, 0, 0);
         }
 
         for (var i = 0; i < pmesh.npolys; ++i)
@@ -444,82 +435,47 @@ public sealed class GroundNavBuilder : IGroundBuilder
             tileLayer        = 0,
             bmin             = pmesh.bmin,
             bmax             = pmesh.bmax,
-            walkableHeight   = WorldCharacterPhysics.GROUND_AGENT_HEIGHT,
-            walkableRadius   = WorldCharacterPhysics.GROUND_AGENT_RADIUS,
-            walkableClimb    = WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB,
+            walkableHeight   = WorldCharacterPhysics.CHARACTER_HEIGHT,
+            walkableRadius   = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+            walkableClimb    = WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
             cs               = CELL_SIZE,
             ch               = CELL_HEIGHT,
             buildBvTree      = true
         };
 
-        var climbDownCount  = 0;
-        var edgeJumpCount   = 0;
+        var dropDownCount   = 0;
         var upwardJumpCount = 0;
         var acceptedLinks   = new HashSet<LinkDedupeKey>();
 
-        if (options.GenerateClimbDownLinks ||
-            options.GenerateEdgeJumpLinks)
+        if (options.GenerateDropDownLinks)
         {
             var builderResult   = new RcBuilderResult(tileX, tileZ, shf, chf, cset, pmesh, dmesh, telemetry);
             var jumpLinkBuilder = new DtJumpLinkBuilder([builderResult]);
-
-            if (options.GenerateClimbDownLinks)
-            {
-                var cfg = new DtJumpLinkBuilderConfig
-                (
-                    CELL_SIZE,
-                    CELL_HEIGHT,
-                    WorldCharacterPhysics.GROUND_AGENT_RADIUS,
-                    WorldCharacterPhysics.GROUND_AGENT_HEIGHT,
-                    WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB,
-                    GROUND_TOLERANCE,
-                    -WorldCharacterPhysics.GROUND_AGENT_RADIUS * 0.2f,
-                    WorldCharacterPhysics.MOVE_SPEED,
-                    WorldCharacterPhysics.MOVE_SPEED * WorldCharacterPhysics.SPRINT_SPEED_MULTIPLIER,
-                    0f,
-                    WorldCharacterPhysics.GRAVITY,
-                    -CLIMB_DOWN_MAX_HEIGHT,
-                    -CLIMB_DOWN_MIN_HEIGHT
-                );
-                climbDownCount = AddJumpLinks
-                (
-                    createParams,
-                    jumpLinkBuilder.Build(cfg, DtJumpLinkType.EDGE_CLIMB_DOWN),
-                    NavmeshArea.GeneratedClimbDown,
-                    NavmeshPolyFlags.GeneratedClimbDown,
-                    NavmeshOffMeshKind.GeneratedClimbDown,
-                    acceptedLinks
-                );
-            }
-
-            if (options.GenerateEdgeJumpLinks)
-            {
-                var cfg = new DtJumpLinkBuilderConfig
-                (
-                    CELL_SIZE,
-                    CELL_HEIGHT,
-                    WorldCharacterPhysics.GROUND_AGENT_RADIUS,
-                    WorldCharacterPhysics.GROUND_AGENT_HEIGHT,
-                    WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB,
-                    GROUND_TOLERANCE,
-                    -WorldCharacterPhysics.GROUND_AGENT_RADIUS * 0.2f,
-                    WorldCharacterPhysics.MOVE_SPEED,
-                    WorldCharacterPhysics.MOVE_SPEED * WorldCharacterPhysics.SPRINT_SPEED_MULTIPLIER,
-                    WorldCharacterPhysics.JUMP_SPEED,
-                    WorldCharacterPhysics.GRAVITY,
-                    -EDGE_JUMP_MAX_DROP,
-                    -EDGE_JUMP_MIN_DROP
-                );
-                edgeJumpCount = AddJumpLinks
-                (
-                    createParams,
-                    jumpLinkBuilder.Build(cfg, DtJumpLinkType.EDGE_JUMP),
-                    NavmeshArea.GeneratedEdgeJump,
-                    NavmeshPolyFlags.GeneratedEdgeJump,
-                    NavmeshOffMeshKind.GeneratedEdgeJump,
-                    acceptedLinks
-                );
-            }
+            var cfg = new DtJumpLinkBuilderConfig
+            (
+                CELL_SIZE,
+                CELL_HEIGHT,
+                WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+                WorldCharacterPhysics.CHARACTER_HEIGHT,
+                WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+                GROUND_TOLERANCE,
+                -WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.2f,
+                WorldCharacterPhysics.MOVE_SPEED,
+                WorldCharacterPhysics.MOVE_SPEED,
+                0f,
+                WorldCharacterPhysics.GRAVITY,
+                -DROP_DOWN_MAX_HEIGHT,
+                -DROP_DOWN_MIN_HEIGHT
+            );
+            dropDownCount = AddJumpLinks
+            (
+                createParams,
+                jumpLinkBuilder.Build(cfg, DtJumpLinkType.EDGE_CLIMB_DOWN),
+                NavmeshArea.GeneratedDropDown,
+                NavmeshPolyFlags.GeneratedDropDown,
+                NavmeshOffMeshKind.GeneratedDropDown,
+                acceptedLinks
+            );
         }
 
         if (options.GenerateUpwardJumpLinks)
@@ -548,7 +504,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 (
                     link.Start,
                     link.End,
-                    WorldCharacterPhysics.GROUND_AGENT_RADIUS,
+                    WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
                     false,
                     0,
                     NavmeshArea.GeneratedUpwardJump,
@@ -560,7 +516,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         }
 
         var meshData = DtNavMeshBuilder.CreateNavMeshData(createParams);
-        return new(meshData, climbDownCount, edgeJumpCount, upwardJumpCount);
+        return new(meshData, dropDownCount, upwardJumpCount);
     }
 
     private static int AddJumpLinks
@@ -585,7 +541,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 var q = link.endSamples[i].p;
 
                 if (i                     != 0 &&
-                    RcVec.Dist2D(prev, p) <= WorldCharacterPhysics.GROUND_AGENT_RADIUS)
+                    RcVec.Dist2D(prev, p) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS)
                 {
                     continue;
                 }
@@ -596,13 +552,13 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 var horizontalDistanceSq = (delta.X * delta.X) + (delta.Z * delta.Z);
                 var verticalDistanceAbs  = MathF.Abs(delta.Y);
 
-                if (horizontalDistanceSq <= WorldCharacterPhysics.GROUND_AGENT_RADIUS    * WorldCharacterPhysics.GROUND_AGENT_RADIUS * 4f &&
-                    verticalDistanceAbs  <= WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB * 1.25f)
+                if (horizontalDistanceSq <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * WorldCharacterPhysics.COLLISION_SPHERE_RADIUS &&
+                    verticalDistanceAbs  <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT        * 1.25f)
                 {
                     continue;
                 }
 
-                if (verticalDistanceAbs > EDGE_JUMP_MAX_DROP + WorldCharacterPhysics.GROUND_AGENT_HEIGHT)
+                if (verticalDistanceAbs > DROP_DOWN_MAX_HEIGHT + WorldCharacterPhysics.CHARACTER_HEIGHT)
                 {
                     continue;
                 }
@@ -623,7 +579,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                     continue;
                 }
 
-                createParams.AddOffMeshConnection(start, end, WorldCharacterPhysics.GROUND_AGENT_RADIUS, false, 0, area, flags, kind);
+                createParams.AddOffMeshConnection(start, end, WorldCharacterPhysics.COLLISION_SPHERE_RADIUS, false, 0, area, flags, kind);
                 prev = p;
                 acceptedCount++;
             }

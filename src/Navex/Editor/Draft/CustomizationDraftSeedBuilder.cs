@@ -37,14 +37,9 @@ internal static class CustomizationDraftSeedBuilder
             draft.GenerateUpwardJumpLinksOverride = options.GenerateUpwardJumpLinks;
         }
 
-        if (options.GenerateClimbDownLinks != defaultOptions.GenerateClimbDownLinks)
+        if (options.GenerateDropDownLinks != defaultOptions.GenerateDropDownLinks)
         {
-            draft.GenerateClimbDownLinksOverride = options.GenerateClimbDownLinks;
-        }
-
-        if (options.GenerateEdgeJumpLinks != defaultOptions.GenerateEdgeJumpLinks)
-        {
-            draft.GenerateEdgeJumpLinksOverride = options.GenerateEdgeJumpLinks;
+            draft.GenerateDropDownLinksOverride = options.GenerateDropDownLinks;
         }
 
         var offMeshBuilder = new OffMeshConnectionBuilder();

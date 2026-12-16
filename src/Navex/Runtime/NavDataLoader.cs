@@ -260,8 +260,7 @@ public sealed class NavDataLoader
             {
                 NavmeshOffMeshKind.Teleport            => LogicalLinkKind.Teleport,
                 NavmeshOffMeshKind.ClientPath          => LogicalLinkKind.ClientPath,
-                NavmeshOffMeshKind.GeneratedClimbDown  => LogicalLinkKind.Drop,
-                NavmeshOffMeshKind.GeneratedEdgeJump   => LogicalLinkKind.Jump,
+                NavmeshOffMeshKind.GeneratedDropDown   => LogicalLinkKind.Drop,
                 NavmeshOffMeshKind.GeneratedUpwardJump => LogicalLinkKind.Jump,
                 _                                      => LogicalLinkKind.Shortcut
             };

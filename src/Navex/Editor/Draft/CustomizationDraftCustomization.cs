@@ -45,8 +45,7 @@ public class CustomizationDraftCustomization
         return current with
         {
             GenerateUpwardJumpLinks = Draft.GenerateUpwardJumpLinksOverride ?? current.GenerateUpwardJumpLinks,
-            GenerateClimbDownLinks = Draft.GenerateClimbDownLinksOverride   ?? current.GenerateClimbDownLinks,
-            GenerateEdgeJumpLinks = Draft.GenerateEdgeJumpLinksOverride     ?? current.GenerateEdgeJumpLinks
+            GenerateDropDownLinks = Draft.GenerateDropDownLinksOverride     ?? current.GenerateDropDownLinks
         };
     }
 

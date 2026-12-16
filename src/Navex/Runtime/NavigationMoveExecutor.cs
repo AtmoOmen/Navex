@@ -461,6 +461,7 @@ public sealed class NavigationMoveExecutor
 
         if (step.Action == NavigationActionKind.Jump &&
             now         >= nextJumpAllowedAt         &&
+            ShouldTriggerJump(step, playerPos)       &&
             gameControl.CanJump())
         {
             gameControl.ExecuteJump();
@@ -468,6 +469,22 @@ public sealed class NavigationMoveExecutor
         }
 
         gameControl.ResetAFKTime();
+    }
+
+    private static bool ShouldTriggerJump
+    (
+        NavigationStep step,
+        Vector3        playerPos
+    )
+    {
+        if (playerPos.Y >= step.End.Y - 0.25f)
+        {
+            return false;
+        }
+
+        var dx = step.Start.X - playerPos.X;
+        var dz = step.Start.Z - playerPos.Z;
+        return (dx * dx) + (dz * dz) <= 1.5f * 1.5f;
     }
 
     private void CheckStuckAndRepath

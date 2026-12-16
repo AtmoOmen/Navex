@@ -47,8 +47,10 @@ internal static class FlightVoxelizer
         float   LeafCellHeight,
         float   InvLeafCellSize,
         float   InvLeafCellHeight,
-        float   ClearanceRadius,
-        float   ClearanceHeight,
+        float   SphereRadius,
+        float   SphereCenterY,
+        float   SphereBottomOffset,
+        float   SphereTopOffset,
         float   RegionSizeX,
         float   RegionSizeY,
         float   RegionSizeZ,
@@ -209,8 +211,10 @@ internal static class FlightVoxelizer
             LEAF_CELL_HEIGHT,
             1f / LEAF_CELL_SIZE,
             1f / LEAF_CELL_HEIGHT,
-            WorldCharacterPhysics.FLIGHT_CLEARANCE_RADIUS,
-            WorldCharacterPhysics.FLIGHT_CLEARANCE_HEIGHT,
+            WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+            WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
+            WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+            WorldCharacterPhysics.CHARACTER_HEIGHT,
             REGION_SIZE_X,
             REGION_SIZE_Y,
             REGION_SIZE_Z,
@@ -250,8 +254,8 @@ internal static class FlightVoxelizer
                     var rawBounds = GroundRasterizer.TransformBounds(instance.WorldTransform, part.LocalBounds);
                     var worldBounds = new AABB
                     (
-                        new(rawBounds.Min.X - spec.ClearanceRadius, rawBounds.Min.Y                  - spec.ClearanceHeight, rawBounds.Min.Z - spec.ClearanceRadius),
-                        new(rawBounds.Max.X + spec.ClearanceRadius, rawBounds.Max.Y, rawBounds.Max.Z + spec.ClearanceRadius)
+                        new(rawBounds.Min.X - spec.SphereRadius, rawBounds.Min.Y - spec.SphereTopOffset, rawBounds.Min.Z    - spec.SphereRadius),
+                        new(rawBounds.Max.X + spec.SphereRadius, rawBounds.Max.Y - spec.SphereBottomOffset, rawBounds.Max.Z + spec.SphereRadius)
                     );
 
                     if (worldBounds.Max.X < spec.BoundsMin.X ||
@@ -312,11 +316,10 @@ internal static class FlightVoxelizer
         var regMaxY = regMinY          + spec.RegionSizeY;
         var regMaxZ = regMinZ          + spec.RegionSizeZ;
 
-        var l1Cells    = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var l2Bricks   = new List<ulong[]>();
-        var halfHeight = spec.ClearanceHeight * 0.5f;
-        var halfExtent = new Vector3(spec.ClearanceRadius, halfHeight, spec.ClearanceRadius);
-        var jobSpan    = CollectionsMarshal.AsSpan(jobs);
+        var l1Cells        = new int[FlightVolume.BLOCK_CELL_COUNT];
+        var l2Bricks       = new List<ulong[]>();
+        var sphereRadiusSq = spec.SphereRadius * spec.SphereRadius;
+        var jobSpan        = CollectionsMarshal.AsSpan(jobs);
 
         foreach (ref readonly var job in jobSpan)
         {
@@ -359,31 +362,32 @@ internal static class FlightVoxelizer
                     var triMin = Vector3.Min(v0, Vector3.Min(v1, v2));
                     var triMax = Vector3.Max(v0, Vector3.Max(v1, v2));
 
-                    if (triMax.X + spec.ClearanceRadius < regMinX ||
-                        triMin.X - spec.ClearanceRadius > regMaxX ||
-                        triMax.Y                        < regMinY ||
-                        triMin.Y - spec.ClearanceHeight > regMaxY ||
-                        triMax.Z + spec.ClearanceRadius < regMinZ ||
-                        triMin.Z - spec.ClearanceRadius > regMaxZ)
+                    if (triMax.X + spec.SphereRadius       < regMinX ||
+                        triMin.X - spec.SphereRadius       > regMaxX ||
+                        triMax.Y - spec.SphereBottomOffset < regMinY ||
+                        triMin.Y - spec.SphereTopOffset    > regMaxY ||
+                        triMax.Z + spec.SphereRadius       < regMinZ ||
+                        triMin.Z - spec.SphereRadius       > regMaxZ)
                     {
                         continue;
                     }
 
                     var minVx = Math.Clamp
-                        ((int)MathF.Floor((triMin.X - spec.ClearanceRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMin.X - spec.SphereRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var maxVx = Math.Clamp
-                        ((int)MathF.Floor((triMax.X + spec.ClearanceRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMax.X + spec.SphereRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var minVy = Math.Clamp
-                        ((int)MathF.Floor((triMin.Y - spec.ClearanceHeight - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var maxVy = Math.Clamp((int)MathF.Floor((triMax.Y - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMin.Y - spec.SphereTopOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                    var maxVy = Math.Clamp
+                        ((int)MathF.Floor((triMax.Y - spec.SphereBottomOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var minVz = Math.Clamp
-                        ((int)MathF.Floor((triMin.Z - spec.ClearanceRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMin.Z - spec.SphereRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var maxVz = Math.Clamp
-                        ((int)MathF.Floor((triMax.Z + spec.ClearanceRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMax.Z + spec.SphereRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
 
                     for (var vy = minVy; vy <= maxVy; ++vy)
                     {
-                        var boxCenterY = regMinY + ((vy + 0.5f) * spec.LeafCellHeight) + halfHeight;
+                        var sphereCenterY = regMinY + ((vy + 0.5f) * spec.LeafCellHeight) + spec.SphereCenterY;
 
                         for (var vz = minVz; vz <= maxVz; ++vz)
                         {
@@ -404,9 +408,9 @@ internal static class FlightVoxelizer
                                     continue;
                                 }
 
-                                var center = new Vector3(regMinX + ((vx + 0.5f) * spec.LeafCellSize), boxCenterY, centerZ);
+                                var sphereCenter = new Vector3(regMinX + ((vx + 0.5f) * spec.LeafCellSize), sphereCenterY, centerZ);
 
-                                if (!TriangleIntersectsBox(v0, v1, v2, center, halfExtent))
+                                if (!TriangleIntersectsSphere(v0, v1, v2, sphereCenter, sphereRadiusSq))
                                 {
                                     continue;
                                 }
@@ -512,118 +516,83 @@ internal static class FlightVoxelizer
         );
     }
 
-    private static bool TriangleIntersectsBox
+    private static bool TriangleIntersectsSphere
     (
-        Vector3 v0,
-        Vector3 v1,
-        Vector3 v2,
-        Vector3 boxCenter,
-        Vector3 boxHalfSize
+        Vector3 a,
+        Vector3 b,
+        Vector3 c,
+        Vector3 center,
+        float   radiusSq
     )
     {
-        var a = v0 - boxCenter;
-        var b = v1 - boxCenter;
-        var c = v2 - boxCenter;
+        var ab = b      - a;
+        var ac = c      - a;
+        var ap = center - a;
 
-        var e0 = b - a;
-        var e1 = c - b;
-        var e2 = a - c;
+        var d1 = Vector3.Dot(ab, ap);
+        var d2 = Vector3.Dot(ac, ap);
 
-        if (!AxisTestX(e0.Z, e0.Y, MathF.Abs(e0.Z), MathF.Abs(e0.Y), a, c, boxHalfSize) ||
-            !AxisTestY(e0.Z, e0.X, MathF.Abs(e0.Z), MathF.Abs(e0.X), a, c, boxHalfSize) ||
-            !AxisTestZ(e0.Y, e0.X, MathF.Abs(e0.Y), MathF.Abs(e0.X), b, c, boxHalfSize))
+        if (d1 <= 0f &&
+            d2 <= 0f)
         {
-            return false;
+            return Vector3.DistanceSquared(center, a) <= radiusSq;
         }
 
-        if (!AxisTestX(e1.Z, e1.Y, MathF.Abs(e1.Z), MathF.Abs(e1.Y), a, c, boxHalfSize) ||
-            !AxisTestY(e1.Z, e1.X, MathF.Abs(e1.Z), MathF.Abs(e1.X), a, c, boxHalfSize) ||
-            !AxisTestZ(e1.Y, e1.X, MathF.Abs(e1.Y), MathF.Abs(e1.X), a, b, boxHalfSize))
+        var bp = center - b;
+        var d3 = Vector3.Dot(ab, bp);
+        var d4 = Vector3.Dot(ac, bp);
+
+        if (d3 >= 0f &&
+            d4 <= d3)
         {
-            return false;
+            return Vector3.DistanceSquared(center, b) <= radiusSq;
         }
 
-        if (!AxisTestX(e2.Z, e2.Y, MathF.Abs(e2.Z), MathF.Abs(e2.Y), a, b, boxHalfSize) ||
-            !AxisTestY(e2.Z, e2.X, MathF.Abs(e2.Z), MathF.Abs(e2.X), a, b, boxHalfSize) ||
-            !AxisTestZ(e2.Y, e2.X, MathF.Abs(e2.Y), MathF.Abs(e2.X), b, c, boxHalfSize))
+        var vc = (d1 * d4) - (d3 * d2);
+
+        if (vc <= 0f &&
+            d1 >= 0f &&
+            d3 <= 0f)
         {
-            return false;
+            var v = d1 / (d1 - d3);
+            return Vector3.DistanceSquared(center, a + (ab * v)) <= radiusSq;
         }
 
-        if (MathF.Min(a.X, MathF.Min(b.X, c.X)) > boxHalfSize.X  ||
-            MathF.Max(a.X, MathF.Max(b.X, c.X)) < -boxHalfSize.X ||
-            MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) > boxHalfSize.Y  ||
-            MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) < -boxHalfSize.Y ||
-            MathF.Min(a.Z, MathF.Min(b.Z, c.Z)) > boxHalfSize.Z  ||
-            MathF.Max(a.Z, MathF.Max(b.Z, c.Z)) < -boxHalfSize.Z)
+        var cp = center - c;
+        var d5 = Vector3.Dot(ab, cp);
+        var d6 = Vector3.Dot(ac, cp);
+
+        if (d6 >= 0f &&
+            d5 <= d6)
         {
-            return false;
+            return Vector3.DistanceSquared(center, c) <= radiusSq;
         }
 
-        var normal = Vector3.Cross(e0, e1);
-        var d      = Vector3.Dot(normal, a);
-        var r      = (boxHalfSize.X * MathF.Abs(normal.X)) + (boxHalfSize.Y * MathF.Abs(normal.Y)) + (boxHalfSize.Z * MathF.Abs(normal.Z));
-        return MathF.Abs(d) <= r;
-    }
+        var vb = (d5 * d2) - (d1 * d6);
 
-    private static bool AxisTestX
-    (
-        float   aVal,
-        float   bVal,
-        float   fa,
-        float   fb,
-        Vector3 v0,
-        Vector3 v2,
-        Vector3 half
-    )
-    {
-        var p0  = (aVal * v0.Y) - (bVal * v0.Z);
-        var p2  = (aVal * v2.Y) - (bVal * v2.Z);
-        var min = MathF.Min(p0, p2);
-        var max = MathF.Max(p0, p2);
-        var rad = (fa * half.Y) + (fb * half.Z);
-        return min <= rad &&
-               max >= -rad;
-    }
+        if (vb <= 0f &&
+            d2 >= 0f &&
+            d6 <= 0f)
+        {
+            var w = d2 / (d2 - d6);
+            return Vector3.DistanceSquared(center, a + (ac * w)) <= radiusSq;
+        }
 
-    private static bool AxisTestY
-    (
-        float   aVal,
-        float   bVal,
-        float   fa,
-        float   fb,
-        Vector3 v0,
-        Vector3 v2,
-        Vector3 half
-    )
-    {
-        var p0  = (-aVal * v0.X) + (bVal * v0.Z);
-        var p2  = (-aVal * v2.X) + (bVal * v2.Z);
-        var min = MathF.Min(p0, p2);
-        var max = MathF.Max(p0, p2);
-        var rad = (fa * half.X) + (fb * half.Z);
-        return min <= rad &&
-               max >= -rad;
-    }
+        var va = (d3 * d6) - (d5 * d4);
 
-    private static bool AxisTestZ
-    (
-        float   aVal,
-        float   bVal,
-        float   fa,
-        float   fb,
-        Vector3 v1,
-        Vector3 v2,
-        Vector3 half
-    )
-    {
-        var p1  = (aVal * v1.X) - (bVal * v1.Y);
-        var p2  = (aVal * v2.X) - (bVal * v2.Y);
-        var min = MathF.Min(p1, p2);
-        var max = MathF.Max(p1, p2);
-        var rad = (fa * half.X) + (fb * half.Y);
-        return min <= rad &&
-               max >= -rad;
+        if (va      <= 0f &&
+            d4 - d3 >= 0f &&
+            d5 - d6 >= 0f)
+        {
+            var w = (d4 - d3) / (d4 - d3 + d5 - d6);
+            return Vector3.DistanceSquared(center, b + ((c - b) * w)) <= radiusSq;
+        }
+
+        var denom   = 1f / (va + vb + vc);
+        var vCoord  = vb * denom;
+        var wCoord  = vc * denom;
+        var closest = a + (ab * vCoord) + (ac * wCoord);
+        return Vector3.DistanceSquared(center, closest) <= radiusSq;
     }
 
     private static void DecodeL0Index

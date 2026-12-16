@@ -59,7 +59,7 @@ internal sealed class DebugNavmeshManager : IDisposable
         {
             ImGui.TextUnformatted
             (
-                $"地面自动链接: 跳落 {ground.GeneratedClimbDownLinkCount} | 边缘跳 {ground.GeneratedEdgeJumpLinkCount} | 向上跳 {ground.GeneratedUpwardJumpLinkCount} | 逻辑边 {current.Links.Count}"
+                $"地面自动链接: 下落 {ground.GeneratedDropDownLinkCount} | 向上跳 {ground.GeneratedUpwardJumpLinkCount} | 逻辑边 {current.Links.Count}"
             );
         }
 

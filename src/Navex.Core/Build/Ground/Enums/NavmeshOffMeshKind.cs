@@ -11,11 +11,11 @@ namespace Navex.Core.Build.Ground.Enums;
 /// </remarks>
 public enum NavmeshOffMeshKind
 {
-    /// <summary>自动生成的高差跳落连接。</summary>
-    GeneratedClimbDown,
+    /// <summary>自动生成的高差下落连接。</summary>
+    GeneratedDropDown,
 
-    /// <summary>自动生成的边缘跳跃连接。</summary>
-    GeneratedEdgeJump,
+    /// <summary>自动生成的向上跳跃连接。</summary>
+    GeneratedUpwardJump,
 
     /// <summary>手工放置的离网连接。</summary>
     ManualOffMesh,
@@ -27,8 +27,5 @@ public enum NavmeshOffMeshKind
     ClientPath,
 
     /// <summary>普通移动捷径。</summary>
-    Shortcut,
-
-    /// <summary>自动生成的向上跳跃连接。</summary>
-    GeneratedUpwardJump
+    Shortcut
 }
