@@ -1,17 +1,17 @@
-using Navex.Core.Build.Flight;
+using Navex.Core.Data.Flight;
 
 namespace Navex.Core.Data;
 
 public sealed class FlightNavData
 (
     NavDataMetadata metadata,
-    VoxelMap        volume
+    FlightVolume    volume,
+    FlightGraph     graph
 )
 {
     public NavDataMetadata Metadata { get; } = metadata;
 
-    public VoxelMap Volume { get; } = volume;
+    public FlightVolume Volume { get; } = volume;
 
-    public void Release() =>
-        Volume.ReleaseRetainedState();
+    public FlightGraph Graph { get; } = graph;
 }

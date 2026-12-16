@@ -46,8 +46,7 @@ public sealed class NavDataStore
         FlightNavData flight
     )
     {
-        NavData?       updated;
-        FlightNavData? replacedFlight;
+        NavData? updated;
 
         lock (transitionLock)
         {
@@ -55,17 +54,14 @@ public sealed class NavDataStore
 
             if (snapshot == null || !string.Equals(snapshot.SceneKey, sceneKey, StringComparison.Ordinal))
             {
-                flight.Release();
                 return false;
             }
 
-            replacedFlight = snapshot.Flight;
-            updated        = snapshot.WithFlight(flight);
+            updated = snapshot.WithFlight(flight);
             Interlocked.Exchange(ref current, updated);
         }
 
         Changed?.Invoke(updated);
-        replacedFlight?.Release();
         return true;
     }
 

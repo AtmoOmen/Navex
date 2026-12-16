@@ -1,0 +1,707 @@
+using System.Numerics;
+using DotRecast.Core.Numerics;
+using DotRecast.Detour;
+using Navex.Core.Build.Ground.Enums;
+using Navex.Core.Data;
+using Navex.Core.Extensions;
+using Navex.Core.Navigation.Enums;
+using Navex.Core.Plan;
+
+namespace Navex.Core.Query.Ground;
+
+using static DtDetour;
+
+public sealed class GroundPlanner : IGroundPlanner
+{
+    private const int MAX_SEARCH_ITERATIONS = 65536;
+
+    private const int MAX_STRAIGHT_PATH_POINTS = 2048;
+
+    private const float AVOIDANCE_PENALTY_SCALE = 8f;
+
+    private static readonly DtQueryDefaultFilter GroundSnapFilter = new
+    (
+        (int)NavmeshPolyFlags.Ground,
+        (int)NavmeshPolyFlags.Unreachable,
+        null
+    );
+
+    private static readonly DtQueryDefaultFilter TraversableFilter = new
+    (
+        (int)NavmeshPolyFlags.AllTraversable,
+        (int)NavmeshPolyFlags.Unreachable,
+        null
+    );
+
+    private readonly record struct OverlayEdge
+    (
+        long        TargetPolyRef,
+        Vector3     EntryPoint,
+        Vector3     ExitPoint,
+        LogicalLink Link,
+        float       Cost
+    );
+
+    private sealed class SearchNode
+    (
+        long         polyRef,
+        Vector3      position,
+        long         parentPolyRef,
+        OverlayEdge? incomingOverlay,
+        float        g,
+        float        f
+    )
+    {
+        public long PolyRef { get; } = polyRef;
+
+        public Vector3 Position { get; set; } = position;
+
+        public long ParentPolyRef { get; set; } = parentPolyRef;
+
+        public OverlayEdge? IncomingOverlay { get; set; } = incomingOverlay;
+
+        public float G { get; set; } = g;
+
+        public float F { get; set; } = f;
+
+        public bool Closed { get; set; }
+    }
+
+    private readonly record struct PathTraceItem
+    (
+        long         PolyRef,
+        OverlayEdge? IncomingOverlay
+    );
+
+    public NavigationPath Plan
+    (
+        GroundNavData      data,
+        LogicalLinkSet     links,
+        GroundQueryRequest request,
+        CancellationToken  cancel = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(links);
+
+        var mesh  = data.Mesh;
+        var query = new DtNavMeshQuery(mesh);
+
+        if (!TrySnapGround(query, request.Start,       out var startRef, out var startPos) ||
+            !TrySnapGround(query, request.Destination, out var endRef,   out var endPos))
+        {
+            return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
+        }
+
+        var startSys = startPos.ToSystem();
+        var endSys   = endPos.ToSystem();
+
+        if (request.DestinationTolerance                    > 0f &&
+            Vector3.Distance(startSys, request.Destination) <= request.DestinationTolerance)
+        {
+            return new
+            (
+                PathfindStatus.ReachedWithinRange,
+                NavigationMode.Ground,
+                request.Destination,
+                startSys,
+                request.DestinationTolerance,
+                [new(NavigationActionKind.Walk, startSys, startSys, request.DestinationTolerance)]
+            );
+        }
+
+        var overlayMap = BuildOverlayAdjacency(query, links, request.ActiveConditionMask);
+        var heuristicWeight = links.HasHeuristicSensitiveLinks ?
+                                  0f :
+                                  1f;
+
+        var openSet   = new PriorityQueue<long, float>();
+        var nodes     = new Dictionary<long, SearchNode>(512);
+        var startH    = heuristicWeight * Vector3.Distance(startSys, endSys);
+        var startNode = new SearchNode(startRef, startSys, 0, null, 0f, startH);
+        nodes[startRef] = startNode;
+        openSet.Enqueue(startRef, startH);
+
+        var bestNode       = startNode;
+        var bestDistToGoal = Vector3.DistanceSquared(startSys, endSys);
+        var reachedGoal    = false;
+        var iterations     = 0;
+
+        while (openSet.Count > 0 &&
+               iterations    < MAX_SEARCH_ITERATIONS)
+        {
+            if ((iterations & 255) == 0)
+            {
+                cancel.ThrowIfCancellationRequested();
+            }
+
+            iterations++;
+
+            var currentRef = openSet.Dequeue();
+            var current    = nodes[currentRef];
+
+            if (current.Closed)
+            {
+                continue;
+            }
+
+            current.Closed = true;
+
+            if (currentRef == endRef)
+            {
+                bestNode    = current;
+                reachedGoal = true;
+                break;
+            }
+
+            var distSq = Vector3.DistanceSquared(current.Position, endSys);
+
+            if (distSq < bestDistToGoal)
+            {
+                bestDistToGoal = distSq;
+                bestNode       = current;
+            }
+
+            ExpandPhysicalNeighbors
+            (
+                mesh,
+                query,
+                current,
+                endSys,
+                heuristicWeight,
+                request.Avoidance,
+                nodes,
+                openSet
+            );
+
+            if (overlayMap.TryGetValue(currentRef, out var overlayEdges))
+            {
+                ExpandOverlayNeighbors
+                (
+                    current,
+                    overlayEdges,
+                    endSys,
+                    heuristicWeight,
+                    nodes,
+                    openSet
+                );
+            }
+        }
+
+        var trace = ReconstructTrace(nodes, bestNode);
+        var targetPos = reachedGoal ?
+                            endSys :
+                            bestNode.Position;
+        var steps = BuildSteps(mesh, query, startSys, targetPos, trace, request.DestinationTolerance);
+
+        if (steps.Count == 0)
+        {
+            return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
+        }
+
+        var finalDest = steps[^1].End;
+        var status = ResolveStatus
+        (
+            reachedGoal,
+            finalDest,
+            request.Destination,
+            request.DestinationTolerance
+        );
+
+        return new
+        (
+            status,
+            NavigationMode.Ground,
+            request.Destination,
+            finalDest,
+            request.DestinationTolerance,
+            steps
+        );
+    }
+
+    private static void ExpandPhysicalNeighbors
+    (
+        DtNavMesh                    mesh,
+        DtNavMeshQuery               query,
+        SearchNode                   current,
+        Vector3                      endPos,
+        float                        heuristicWeight,
+        AvoidanceConstraint?         avoidance,
+        Dictionary<long, SearchNode> nodes,
+        PriorityQueue<long, float>   openSet
+    )
+    {
+        mesh.GetTileAndPolyByRefUnsafe(current.PolyRef, out var tile, out var poly);
+
+        for (var linkIdx = poly.firstLink; linkIdx != DT_NULL_LINK; linkIdx = tile.links[linkIdx].next)
+        {
+            var neighborRef = tile.links[linkIdx].refs;
+
+            if (neighborRef == 0 ||
+                neighborRef == current.ParentPolyRef)
+            {
+                continue;
+            }
+
+            mesh.GetTileAndPolyByRefUnsafe(neighborRef, out var nextTile, out var nextPoly);
+
+            if (!TraversableFilter.PassFilter(neighborRef, nextTile, nextPoly))
+            {
+                continue;
+            }
+
+            if (nodes.TryGetValue(neighborRef, out var existing) &&
+                existing.Closed)
+            {
+                continue;
+            }
+
+            if (!TryGetTransitionPosition(query, current.PolyRef, neighborRef, out var nextPos))
+            {
+                continue;
+            }
+
+            var areaWeight = GetAreaCostWeight((NavmeshArea)nextPoly.GetArea());
+            var stepCost   = Vector3.Distance(current.Position, nextPos) * areaWeight;
+            var avoidCost  = ComputeAvoidancePenalty(current.Position, nextPos, avoidance);
+            var tentativeG = current.G + stepCost + avoidCost;
+
+            if (existing   != null &&
+                tentativeG >= existing.G)
+            {
+                continue;
+            }
+
+            var f = tentativeG + (heuristicWeight * Vector3.Distance(nextPos, endPos));
+
+            if (existing == null)
+            {
+                existing           = new(neighborRef, nextPos, current.PolyRef, null, tentativeG, f);
+                nodes[neighborRef] = existing;
+            }
+            else
+            {
+                existing.Position        = nextPos;
+                existing.ParentPolyRef   = current.PolyRef;
+                existing.IncomingOverlay = null;
+                existing.G               = tentativeG;
+                existing.F               = f;
+            }
+
+            openSet.Enqueue(neighborRef, f);
+        }
+    }
+
+    private static void ExpandOverlayNeighbors
+    (
+        SearchNode                   current,
+        List<OverlayEdge>            edges,
+        Vector3                      endPos,
+        float                        heuristicWeight,
+        Dictionary<long, SearchNode> nodes,
+        PriorityQueue<long, float>   openSet
+    )
+    {
+        foreach (var edge in edges)
+        {
+            if (nodes.TryGetValue(edge.TargetPolyRef, out var existing) &&
+                existing.Closed)
+            {
+                continue;
+            }
+
+            var approachCost = Vector3.Distance(current.Position, edge.EntryPoint);
+            var tentativeG   = current.G + approachCost + edge.Cost;
+
+            if (existing   != null &&
+                tentativeG >= existing.G)
+            {
+                continue;
+            }
+
+            var f = tentativeG + (heuristicWeight * Vector3.Distance(edge.ExitPoint, endPos));
+
+            if (existing == null)
+            {
+                existing                  = new(edge.TargetPolyRef, edge.ExitPoint, current.PolyRef, edge, tentativeG, f);
+                nodes[edge.TargetPolyRef] = existing;
+            }
+            else
+            {
+                existing.Position        = edge.ExitPoint;
+                existing.ParentPolyRef   = current.PolyRef;
+                existing.IncomingOverlay = edge;
+                existing.G               = tentativeG;
+                existing.F               = f;
+            }
+
+            openSet.Enqueue(edge.TargetPolyRef, f);
+        }
+    }
+
+    private static Dictionary<long, List<OverlayEdge>> BuildOverlayAdjacency
+    (
+        DtNavMeshQuery query,
+        LogicalLinkSet links,
+        uint           activeConditionMask
+    )
+    {
+        var map = new Dictionary<long, List<OverlayEdge>>();
+
+        if (links.Count == 0)
+        {
+            return map;
+        }
+
+        foreach (var link in links.Links)
+        {
+            if ((link.ConditionMask & ~activeConditionMask) != 0)
+            {
+                continue;
+            }
+
+            if (!TrySnapGround(query, link.Start, out var startRef, out var startPt) ||
+                !TrySnapGround(query, link.End,   out var endRef,   out var endPt))
+            {
+                continue;
+            }
+
+            var startSys = startPt.ToSystem();
+            var endSys   = endPt.ToSystem();
+            var cost     = MathF.Max(0.01f, link.EstimateCost());
+
+            AddEdge(map, startRef, new(endRef, startSys, endSys, link, cost));
+
+            if (link.Bidirectional)
+            {
+                AddEdge(map, endRef, new(startRef, endSys, startSys, link, cost));
+            }
+        }
+
+        return map;
+
+        static void AddEdge
+        (
+            Dictionary<long, List<OverlayEdge>> target,
+            long                                fromRef,
+            OverlayEdge                         edge
+        )
+        {
+            if (!target.TryGetValue(fromRef, out var list))
+            {
+                list            = [];
+                target[fromRef] = list;
+            }
+
+            list.Add(edge);
+        }
+    }
+
+    private static List<PathTraceItem> ReconstructTrace
+    (
+        Dictionary<long, SearchNode> nodes,
+        SearchNode                   goalNode
+    )
+    {
+        var trace = new List<PathTraceItem>();
+        var curr  = goalNode;
+
+        while (true)
+        {
+            trace.Add(new(curr.PolyRef, curr.IncomingOverlay));
+
+            if (curr.ParentPolyRef == 0 ||
+                !nodes.TryGetValue(curr.ParentPolyRef, out var parent))
+            {
+                break;
+            }
+
+            curr = parent;
+        }
+
+        trace.Reverse();
+        return trace;
+    }
+
+    private static List<NavigationStep> BuildSteps
+    (
+        DtNavMesh           mesh,
+        DtNavMeshQuery      query,
+        Vector3             startPos,
+        Vector3             endPos,
+        List<PathTraceItem> trace,
+        float               destinationTolerance
+    )
+    {
+        var steps        = new List<NavigationStep>();
+        var corridor     = new List<long>();
+        var segmentStart = startPos;
+
+        foreach (var item in trace)
+        {
+            if (item.IncomingOverlay is { } overlay)
+            {
+                if (corridor.Count > 0)
+                {
+                    AppendCorridorSteps(mesh, query, segmentStart, overlay.EntryPoint, corridor, 0f, steps);
+                    corridor.Clear();
+                }
+
+                steps.Add
+                (
+                    new
+                    (
+                        MapLogicalAction(overlay.Link.Kind),
+                        overlay.EntryPoint,
+                        overlay.ExitPoint,
+                        0f,
+                        overlay.Link.ID
+                    )
+                );
+
+                segmentStart = overlay.ExitPoint;
+            }
+
+            corridor.Add(item.PolyRef);
+        }
+
+        if (corridor.Count > 0)
+        {
+            AppendCorridorSteps(mesh, query, segmentStart, endPos, corridor, destinationTolerance, steps);
+        }
+
+        return steps;
+    }
+
+    private static void AppendCorridorSteps
+    (
+        DtNavMesh            mesh,
+        DtNavMeshQuery       query,
+        Vector3              startPos,
+        Vector3              endPos,
+        List<long>           corridor,
+        float                finalTolerance,
+        List<NavigationStep> steps
+    )
+    {
+        var       straightPath = new DtStraightPath[MAX_STRAIGHT_PATH_POINTS];
+        const int OPTIONS      = DtStraightPathOptions.DT_STRAIGHTPATH_AREA_CROSSINGS | DtStraightPathOptions.DT_STRAIGHTPATH_ALL_CROSSINGS;
+        var status = query.FindStraightPath
+        (
+            startPos.ToRecast(),
+            endPos.ToRecast(),
+            [.. corridor],
+            corridor.Count,
+            straightPath,
+            out var count,
+            straightPath.Length,
+            OPTIONS
+        );
+
+        if (status.Failed() ||
+            count <= 0)
+        {
+            if (Vector3.DistanceSquared(startPos, endPos) > 1e-4f)
+            {
+                steps.Add(new(NavigationActionKind.Walk, startPos, endPos, finalTolerance));
+            }
+
+            return;
+        }
+
+        var prevPoint = straightPath[0].pos.ToSystem();
+        var prevRef   = straightPath[0].refs;
+
+        for (var i = 1; i < count; ++i)
+        {
+            var currPoint = straightPath[i].pos.ToSystem();
+            var currRef   = straightPath[i].refs;
+            var isLast    = i == count - 1;
+
+            if (Vector3.DistanceSquared(prevPoint, currPoint) > 1e-4f)
+            {
+                var action = ResolveStepAction(mesh, prevRef);
+                steps.Add
+                (
+                    new
+                    (
+                        action,
+                        prevPoint,
+                        currPoint,
+                        isLast ?
+                            finalTolerance :
+                            0f
+                    )
+                );
+            }
+
+            prevPoint = currPoint;
+            prevRef   = currRef;
+        }
+    }
+
+    private static NavigationActionKind ResolveStepAction
+    (
+        DtNavMesh mesh,
+        long      polyRef
+    )
+    {
+        if (polyRef == 0)
+        {
+            return NavigationActionKind.Walk;
+        }
+
+        mesh.GetTileAndPolyByRefUnsafe(polyRef, out _, out var poly);
+        return (NavmeshArea)poly.GetArea() switch
+        {
+            NavmeshArea.GeneratedUpwardJump => NavigationActionKind.Jump,
+            NavmeshArea.GeneratedEdgeJump   => NavigationActionKind.Jump,
+            NavmeshArea.GeneratedClimbDown  => NavigationActionKind.Drop,
+            NavmeshArea.Teleport            => NavigationActionKind.Teleport,
+            NavmeshArea.ClientPath          => NavigationActionKind.ClientPath,
+            _                               => NavigationActionKind.Walk
+        };
+    }
+
+    private static NavigationActionKind MapLogicalAction
+    (
+        LogicalLinkKind kind
+    ) =>
+        kind switch
+        {
+            LogicalLinkKind.Teleport   => NavigationActionKind.Teleport,
+            LogicalLinkKind.ClientPath => NavigationActionKind.ClientPath,
+            LogicalLinkKind.Jump       => NavigationActionKind.Jump,
+            LogicalLinkKind.Drop       => NavigationActionKind.Drop,
+            _                          => NavigationActionKind.Walk
+        };
+
+    private static float GetAreaCostWeight
+    (
+        NavmeshArea area
+    ) =>
+        area switch
+        {
+            NavmeshArea.Ground              => 1.0f,
+            NavmeshArea.GeneratedClimbDown  => 1.35f,
+            NavmeshArea.GeneratedUpwardJump => 1.45f,
+            NavmeshArea.GeneratedEdgeJump   => 1.6f,
+            NavmeshArea.Shortcut            => 1.15f,
+            _                               => 1.0f
+        };
+
+    private static float ComputeAvoidancePenalty
+    (
+        Vector3              a,
+        Vector3              b,
+        AvoidanceConstraint? avoidance
+    )
+    {
+        if (avoidance is not { IsActive: true } avoid)
+        {
+            return 0f;
+        }
+
+        var ab    = b - a;
+        var lenSq = ab.LengthSquared();
+        var t = lenSq > 1e-6f ?
+                    Math.Clamp(Vector3.Dot(avoid.Center - a, ab) / lenSq, 0f, 1f) :
+                    0f;
+        var closest = a + (ab * t);
+        var dist    = Vector3.Distance(closest, avoid.Center);
+
+        if (dist >= avoid.Radius)
+        {
+            return 0f;
+        }
+
+        var depth = avoid.Radius - dist;
+        return depth * AVOIDANCE_PENALTY_SCALE;
+    }
+
+    private static bool TryGetTransitionPosition
+    (
+        DtNavMeshQuery query,
+        long           fromRef,
+        long           toRef,
+        out Vector3    position
+    )
+    {
+        position = Vector3.Zero;
+
+        if (query.GetPortalPoints(fromRef, toRef, out var left, out var right, out _, out _).Failed())
+        {
+            return false;
+        }
+
+        var mid = new RcVec3f
+        (
+            (left.X + right.X) * 0.5f,
+            (left.Y + right.Y) * 0.5f,
+            (left.Z + right.Z) * 0.5f
+        );
+        position = mid.ToSystem();
+        return true;
+    }
+
+    private static bool TrySnapGround
+    (
+        DtNavMeshQuery query,
+        Vector3        point,
+        out long       polyRef,
+        out RcVec3f    nearestPt
+    )
+    {
+        var recastPt = point.ToRecast();
+
+        var nearStatus = query.FindNearestPoly
+        (
+            recastPt,
+            new(2f, 5f, 2f),
+            GroundSnapFilter,
+            out polyRef,
+            out nearestPt,
+            out _
+        );
+
+        if (nearStatus.Succeeded() &&
+            polyRef != 0)
+        {
+            return true;
+        }
+
+        var wideStatus = query.FindNearestPoly
+        (
+            recastPt,
+            new(5f, 32f, 5f),
+            GroundSnapFilter,
+            out polyRef,
+            out nearestPt,
+            out _
+        );
+
+        return wideStatus.Succeeded() && polyRef != 0;
+    }
+
+    private static PathfindStatus ResolveStatus
+    (
+        bool    reachedGoal,
+        Vector3 finalDestination,
+        Vector3 requestedDestination,
+        float   tolerance
+    )
+    {
+        if (reachedGoal)
+        {
+            return PathfindStatus.Complete;
+        }
+
+        if (tolerance                                                > 0f &&
+            Vector3.Distance(finalDestination, requestedDestination) <= tolerance)
+        {
+            return PathfindStatus.ReachedWithinRange;
+        }
+
+        return PathfindStatus.Partial;
+    }
+}

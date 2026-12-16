@@ -31,5 +31,8 @@ public enum NavmeshArea
     ClientPath = 6,
 
     /// <summary>普通移动捷径，作为可用但不应过度偏好的人工连接。</summary>
-    Shortcut = 7
+    Shortcut = 7,
+
+    /// <summary>自动生成的向上跳跃区域，用于跨越高于攀爬阈值且不超过跳跃高度的台阶。</summary>
+    GeneratedUpwardJump = 8
 }

@@ -40,9 +40,6 @@ public sealed class NavData
     ) =>
         new(SceneKey, Ground, Flight, linkSet);
 
-    public void Release()
-    {
+    public void Release() =>
         Ground?.Release();
-        Flight?.Release();
-    }
 }

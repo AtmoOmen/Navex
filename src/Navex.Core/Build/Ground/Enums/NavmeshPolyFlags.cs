@@ -34,9 +34,12 @@ public enum NavmeshPolyFlags
     /// <summary>普通移动捷径，用于连接 Recast 未识别但角色可正常通过的位置。</summary>
     Shortcut = 1 << 6,
 
+    /// <summary>自动生成的向上跳跃连接，用于跳上高于攀爬阈值但不超过跳跃高度的台阶。</summary>
+    GeneratedUpwardJump = 1 << 7,
+
     /// <summary>不可达区域，路径搜索时直接跳过。</summary>
     Unreachable = 1 << 8,
 
     /// <summary>所有可穿越方式的组合，用于允许任意移动类型的查询。</summary>
-    AllTraversable = Ground | GeneratedClimbDown | GeneratedEdgeJump | ManualOffMesh | Shortcut | Teleport | ClientPath
+    AllTraversable = Ground | GeneratedClimbDown | GeneratedEdgeJump | GeneratedUpwardJump | ManualOffMesh | Shortcut | Teleport | ClientPath
 }

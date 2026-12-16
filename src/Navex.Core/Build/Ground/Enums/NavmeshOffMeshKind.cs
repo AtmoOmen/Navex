@@ -27,5 +27,8 @@ public enum NavmeshOffMeshKind
     ClientPath,
 
     /// <summary>普通移动捷径。</summary>
-    Shortcut
+    Shortcut,
+
+    /// <summary>自动生成的向上跳跃连接。</summary>
+    GeneratedUpwardJump
 }
