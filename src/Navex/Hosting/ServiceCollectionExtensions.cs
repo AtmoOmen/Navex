@@ -68,6 +68,7 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<IFlightNavCodec, FlightNavCodec>();
             services.AddSingleton<IGroundSpatialQuery, GroundSpatialQuery>();
             services.AddSingleton<IFlightSpatialQuery, FlightSpatialQuery>();
+            services.AddSingleton<IHybridSpatialQuery, HybridSpatialQuery>();
             services.AddSingleton<IGroundPlanner, GroundPlanner>();
             services.AddSingleton<IFlightPlanner, FlightPlanner>();
             services.AddSingleton<IHybridPlanner, HybridPlanner>();

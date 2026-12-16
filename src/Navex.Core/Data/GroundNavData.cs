@@ -1,4 +1,5 @@
 using DotRecast.Detour;
+using Navex.Core.Data.Ground;
 
 namespace Navex.Core.Data;
 
@@ -10,9 +11,18 @@ public sealed class GroundNavData
     int             generatedUpwardJumpLinkCount = 0
 )
 {
+    private readonly Lazy<GroundConnectivityIndex> connectivity = new
+    (
+        () => GroundConnectivityIndex.Build(mesh),
+        LazyThreadSafetyMode.ExecutionAndPublication
+    );
+
     public NavDataMetadata Metadata { get; } = metadata;
 
     public DtNavMesh Mesh { get; } = mesh;
+
+    public GroundConnectivityIndex Connectivity =>
+        connectivity.Value;
 
     public int GeneratedDropDownLinkCount { get; } = generatedDropDownLinkCount;
 

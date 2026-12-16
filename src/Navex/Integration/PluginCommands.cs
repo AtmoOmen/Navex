@@ -15,6 +15,7 @@ internal sealed class PluginCommands
     IChatGui               chatGui,
     PluginConfigStore      configStore,
     NavDataLoader          dataLoader,
+    NavigationService      navigationService,
     NavigationMoveExecutor moveExecutor,
     WindowHost             windowHost,
     GameWorldState         worldState,
@@ -271,19 +272,26 @@ internal sealed class PluginCommands
         Localization loc
     )
     {
-        if (!worldState.TryGetFlagMarker(out _, out _))
-        {
-            chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
-            return;
-        }
+        var status = navigationService.TryResolveFlagPoint(out var destination, fly, tolerance);
 
-        if (!dataLoader.IsGroundReady)
+        switch (status)
         {
-            chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
-            return;
+            case NavigationService.FlagResolveStatus.Success:
+                moveExecutor.MoveTo(destination, fly, tolerance);
+                return;
+            case NavigationService.FlagResolveStatus.NoFlag:
+                chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
+                return;
+            case NavigationService.FlagResolveStatus.DifferentTerritory:
+                chatGui.PrintError($"[Navex] {loc.CommandFlagDifferentTerritory}");
+                return;
+            case NavigationService.FlagResolveStatus.NavDataNotReady:
+                chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
+                return;
+            default:
+                chatGui.PrintError($"[Navex] {loc.CommandFlagUnresolvable}");
+                return;
         }
-
-        moveExecutor.MoveToFlag(fly, tolerance);
     }
 
     private static bool TryParseMoveOptions

@@ -59,7 +59,7 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
         var centerY = (WorldBounds.MIN + clampedMaxY) * 0.5f;
         var halfY   = MathF.Max(1f, (clampedMaxY - WorldBounds.MIN) * 0.5f);
 
-        var polys = new long[128];
+        var polys = new long[512];
         var status = query.QueryPolygons
         (
             new(point.X, centerY, point.Z),

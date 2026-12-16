@@ -54,21 +54,21 @@ public sealed class GameWorldState
 
     public unsafe bool TryGetFlagMarker
     (
-        out Vector3 playerPosition,
-        out Vector3 flagMarker
+        out FlagMarker marker
     )
     {
-        playerPosition = default;
-        flagMarker     = default;
+        marker = default;
 
         var map = AgentMap.Instance();
+
         if (map                  == null ||
             map->FlagMarkerCount == 0)
+        {
             return false;
+        }
 
-        var marker = map->FlagMapMarkers[0];
-        playerPosition = ReferencePosition;
-        flagMarker     = new(marker.XFloat, float.MaxValue, marker.YFloat);
+        var raw = map->FlagMapMarkers[0];
+        marker = new(raw.TerritoryId, raw.MapId, new(raw.XFloat, raw.YFloat));
         return true;
     }
 }

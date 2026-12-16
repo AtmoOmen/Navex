@@ -20,7 +20,6 @@ public sealed class NavigationMoveExecutor
     NavDataStore        dataStore,
     NavigationService   navigationService,
     NavigationPlanStore planStore,
-    IGroundSpatialQuery groundQuery,
     GameWorldState      worldState,
     GameControlService  gameControl,
     CameraAlignmentHook camera,
@@ -169,33 +168,6 @@ public sealed class NavigationMoveExecutor
 
         pendingPlanTask = navigationService.PlanHybridAsync(request, pendingCancelSource.Token);
         return true;
-    }
-
-    public bool MoveToFlag
-    (
-        bool  preferFlight,
-        float tolerance = 0f
-    )
-    {
-        if (!worldState.TryGetFlagMarker(out var playerPosition, out var flagMarker))
-        {
-            return false;
-        }
-
-        Vector3 target;
-
-        if (dataStore.Current?.Ground is { } ground &&
-            groundQuery.FindPointOnFloor(ground, flagMarker, MathF.Max(5f, tolerance)) is { } floorPt)
-        {
-            target = floorPt;
-        }
-        else
-        {
-            target = new(flagMarker.X, playerPosition.Y, flagMarker.Z);
-            log.Warning($"[NavigationMoveExecutor] 旗帜位置未命中地面网格，使用当前高度回退: {target:f2}");
-        }
-
-        return MoveTo(target, preferFlight, tolerance);
     }
 
     public bool ExecutePlan

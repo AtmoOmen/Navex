@@ -1,8 +1,6 @@
 using System.Numerics;
 using Dalamud.Plugin;
 using Navex.Core.Navigation.Enums;
-using Navex.Core.Query;
-using Navex.Game;
 using Navex.Hosting;
 using Navex.Runtime;
 
@@ -11,14 +9,10 @@ namespace Navex.Integration;
 internal sealed class PluginIPC
 (
     IDalamudPluginInterface pluginInterface,
-    NavDataStore            dataStore,
     NavDataLoader           dataLoader,
     NavigationService       navigationService,
-    IGroundSpatialQuery     groundQuery,
-    IFlightSpatialQuery     flightQuery,
     NavigationPlanStore     planStore,
-    NavigationMoveExecutor  moveExecutor,
-    GameWorldState          worldState
+    NavigationMoveExecutor  moveExecutor
 )
     : IPluginLifecycle
 {
@@ -35,49 +29,17 @@ internal sealed class PluginIPC
         RegisterFunc("Mesh.Reload",         () => dataLoader.Reload(true));
         RegisterFunc("Mesh.Rebuild",        () => dataLoader.Reload(false));
 
-        RegisterFunc
-        (
-            "Query.Mesh.NearestPoint",
-            (Vector3 p, Vector3 halfExtents, bool _) =>
-                dataStore.Current?.Ground is { } ground ?
-                    groundQuery.FindNearestPoint(ground, p, halfExtents) :
-                    null
-        );
-        RegisterFunc
-        (
-            "Query.Mesh.Contains",
-            (Vector3 p, Vector3 halfExtents, bool _) =>
-                dataStore.Current?.Ground is { } ground &&
-                groundQuery.IsPointOnMesh(ground, p, halfExtents.Y)
-        );
-        RegisterFunc
-        (
-            "Query.Mesh.FloorPoint",
-            (Vector3 p, float halfExtentXZ, bool _) =>
-                dataStore.Current?.Ground is { } ground ?
-                    groundQuery.FindPointOnFloor(ground, p, halfExtentXZ) :
-                    null
-        );
-
-        RegisterFunc
-        (
-            "Query.Volume.NearestPoint",
-            (Vector3 p, Vector3 halfExtents, bool _) =>
-                dataStore.Current?.Flight is { } flight ?
-                    flightQuery.FindNearestOpenPoint(flight, p, halfExtents) :
-                    null
-        );
-        RegisterFunc
-        (
-            "Query.Volume.IsReachable",
-            (Vector3 from, Vector3 to) =>
-                dataStore.Current?.Flight is { } flight &&
-                flightQuery.IsConnected(flight, from, to)
-        );
+        RegisterFunc("Query.Mesh.NearestPoint",   (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.FindNearestGroundPoint(p, halfExtents));
+        RegisterFunc("Query.Mesh.Contains",       (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.IsPointOnGroundMesh(p, halfExtents.Y));
+        RegisterFunc("Query.Mesh.FloorPoint",     (Vector3 p,    float   halfExtentXZ, bool _) => navigationService.FindPointOnFloor(p, halfExtentXZ));
+        RegisterFunc("Query.Volume.NearestPoint", (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.FindNearestFlightPoint(p, halfExtents));
+        RegisterFunc("Query.Volume.IsReachable",  (Vector3 from, Vector3 to) => navigationService.IsFlightReachable(from, to));
         RegisterFunc
         (
             "Query.FlagPoint",
-            FindFlagPoint
+            () => navigationService.TryResolveFlagPoint(out var position) == NavigationService.FlagResolveStatus.Success ?
+                      position :
+                      (Vector3?)null
         );
 
         RegisterFunc
@@ -90,7 +52,7 @@ internal sealed class PluginIPC
         RegisterAction("Plan.CancelAll", navigationService.CancelAll);
 
         RegisterFunc("Move.To",      (Vector3 dest, bool  fly, float tolerance) => moveExecutor.MoveTo(dest, fly, tolerance));
-        RegisterFunc("Move.ToFlag",  (bool    fly,  float tolerance) => moveExecutor.MoveToFlag(fly, tolerance));
+        RegisterFunc("Move.ToFlag",  (bool    fly,  float tolerance) => MoveToFlag(fly, tolerance));
         RegisterFunc("Move.Execute", (ulong   planID) => moveExecutor.ExecutePlan(planID));
         RegisterAction("Move.Stop", moveExecutor.Stop);
         RegisterFunc("Move.IsBusy",   () => moveExecutor.IsBusy);
@@ -109,17 +71,13 @@ internal sealed class PluginIPC
         unregisterActions.Clear();
     }
 
-    private Vector3? FindFlagPoint()
-    {
-        if (!worldState.TryGetFlagMarker(out _, out var marker))
-        {
-            return null;
-        }
-
-        return dataStore.Current?.Ground is { } ground ?
-                   groundQuery.FindPointOnFloor(ground, marker) ?? marker :
-                   marker;
-    }
+    private bool MoveToFlag
+    (
+        bool  fly,
+        float tolerance
+    ) =>
+        navigationService.TryResolveFlagPoint(out var destination, fly, tolerance) == NavigationService.FlagResolveStatus.Success &&
+        moveExecutor.MoveTo(destination, fly, tolerance);
 
     private async Task<(int Status, ulong PlanID, List<Vector3> Waypoints)> PlanPathAsync
     (
@@ -130,7 +88,7 @@ internal sealed class PluginIPC
         CancellationToken cancel
     )
     {
-        if (dataStore.Current == null)
+        if (!navigationService.HasNavData)
         {
             return ((int)PathfindStatus.Failed, 0UL, []);
         }

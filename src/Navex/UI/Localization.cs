@@ -467,6 +467,28 @@ internal readonly struct Localization
         korean: "현재 설정된 지도 깃발이 없습니다."
     );
 
+    public string CommandFlagDifferentTerritory => Select
+    (
+        chineseSimplified: "当前地图旗标不在所在区域。",
+        english: "The map flag is in a different zone.",
+        japanese: "地図のフラッグは現在のエリアにありません。",
+        german: "Die Kartenmarkierung befindet sich in einem anderen Gebiet.",
+        french: "Le drapeau de la carte se trouve dans une autre zone.",
+        chineseTraditional: "目前地圖旗標不在所在區域。",
+        korean: "지도 깃발이 현재 지역에 있지 않습니다."
+    );
+
+    public string CommandFlagUnresolvable => Select
+    (
+        chineseSimplified: "无法在地图旗标附近找到合理的导航坐标。",
+        english: "Unable to resolve a valid world position near the map flag.",
+        japanese: "地図のフラッグ付近に有効な座標を見つけられませんでした。",
+        german: "In der Nähe der Kartenmarkierung konnte keine gültige Position gefunden werden.",
+        french: "Impossible de trouver une position valide près du drapeau.",
+        chineseTraditional: "無法在地圖旗標附近找到合理的導航座標。",
+        korean: "지도 깃발 근처에서 유효한 좌표를 찾을 수 없습니다."
+    );
+
     public string CommandNavmeshNotReady => Select
     (
         chineseSimplified: "当前区域的导航数据尚未就绪。",
