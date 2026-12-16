@@ -10,37 +10,19 @@ using Navex.UI.Views;
 
 namespace Navex.UI.Windows;
 
-internal sealed class MainWindow : Window
+internal sealed class MainWindow
+(
+    PluginInfo              pluginInfo,
+    DebugDrawer             debugDrawer,
+    SettingsView            settingsView,
+    WaypointOverlayRenderer waypointOverlay,
+    DebugLayout             debugLayout,
+    DebugGameCollision      debugGameColl,
+    DebugNavmeshManager     debugNavmeshManager,
+    CustomizationEditorView customizationEditor
+)
+    : Window($"Navex {pluginInfo.Version}###Navex.MainWindow")
 {
-    private readonly DebugDrawer             debugDrawer;
-    private readonly SettingsView            settingsView;
-    private readonly WaypointOverlayRenderer waypointOverlay;
-    private readonly DebugLayout             debugLayout;
-    private readonly DebugGameCollision      debugGameColl;
-    private readonly DebugNavmeshManager     debugNavmeshManager;
-    private readonly CustomizationEditorView customizationEditor;
-
-    public MainWindow
-    (
-        PluginInfo              pluginInfo,
-        DebugDrawer             debugDrawer,
-        SettingsView            settingsView,
-        WaypointOverlayRenderer waypointOverlay,
-        DebugLayout             debugLayout,
-        DebugGameCollision      debugGameColl,
-        DebugNavmeshManager     debugNavmeshManager,
-        CustomizationEditorView customizationEditor
-    ) : base($"Navex {pluginInfo.Version}###Navex.MainWindow")
-    {
-        this.debugDrawer         = debugDrawer;
-        this.settingsView        = settingsView;
-        this.waypointOverlay     = waypointOverlay;
-        this.debugLayout         = debugLayout;
-        this.debugGameColl       = debugGameColl;
-        this.debugNavmeshManager = debugNavmeshManager;
-        this.customizationEditor = customizationEditor;
-    }
-
     public void StartFrame()
     {
         customizationEditor.Update();
