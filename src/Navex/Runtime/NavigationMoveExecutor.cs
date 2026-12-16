@@ -104,9 +104,18 @@ public sealed class NavigationMoveExecutor
         pendingPreferFlight = preferFlight;
         pendingCancelSource = new();
 
+        var start     = worldState.ReferencePosition;
+        var current   = dataStore.Current;
+        var hasFlight = current?.Flight != null;
+        var dist      = Vector3.Distance(start, destination);
+        log.Debug
+        (
+            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={dist:f1}, PreferFlight={preferFlight}, HasFlight={hasFlight}, Tol={resolvedTolerance:f2}"
+        );
+
         var request = new HybridQueryRequest
         (
-            worldState.ReferencePosition,
+            start,
             destination,
             preferFlight,
             resolvedTolerance

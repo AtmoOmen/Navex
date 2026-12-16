@@ -164,6 +164,7 @@ public sealed class NavDataLoader
 
             if (!customization.IsFlyingSupported(scene))
             {
+                log.Debug($"[NavDataLoader] 当前区域不支持飞行，跳过飞行导航构建: {cacheKey}, IntendedUse={scene.TerritoryIntendedUse}");
                 return;
             }
 

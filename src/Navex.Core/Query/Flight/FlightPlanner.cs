@@ -10,9 +10,9 @@ public sealed class FlightPlanner : IFlightPlanner
 {
     private const int MAX_HIGH_LEVEL_ITERATIONS = 32768;
 
-    private const int MAX_LOCAL_VOXEL_ITERATIONS = 16384;
+    private const int MAX_LOCAL_VOXEL_ITERATIONS = 65536;
 
-    private const int LOCAL_SEARCH_MARGIN_VOXELS = 16;
+    private const int LOCAL_SEARCH_MARGIN_VOXELS = 128;
 
     private const float AVOIDANCE_PENALTY_SCALE = 12f;
 
@@ -121,28 +121,42 @@ public sealed class FlightPlanner : IFlightPlanner
         };
 
         var fullyConnected = true;
+        var currentIndex   = 0;
 
-        for (var i = 0; i < anchors.Count - 1; ++i)
+        while (currentIndex < anchors.Count - 1)
         {
             cancel.ThrowIfCancellationRequested();
 
-            var segStart = anchors[i];
-            var segEnd   = anchors[i + 1];
+            var segStart  = rawWaypoints[^1];
+            var connected = false;
+            var maxLook   = Math.Min(anchors.Count - 1, currentIndex + 3);
 
-            if (FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance))
+            for (var targetIndex = currentIndex + 1; targetIndex <= maxLook; ++targetIndex)
             {
-                AppendWaypoint(rawWaypoints, segEnd);
-                continue;
-            }
+                var segEnd = anchors[targetIndex];
 
-            if (TryFindLocalVoxelPath(volume, segStart, segEnd, request.Avoidance, cancel, out var localPath))
-            {
-                foreach (var pt in localPath)
+                if (FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance))
                 {
-                    AppendWaypoint(rawWaypoints, pt);
+                    AppendWaypoint(rawWaypoints, segEnd);
+                    currentIndex = targetIndex;
+                    connected    = true;
+                    break;
+                }
+
+                if (TryFindLocalVoxelPath(volume, segStart, segEnd, request.Avoidance, cancel, out var localPath))
+                {
+                    foreach (var pt in localPath)
+                    {
+                        AppendWaypoint(rawWaypoints, pt);
+                    }
+
+                    currentIndex = targetIndex;
+                    connected    = true;
+                    break;
                 }
             }
-            else
+
+            if (!connected)
             {
                 fullyConnected = false;
                 break;
@@ -261,8 +275,12 @@ public sealed class FlightPlanner : IFlightPlanner
         {
             var node     = nodes[cursor];
             var portalPt = node.IncomingPortalPoint;
-            var openPt   = FlightSpatialQuery.FindNearestOpenPoint(volume, portalPt, new(4f, 4f, 4f)) ?? portalPt;
-            portalPoints.Add(openPt);
+
+            if (FlightSpatialQuery.FindNearestOpenPoint(volume, portalPt, new(8f, 16f, 8f)) is { } openPt)
+            {
+                portalPoints.Add(openPt);
+            }
+
             cursor = node.ParentNodeIndex;
         }
 
@@ -290,13 +308,18 @@ public sealed class FlightPlanner : IFlightPlanner
         path = [];
 
         if (!volume.TryWorldToVoxel(start, out var sx, out var sy, out var sz) ||
-            !volume.TryWorldToVoxel(end,   out var ex, out var ey, out var ez))
+            !volume.TryWorldToVoxel(end,   out var ex, out var ey, out var ez) ||
+            volume.IsSolidVoxel(sx, sy, sz)                                    ||
+            volume.IsSolidVoxel(ex, ey, ez))
         {
             return false;
         }
 
         var startCoord = new VoxelCoord(sx, sy, sz);
         var endCoord   = new VoxelCoord(ex, ey, ez);
+        var endBlockX  = ex >> FlightVolume.BLOCK_SHIFT;
+        var endBlockY  = ey >> FlightVolume.BLOCK_SHIFT;
+        var endBlockZ  = ez >> FlightVolume.BLOCK_SHIFT;
 
         var minX = Math.Max(0, Math.Min(sx, ex) - LOCAL_SEARCH_MARGIN_VOXELS);
         var maxX = Math.Min(volume.TotalVoxelsX - 1, Math.Max(sx, ex) + LOCAL_SEARCH_MARGIN_VOXELS);
@@ -313,6 +336,7 @@ public sealed class FlightPlanner : IFlightPlanner
         openSet.Enqueue(startCoord, Heuristic(startCoord, endCoord, volume));
 
         var reached    = false;
+        var reachedEnd = endCoord;
         var iterations = 0;
 
         while (openSet.Count > 0 &&
@@ -337,17 +361,86 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (currentCoord == endCoord)
             {
-                reached = true;
+                reached    = true;
+                reachedEnd = currentCoord;
                 break;
             }
 
             var currentPos = volume.VoxelToWorldCenter(currentCoord.X, currentCoord.Y, currentCoord.Z);
 
+            if ((iterations & 63) == 0 &&
+                FlightSpatialQuery.HasLineOfSight(volume, currentPos, end, avoidance))
+            {
+                nodes[endCoord] = new(currentCoord, true, current.G + Vector3.Distance(currentPos, end));
+                reached         = true;
+                reachedEnd      = endCoord;
+                break;
+            }
+
+            var curBlockX = currentCoord.X >> FlightVolume.BLOCK_SHIFT;
+            var curBlockY = currentCoord.Y >> FlightVolume.BLOCK_SHIFT;
+            var curBlockZ = currentCoord.Z >> FlightVolume.BLOCK_SHIFT;
+            var canSkipL1 = (curBlockX != endBlockX ||
+                             curBlockY != endBlockY ||
+                             curBlockZ != endBlockZ) &&
+                            IsEmptyL1Block(volume, currentCoord.X, currentCoord.Y, currentCoord.Z);
+
             for (var dir = 0; dir < 6; ++dir)
             {
-                var nx = currentCoord.X + NeighborDX[dir];
-                var ny = currentCoord.Y + NeighborDY[dir];
-                var nz = currentCoord.Z + NeighborDZ[dir];
+                var dx = NeighborDX[dir];
+                var dy = NeighborDY[dir];
+                var dz = NeighborDZ[dir];
+
+                int nx;
+                int ny;
+                int nz;
+
+                if (canSkipL1)
+                {
+                    var jumpX = dx switch
+                    {
+                        > 0 => (currentCoord.X & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
+                        < 0 => (currentCoord.X & ~FlightVolume.BLOCK_MASK) - 1,
+                        _   => currentCoord.X
+                    };
+                    var jumpY = dy switch
+                    {
+                        > 0 => (currentCoord.Y & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
+                        < 0 => (currentCoord.Y & ~FlightVolume.BLOCK_MASK) - 1,
+                        _   => currentCoord.Y
+                    };
+                    var jumpZ = dz switch
+                    {
+                        > 0 => (currentCoord.Z & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
+                        < 0 => (currentCoord.Z & ~FlightVolume.BLOCK_MASK) - 1,
+                        _   => currentCoord.Z
+                    };
+
+                    if (jumpX >= minX &&
+                        jumpX <= maxX &&
+                        jumpY >= minY &&
+                        jumpY <= maxY &&
+                        jumpZ >= minZ &&
+                        jumpZ <= maxZ &&
+                        IsEmptyL1Block(volume, jumpX, jumpY, jumpZ))
+                    {
+                        nx = jumpX;
+                        ny = jumpY;
+                        nz = jumpZ;
+                    }
+                    else
+                    {
+                        nx = currentCoord.X + dx;
+                        ny = currentCoord.Y + dy;
+                        nz = currentCoord.Z + dz;
+                    }
+                }
+                else
+                {
+                    nx = currentCoord.X + dx;
+                    ny = currentCoord.Y + dy;
+                    nz = currentCoord.Z + dz;
+                }
 
                 if (nx < minX ||
                     nx > maxX ||
@@ -372,9 +465,10 @@ public sealed class FlightPlanner : IFlightPlanner
                     continue;
                 }
 
-                var stepDist = NeighborDY[dir] != 0 ?
-                                   volume.LeafCellHeight :
-                                   volume.LeafCellSize;
+                var stepCount = Math.Abs(nx - currentCoord.X) + Math.Abs(ny - currentCoord.Y) + Math.Abs(nz - currentCoord.Z);
+                var stepDist = dy != 0 ?
+                                   volume.LeafCellHeight * stepCount :
+                                   volume.LeafCellSize   * stepCount;
                 var nextPos      = volume.VoxelToWorldCenter(nx, ny, nz);
                 var avoidPenalty = ComputeAvoidancePenalty(currentPos, nextPos, avoidance);
                 var tentativeG   = current.G + stepDist + avoidPenalty;
@@ -407,7 +501,7 @@ public sealed class FlightPlanner : IFlightPlanner
             return false;
         }
 
-        var cursor = endCoord;
+        var cursor = reachedEnd;
 
         while (true)
         {
@@ -429,6 +523,32 @@ public sealed class FlightPlanner : IFlightPlanner
 
         path.Reverse();
         return true;
+    }
+
+    private static bool IsEmptyL1Block
+    (
+        FlightVolume volume,
+        int          vx,
+        int          vy,
+        int          vz
+    )
+    {
+        var l0Val = volume.L0Cells[volume.GetL0Index
+                                       (vx >> FlightVolume.REGION_VOXEL_SHIFT, vy >> FlightVolume.REGION_VOXEL_SHIFT, vz >> FlightVolume.REGION_VOXEL_SHIFT)];
+
+        return l0Val switch
+        {
+            FlightVolume.CELL_EMPTY => true,
+            FlightVolume.CELL_SOLID => false,
+            _ => volume.L1Cells[((l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT) +
+                                FlightVolume.GetLocalIndex
+                                (
+                                    (vx >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK,
+                                    (vy >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK,
+                                    (vz >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK
+                                )] ==
+                 FlightVolume.CELL_EMPTY
+        };
     }
 
     private static List<Vector3> SmoothByLineOfSight

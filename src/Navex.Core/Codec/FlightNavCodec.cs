@@ -13,7 +13,7 @@ public sealed class FlightNavCodec : IFlightNavCodec
 {
     public const uint MAGIC = 0x4658564Eu;
 
-    public const int FORMAT_VERSION = 1;
+    public const int FORMAT_VERSION = 3;
 
     private const int ZSTD_COMPRESSION_LEVEL = 2;
 
@@ -21,13 +21,15 @@ public sealed class FlightNavCodec : IFlightNavCodec
 
     private const int CHUNK_ENTRY_BYTES = sizeof(long) + sizeof(int) + sizeof(int) + sizeof(int) + sizeof(int);
 
-    private const int TARGET_L0_CELLS      = 0;
-    private const int TARGET_L1_CELLS      = 1;
-    private const int TARGET_L2_BITS       = 2;
-    private const int TARGET_NODES         = 3;
-    private const int TARGET_PORTALS       = 4;
-    private const int TARGET_L0_NODE_INDEX = 5;
-    private const int TARGET_L1_NODE_INDEX = 6;
+    private const int TARGET_L0_CELLS        = 0;
+    private const int TARGET_L1_CELLS        = 1;
+    private const int TARGET_L2_BITS         = 2;
+    private const int TARGET_NODES           = 3;
+    private const int TARGET_PORTALS         = 4;
+    private const int TARGET_L0_NODE_INDEX   = 5;
+    private const int TARGET_L1_NODE_INDEX   = 6;
+    private const int TARGET_L2_SPLIT_RANGES = 7;
+    private const int TARGET_L2_SPLIT_SEEDS  = 8;
 
     private readonly record struct SliceSpec
     (
@@ -68,13 +70,15 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var graph  = data.Graph;
         var specs  = new List<SliceSpec>();
 
-        AddSliceSpecs(specs, TARGET_L0_CELLS,      volume.L0Cells.Length     * sizeof(int));
-        AddSliceSpecs(specs, TARGET_L1_CELLS,      volume.L1Cells.Length     * sizeof(int));
-        AddSliceSpecs(specs, TARGET_L2_BITS,       volume.L2Bits.Length      * sizeof(ulong));
-        AddSliceSpecs(specs, TARGET_NODES,         graph.Nodes.Length        * Unsafe.SizeOf<FlightNode>());
-        AddSliceSpecs(specs, TARGET_PORTALS,       graph.Portals.Length      * Unsafe.SizeOf<FlightPortal>());
-        AddSliceSpecs(specs, TARGET_L0_NODE_INDEX, graph.L0NodeLookup.Length * sizeof(int));
-        AddSliceSpecs(specs, TARGET_L1_NODE_INDEX, graph.L1NodeLookup.Length * sizeof(int));
+        AddSliceSpecs(specs, TARGET_L0_CELLS,        volume.L0Cells.Length      * sizeof(int));
+        AddSliceSpecs(specs, TARGET_L1_CELLS,        volume.L1Cells.Length      * sizeof(int));
+        AddSliceSpecs(specs, TARGET_L2_BITS,         volume.L2Bits.Length       * sizeof(ulong));
+        AddSliceSpecs(specs, TARGET_NODES,           graph.Nodes.Length         * Unsafe.SizeOf<FlightNode>());
+        AddSliceSpecs(specs, TARGET_PORTALS,         graph.Portals.Length       * Unsafe.SizeOf<FlightPortal>());
+        AddSliceSpecs(specs, TARGET_L0_NODE_INDEX,   graph.L0NodeLookup.Length  * sizeof(int));
+        AddSliceSpecs(specs, TARGET_L1_NODE_INDEX,   graph.L1NodeLookup.Length  * sizeof(int));
+        AddSliceSpecs(specs, TARGET_L2_SPLIT_RANGES, graph.L2SplitRanges.Length * Unsafe.SizeOf<FlightGraph.SplitRange>());
+        AddSliceSpecs(specs, TARGET_L2_SPLIT_SEEDS,  graph.L2SplitSeeds.Length  * Unsafe.SizeOf<FlightGraph.SplitSeed>());
 
         var chunks      = new CompressedChunk[specs.Count];
         var concurrency = Math.Clamp(Environment.ProcessorCount, 1, 8);
@@ -125,6 +129,8 @@ public sealed class FlightNavCodec : IFlightNavCodec
         writer.Write(graph.Portals.Length);
         writer.Write(graph.L0NodeLookup.Length);
         writer.Write(graph.L1NodeLookup.Length);
+        writer.Write(graph.L2SplitRanges.Length);
+        writer.Write(graph.L2SplitSeeds.Length);
         writer.Write(chunks.Length);
 
         var payloadCursor = writer.BaseStream.Position + ((long)chunks.Length * CHUNK_ENTRY_BYTES);
@@ -190,14 +196,16 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var l0CountZ       = reader.ReadInt32();
         var componentCount = reader.ReadInt32();
 
-        var l0Len       = reader.ReadInt32();
-        var l1Len       = reader.ReadInt32();
-        var l2Len       = reader.ReadInt32();
-        var nodeLen     = reader.ReadInt32();
-        var portalLen   = reader.ReadInt32();
-        var l0LookupLen = reader.ReadInt32();
-        var l1LookupLen = reader.ReadInt32();
-        var chunkCount  = reader.ReadInt32();
+        var l0Len           = reader.ReadInt32();
+        var l1Len           = reader.ReadInt32();
+        var l2Len           = reader.ReadInt32();
+        var nodeLen         = reader.ReadInt32();
+        var portalLen       = reader.ReadInt32();
+        var l0LookupLen     = reader.ReadInt32();
+        var l1LookupLen     = reader.ReadInt32();
+        var l2SplitRangeLen = reader.ReadInt32();
+        var l2SplitSeedLen  = reader.ReadInt32();
+        var chunkCount      = reader.ReadInt32();
 
         if (l0CountX   <= 0 ||
             l0CountY   <= 0 ||
@@ -247,6 +255,12 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var l1NodeLookup = l1LookupLen > 0 ?
                                GC.AllocateUninitializedArray<int>(l1LookupLen) :
                                [];
+        var l2SplitRanges = l2SplitRangeLen > 0 ?
+                                GC.AllocateUninitializedArray<FlightGraph.SplitRange>(l2SplitRangeLen) :
+                                [];
+        var l2SplitSeeds = l2SplitSeedLen > 0 ?
+                               GC.AllocateUninitializedArray<FlightGraph.SplitSeed>(l2SplitSeedLen) :
+                               [];
 
         if (chunkCount > 0)
         {
@@ -286,7 +300,9 @@ public sealed class FlightNavCodec : IFlightNavCodec
                             nodes,
                             portals,
                             l0NodeLookup,
-                            l1NodeLookup
+                            l1NodeLookup,
+                            l2SplitRanges,
+                            l2SplitSeeds
                         ).Slice(entry.TargetByteOffset, entry.UncompressedBytes);
                         DecompressChunk(decompressor, src, dst);
                         return decompressor;
@@ -301,7 +317,7 @@ public sealed class FlightNavCodec : IFlightNavCodec
         }
 
         var volume   = new FlightVolume(boundsMin, leafCellSize, leafCellHeight, l0CountX, l0CountY, l0CountZ, l0Cells, l1Cells, l2Bits);
-        var graph    = new FlightGraph(nodes, portals, l0NodeLookup, l1NodeLookup, componentCount);
+        var graph    = new FlightGraph(nodes, portals, l0NodeLookup, l1NodeLookup, l2SplitRanges, l2SplitSeeds, componentCount);
         var metadata = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
         var flight   = new FlightNavData(metadata, volume, graph);
         var duration = Stopwatch.GetElapsedTime(startTimestamp);
@@ -333,37 +349,43 @@ public sealed class FlightNavCodec : IFlightNavCodec
     ) =>
         targetArray switch
         {
-            TARGET_L0_CELLS      => MemoryMarshal.AsBytes(volume.L0Cells.AsSpan()),
-            TARGET_L1_CELLS      => MemoryMarshal.AsBytes(volume.L1Cells.AsSpan()),
-            TARGET_L2_BITS       => MemoryMarshal.AsBytes(volume.L2Bits.AsSpan()),
-            TARGET_NODES         => MemoryMarshal.AsBytes(graph.Nodes.AsSpan()),
-            TARGET_PORTALS       => MemoryMarshal.AsBytes(graph.Portals.AsSpan()),
-            TARGET_L0_NODE_INDEX => MemoryMarshal.AsBytes(graph.L0NodeLookup.AsSpan()),
-            TARGET_L1_NODE_INDEX => MemoryMarshal.AsBytes(graph.L1NodeLookup.AsSpan()),
-            _                    => throw new ArgumentOutOfRangeException(nameof(targetArray))
+            TARGET_L0_CELLS        => MemoryMarshal.AsBytes(volume.L0Cells.AsSpan()),
+            TARGET_L1_CELLS        => MemoryMarshal.AsBytes(volume.L1Cells.AsSpan()),
+            TARGET_L2_BITS         => MemoryMarshal.AsBytes(volume.L2Bits.AsSpan()),
+            TARGET_NODES           => MemoryMarshal.AsBytes(graph.Nodes.AsSpan()),
+            TARGET_PORTALS         => MemoryMarshal.AsBytes(graph.Portals.AsSpan()),
+            TARGET_L0_NODE_INDEX   => MemoryMarshal.AsBytes(graph.L0NodeLookup.AsSpan()),
+            TARGET_L1_NODE_INDEX   => MemoryMarshal.AsBytes(graph.L1NodeLookup.AsSpan()),
+            TARGET_L2_SPLIT_RANGES => MemoryMarshal.AsBytes(graph.L2SplitRanges.AsSpan()),
+            TARGET_L2_SPLIT_SEEDS  => MemoryMarshal.AsBytes(graph.L2SplitSeeds.AsSpan()),
+            _                      => throw new ArgumentOutOfRangeException(nameof(targetArray))
         };
 
     private static Span<byte> GetTargetBytes
     (
-        int            targetArray,
-        int[]          l0Cells,
-        int[]          l1Cells,
-        ulong[]        l2Bits,
-        FlightNode[]   nodes,
-        FlightPortal[] portals,
-        int[]          l0NodeLookup,
-        int[]          l1NodeLookup
+        int                      targetArray,
+        int[]                    l0Cells,
+        int[]                    l1Cells,
+        ulong[]                  l2Bits,
+        FlightNode[]             nodes,
+        FlightPortal[]           portals,
+        int[]                    l0NodeLookup,
+        int[]                    l1NodeLookup,
+        FlightGraph.SplitRange[] l2SplitRanges,
+        FlightGraph.SplitSeed[]  l2SplitSeeds
     ) =>
         targetArray switch
         {
-            TARGET_L0_CELLS      => MemoryMarshal.AsBytes(l0Cells.AsSpan()),
-            TARGET_L1_CELLS      => MemoryMarshal.AsBytes(l1Cells.AsSpan()),
-            TARGET_L2_BITS       => MemoryMarshal.AsBytes(l2Bits.AsSpan()),
-            TARGET_NODES         => MemoryMarshal.AsBytes(nodes.AsSpan()),
-            TARGET_PORTALS       => MemoryMarshal.AsBytes(portals.AsSpan()),
-            TARGET_L0_NODE_INDEX => MemoryMarshal.AsBytes(l0NodeLookup.AsSpan()),
-            TARGET_L1_NODE_INDEX => MemoryMarshal.AsBytes(l1NodeLookup.AsSpan()),
-            _                    => throw new ArgumentOutOfRangeException(nameof(targetArray))
+            TARGET_L0_CELLS        => MemoryMarshal.AsBytes(l0Cells.AsSpan()),
+            TARGET_L1_CELLS        => MemoryMarshal.AsBytes(l1Cells.AsSpan()),
+            TARGET_L2_BITS         => MemoryMarshal.AsBytes(l2Bits.AsSpan()),
+            TARGET_NODES           => MemoryMarshal.AsBytes(nodes.AsSpan()),
+            TARGET_PORTALS         => MemoryMarshal.AsBytes(portals.AsSpan()),
+            TARGET_L0_NODE_INDEX   => MemoryMarshal.AsBytes(l0NodeLookup.AsSpan()),
+            TARGET_L1_NODE_INDEX   => MemoryMarshal.AsBytes(l1NodeLookup.AsSpan()),
+            TARGET_L2_SPLIT_RANGES => MemoryMarshal.AsBytes(l2SplitRanges.AsSpan()),
+            TARGET_L2_SPLIT_SEEDS  => MemoryMarshal.AsBytes(l2SplitSeeds.AsSpan()),
+            _                      => throw new ArgumentOutOfRangeException(nameof(targetArray))
         };
 
     private static byte[] CompressChunk
