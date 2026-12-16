@@ -64,6 +64,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         public RcSpanPool SpanPool { get; } = new();
 
+        public RcRegions.WatershedWorkspace Watershed { get; } = new();
+
         public void Reset()
         {
             Telemetry.ResetTimers();
@@ -132,6 +134,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         if (totalTiles > 0)
         {
+            var nextTile = -1;
             var parallelOptions = new ParallelOptions
             {
                 MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
@@ -141,23 +144,33 @@ public sealed class GroundNavBuilder : IGroundBuilder
             Parallel.For
             (
                 0,
-                totalTiles,
+                Math.Min(totalTiles, parallelOptions.MaxDegreeOfParallelism),
                 parallelOptions,
-                () => new ThreadScratch(),
-                (index, _, scratch) =>
+                (_, state) =>
                 {
-                    var tileIndex = nonEmptyTiles[index];
-                    var tileX     = tileIndex % spec.TilesPerAxis;
-                    var tileZ     = tileIndex / spec.TilesPerAxis;
-                    scratch.Reset();
+                    var scratch = new ThreadScratch();
 
-                    builtResults[index] = BuildTile(tileX, tileZ, tileJobs[tileIndex]!, options, spec, scratch);
+                    while (!state.ShouldExitCurrentIteration)
+                    {
+                        var index = Interlocked.Increment(ref nextTile);
 
-                    var done = Interlocked.Increment(ref completedTiles);
-                    progress?.Report(done / (double)totalTiles);
-                    return scratch;
-                },
-                static _ => { }
+                        if (index >= totalTiles)
+                        {
+                            break;
+                        }
+
+                        cancel.ThrowIfCancellationRequested();
+                        var tileIndex = nonEmptyTiles[index];
+                        var tileX     = tileIndex % spec.TilesPerAxis;
+                        var tileZ     = tileIndex / spec.TilesPerAxis;
+                        scratch.Reset();
+
+                        builtResults[index] = BuildTile(tileX, tileZ, tileJobs[tileIndex]!, options, spec, scratch);
+
+                        var done = Interlocked.Increment(ref completedTiles);
+                        progress?.Report(done / (double)totalTiles);
+                    }
+                }
             );
         }
         else
@@ -376,7 +389,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         RcAreas.ErodeWalkableArea(telemetry, spec.WalkableRadiusVoxels, chf);
 
         RcRegions.BuildDistanceField(telemetry, chf);
-        RcRegions.BuildRegions(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA);
+        RcRegions.BuildRegions(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA, scratch.Watershed);
 
         const int POLY_MAX_EDGE_LEN_VOXELS = (int)(POLY_MAX_EDGE_LEN / CELL_SIZE);
         var cset = RcContours.BuildContours
