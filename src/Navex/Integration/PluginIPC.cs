@@ -22,12 +22,12 @@ internal sealed class PluginIPC
 
     public void Start()
     {
-        RegisterFunc("Mesh.IsReady",        () => dataLoader.IsGroundReady);
-        RegisterFunc("Mesh.IsFlightReady",  () => dataLoader.IsFlightReady);
-        RegisterFunc("Mesh.BuildProgress",  () => dataLoader.GroundLoadProgress);
-        RegisterFunc("Mesh.FlightProgress", () => dataLoader.FlightLoadProgress);
-        RegisterFunc("Mesh.Reload",         () => dataLoader.Reload(true));
-        RegisterFunc("Mesh.Rebuild",        () => dataLoader.Reload(false));
+        RegisterFunc("Mesh.IsGroundReady",      () => dataLoader.IsGroundReady);
+        RegisterFunc("Mesh.IsFlightReady",      () => dataLoader.IsFlightReady);
+        RegisterFunc("Mesh.GroundLoadProgress", () => dataLoader.GroundLoadProgress);
+        RegisterFunc("Mesh.FlightLoadProgress", () => dataLoader.FlightLoadProgress);
+        RegisterFunc("Mesh.Reload",             () => dataLoader.Reload(true));
+        RegisterFunc("Mesh.Rebuild",            () => dataLoader.Reload(false));
 
         RegisterFunc("Query.Mesh.NearestPoint",   (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.FindNearestGroundPoint(p, halfExtents));
         RegisterFunc("Query.Mesh.Contains",       (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.IsPointOnGroundMesh(p, halfExtents.Y));
@@ -45,8 +45,7 @@ internal sealed class PluginIPC
         RegisterFunc
         (
             "Plan.Path",
-            (Vector3 from, Vector3 to, bool fly, float tolerance, CancellationToken cancel) =>
-                PlanPathAsync(from, to, fly, tolerance, cancel)
+            (Vector3 from, Vector3 to, bool fly, float tolerance, CancellationToken cancel) => PlanPathAsync(from, to, fly, tolerance, cancel)
         );
         RegisterAction<ulong>("Plan.Release", planStore.Release);
         RegisterAction("Plan.CancelAll", navigationService.CancelAll);
