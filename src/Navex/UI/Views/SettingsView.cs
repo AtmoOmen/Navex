@@ -61,20 +61,6 @@ internal sealed class SettingsView
             text.AlignCameraToMovementHelp
         );
 
-        if (config.AlignCameraToMovement)
-        {
-            DrawSliderFloat
-            (
-                text.AlignCameraHeight,
-                config.AlignCameraHeight,
-                value => config.AlignCameraHeight = value,
-                -75,
-                75,
-                "%.0f",
-                text.AlignCameraHeightHelp
-            );
-        }
-
         DrawCheckbox
         (
             text.HandlePlayerStuck,
@@ -83,28 +69,21 @@ internal sealed class SettingsView
             text.HandlePlayerStuckHelp
         );
 
-        ImGui.Spacing();
-        using var indent = ImRaii.PushIndent();
-        DrawSliderFloat
-        (
-            text.UnstuckDetectionSeconds,
-            config.UnstuckDetectionSeconds,
-            value => config.UnstuckDetectionSeconds = value,
-            0.5f,
-            10f,
-            "%.1f",
-            text.UnstuckDetectionSecondsHelp
-        );
-        DrawSliderFloat
-        (
-            text.UnstuckCooldownSeconds,
-            config.UnstuckCooldownSeconds,
-            value => config.UnstuckCooldownSeconds = value,
-            0.5f,
-            10f,
-            "%.1f",
-            text.UnstuckCooldownSecondsHelp
-        );
+        if (config.HandlePlayerStuck)
+        {
+            ImGui.Spacing();
+            using var indent = ImRaii.PushIndent();
+            DrawSliderFloat
+            (
+                text.UnstuckDetectionSeconds,
+                config.UnstuckDetectionSeconds,
+                value => config.UnstuckDetectionSeconds = value,
+                0.5f,
+                10f,
+                "%.1f",
+                text.UnstuckDetectionSecondsHelp
+            );
+        }
     }
 
     private static void DrawSection

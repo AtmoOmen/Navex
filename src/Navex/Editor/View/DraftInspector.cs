@@ -2,9 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using Dalamud.Bindings.ImGui;
-using Navex.Core.Build;
 using Navex.Core.Build.Ground.Models;
-using Navex.Customization;
 using Navex.Editor.Draft;
 using Navex.Game;
 using Shape = Navex.Editor.Draft.DraftSceneColliderInsertionKind;
@@ -18,7 +16,6 @@ internal sealed class DraftInspector
 {
     private static readonly Dictionary<Type, FieldInfo[]> Fields  = [];
     private static readonly Dictionary<Type, object[]>    Choices = [];
-    public                  NavmeshSettings               Defaults { get; set; } = new();
 
     private static readonly Dictionary<string, string> Labels = new()
     {
@@ -70,16 +67,6 @@ internal sealed class DraftInspector
         if (!Fields.TryGetValue(type, out var fields))
             Fields[type] = fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public);
 
-        var inherited = Defaults;
-
-        if (target is DraftBuildSettingsOverrides)
-        {
-            inherited = Defaults.Clone();
-            var profile = new NavmeshBuildProfile();
-            DraftOverrides<DraftBuildProfileOverrides, NavmeshBuildProfile>.Apply(document.Draft.BuildProfile, profile);
-            profile.ApplyTo(inherited);
-        }
-
         ImGui.PushID(type.Name);
 
         foreach (var field in fields)
@@ -106,12 +93,9 @@ internal sealed class DraftInspector
                 if (ImGui.Checkbox("##override", ref enabled))
                 {
                     document.Edit();
-                    value = null;
-                    if (enabled)
-                        value = nullable == typeof(NavmeshLinkTraversalProfile) ?
-                                    new NavmeshLinkTraversalProfile(1, 0) :
-                                    typeof(NavmeshSettings).GetField(name)!.GetValue(inherited);
-
+                    value = enabled && nullable == typeof(NavmeshLinkTraversalProfile) ?
+                                new NavmeshLinkTraversalProfile(1, 0) :
+                                null;
                     field.SetValue(target, value);
                 }
 
@@ -127,13 +111,7 @@ internal sealed class DraftInspector
             {
                 case null:
                     ImGui.SameLine();
-                    var defaultValue = typeof(NavmeshSettings).GetField(name)?.GetValue(inherited);
-                    ImGui.TextDisabled
-                    (
-                        defaultValue == null ?
-                            "自动" :
-                            $"继承 {Label(defaultValue)}"
-                    );
+                    ImGui.TextDisabled("自动");
                     ImGui.PopID();
                     continue;
                 case bool:

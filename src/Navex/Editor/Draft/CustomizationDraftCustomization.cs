@@ -1,4 +1,5 @@
 using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
 using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
@@ -34,27 +35,19 @@ public class CustomizationDraftCustomization
     ) =>
         Draft.FlyingSupportedOverride ?? BaseCustomization.IsFlyingSupported(definition);
 
-    public override NavmeshSettings GetBuildSettings
+    public override GroundBuildOptions CustomizeGroundOptions
     (
-        SceneDefinition definition
+        SceneDefinition    definition,
+        GroundBuildOptions options
     )
     {
-        var settings = new NavmeshSettings();
-        ApplyBuildSettings(definition, settings);
-        return settings;
-    }
-
-    protected internal override void ApplyBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
-    )
-    {
-        BaseCustomization.ApplyBuildSettings(definition, settings);
-        var profile = new NavmeshBuildProfile();
-        DraftOverrides<DraftBuildProfileOverrides, NavmeshBuildProfile>.Apply(Draft.BuildProfile, profile);
-        profile.ApplyTo(settings);
-        DraftOverrides<DraftBuildSettingsOverrides, NavmeshSettings>.Apply(Draft.BuildSettings, settings);
+        var current = BaseCustomization.CustomizeGroundOptions(definition, options);
+        return current with
+        {
+            GenerateUpwardJumpLinks = Draft.GenerateUpwardJumpLinksOverride ?? current.GenerateUpwardJumpLinks,
+            GenerateClimbDownLinks = Draft.GenerateClimbDownLinksOverride   ?? current.GenerateClimbDownLinks,
+            GenerateEdgeJumpLinks = Draft.GenerateEdgeJumpLinksOverride     ?? current.GenerateEdgeJumpLinks
+        };
     }
 
     public override void CustomizeScene
@@ -64,26 +57,6 @@ public class CustomizationDraftCustomization
     {
         BaseCustomization.CustomizeScene(scene);
         CustomizationDraftApplier.ApplyScene(scene, Draft);
-    }
-
-    public override void CustomizeBuildProfile
-    (
-        SceneDefinition     definition,
-        NavmeshBuildProfile profile
-    )
-    {
-        BaseCustomization.CustomizeBuildProfile(definition, profile);
-        DraftOverrides<DraftBuildProfileOverrides, NavmeshBuildProfile>.Apply(Draft.BuildProfile, profile);
-    }
-
-    public override void CustomizeBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
-    )
-    {
-        BaseCustomization.CustomizeBuildSettings(definition, settings);
-        DraftOverrides<DraftBuildSettingsOverrides, NavmeshSettings>.Apply(Draft.BuildSettings, settings);
     }
 
     public override void CustomizeOffMeshConnections

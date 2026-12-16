@@ -1,9 +1,7 @@
 using System.Collections;
 using System.Numerics;
 using System.Text.Json;
-using Navex.Customization;
 using Navex.Editor.Draft;
-using Navex.Core.Build;
 
 namespace Navex.Editor.View;
 
@@ -42,10 +40,9 @@ internal sealed class DraftDocument
         IncludeFields = true
     };
 
-    private          object?          transaction;
-    private          int              validatedRevision = -1;
-    private          NavmeshSettings? validatedDefaults;
-    private readonly List<string>     issues = [];
+    private          object?      transaction;
+    private          int          validatedRevision = -1;
+    private readonly List<string> issues            = [];
 
     public CustomizationEditorWorkspace Workspace => workspace;
     public CustomizationDraft           Draft     => workspace.Draft;
@@ -133,42 +130,12 @@ internal sealed class DraftDocument
         Items.Insert(++Index, copy);
     }
 
-    public IReadOnlyList<string> Validate(NavmeshSettings defaults)
+    public IReadOnlyList<string> Validate()
     {
-        if (validatedRevision == Revision &&
-            validatedDefaults == defaults)
+        if (validatedRevision == Revision)
             return issues;
 
         issues.Clear();
-        var settings = defaults.Clone();
-        var profile  = new NavmeshBuildProfile();
-        DraftOverrides<DraftBuildProfileOverrides, NavmeshBuildProfile>.Apply(Draft.BuildProfile, profile);
-        profile.ApplyTo(settings);
-        DraftOverrides<DraftBuildSettingsOverrides, NavmeshSettings>.Apply(Draft.BuildSettings, settings);
-        if (settings.CellSize           <= 0 ||
-            settings.CellHeight         <= 0 ||
-            settings.VolumeCellSize     <= 0 ||
-            settings.VolumeCellHeight   <= 0 ||
-            settings.AgentHeight        <= 0 ||
-            settings.AgentRadius        < 0  ||
-            settings.AgentMaxClimb      < 0  ||
-            settings.GroundTileSize     <= 0 ||
-            settings.GroundTileCountMax < 1  ||
-            settings.PolyMaxVerts       < 3  ||
-            settings.AgentMaxSlopeDeg is < 0 or > 90)
-            issues.Add("请检查体素、角色尺寸、坡度、瓦片和多边形参数");
-
-        if (settings.ClimbDownMinHeight > settings.ClimbDownMaxHeight ||
-            settings.EdgeJumpMinDrop    > settings.EdgeJumpMaxDrop)
-            issues.Add("落差下限不能大于上限");
-
-        if (settings.VolumeWallThickenHorizontalRadius < 0             ||
-            settings.VolumeWallThickenNormalYThreshold is < 0 or > 1   ||
-            settings.VolumeThinWallStripNormalYThreshold is < 0 or > 1 ||
-            settings.VolumeThinWallStripBaseRadius            < 0      ||
-            settings.VolumeThinWallStripMaxProjectedThickness < 0      ||
-            settings.VolumeThinWallStripExtraPadding          < 0)
-            issues.Add("墙面半径和厚度不能为负数，法线阈值应在0至1之间");
 
         foreach (var section in Sections)
         {
@@ -214,7 +181,6 @@ internal sealed class DraftDocument
             }
         }
 
-        validatedDefaults = defaults;
         validatedRevision = Revision;
         return issues;
     }

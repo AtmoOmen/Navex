@@ -13,6 +13,12 @@ namespace Navex.Core.Build.Flight;
 
 internal static class FlightVoxelizer
 {
+    private const float LEAF_CELL_SIZE = 0.5f;
+
+    private const float LEAF_CELL_HEIGHT = 0.5f;
+
+    private const float VERTICAL_PADDING = 4f;
+
     private readonly record struct RegionJob
     (
         MeshPart     Part,
@@ -54,12 +60,11 @@ internal static class FlightVoxelizer
     public static FlightVolume Build
     (
         BuildScene              scene,
-        FlightBuildOptions      options,
         IBuildProgressReporter? progress,
         CancellationToken       cancel
     )
     {
-        var spec    = CreateGridSpec(options);
+        var spec    = CreateGridSpec();
         var l0Total = spec.L0CountX * spec.L0CountY * spec.L0CountZ;
         var buckets = BucketScene(scene, spec, l0Total);
 
@@ -185,43 +190,30 @@ internal static class FlightVoxelizer
         );
     }
 
-    private static GridSpec CreateGridSpec
-    (
-        FlightBuildOptions options
-    )
+    private static GridSpec CreateGridSpec()
     {
-        if (!float.IsFinite(options.LeafCellSize)   ||
-            options.LeafCellSize <= 0f              ||
-            !float.IsFinite(options.LeafCellHeight) ||
-            options.LeafCellHeight <= 0f)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), "LeafCellSize 与 LeafCellHeight 必须是有限正数");
-        }
+        const float EXTENT_Y      = WorldBounds.EXTENT + (2f * VERTICAL_PADDING);
+        const float REGION_SIZE_X = LEAF_CELL_SIZE   * FlightVolume.REGION_VOXEL_DIM;
+        const float REGION_SIZE_Y = LEAF_CELL_HEIGHT * FlightVolume.REGION_VOXEL_DIM;
+        const float REGION_SIZE_Z = LEAF_CELL_SIZE   * FlightVolume.REGION_VOXEL_DIM;
 
-        var padY            = MathF.Max(0f,                          options.VerticalPadding);
-        var clearanceRadius = MathF.Max(options.LeafCellSize * 0.5f, options.ClearanceRadius);
-        var clearanceHeight = MathF.Max(options.LeafCellHeight,      options.ClearanceHeight);
-        var boundsMin       = new Vector3(WorldBounds.MIN, WorldBounds.MIN - padY, WorldBounds.MIN);
-        var extentY         = WorldBounds.EXTENT + (2f * padY);
-        var regionSizeX     = options.LeafCellSize   * FlightVolume.REGION_VOXEL_DIM;
-        var regionSizeY     = options.LeafCellHeight * FlightVolume.REGION_VOXEL_DIM;
-        var regionSizeZ     = options.LeafCellSize   * FlightVolume.REGION_VOXEL_DIM;
-        var l0CountX        = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / regionSizeX));
-        var l0CountY        = Math.Max(1, (int)MathF.Ceiling(extentY            / regionSizeY));
-        var l0CountZ        = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / regionSizeZ));
+        var boundsMin = new Vector3(WorldBounds.MIN, WorldBounds.MIN - VERTICAL_PADDING, WorldBounds.MIN);
+        var l0CountX  = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / REGION_SIZE_X));
+        var l0CountY  = Math.Max(1, (int)MathF.Ceiling(EXTENT_Y           / REGION_SIZE_Y));
+        var l0CountZ  = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / REGION_SIZE_Z));
 
         return new
         (
             boundsMin,
-            options.LeafCellSize,
-            options.LeafCellHeight,
-            1f / options.LeafCellSize,
-            1f / options.LeafCellHeight,
-            clearanceRadius,
-            clearanceHeight,
-            regionSizeX,
-            regionSizeY,
-            regionSizeZ,
+            LEAF_CELL_SIZE,
+            LEAF_CELL_HEIGHT,
+            1f / LEAF_CELL_SIZE,
+            1f / LEAF_CELL_HEIGHT,
+            WorldCharacterPhysics.FLIGHT_CLEARANCE_RADIUS,
+            WorldCharacterPhysics.FLIGHT_CLEARANCE_HEIGHT,
+            REGION_SIZE_X,
+            REGION_SIZE_Y,
+            REGION_SIZE_Z,
             l0CountX,
             l0CountY,
             l0CountZ

@@ -173,7 +173,7 @@ public sealed class NavDataLoader
             {
                 CustomizationVersion = customization.Version
             };
-            var flightSig  = flightOptions.ComputeBuildSignature();
+            var flightSig  = FlightBuildOptions.ComputeBuildSignature();
             var flightFile = cacheStore.GetFlightCacheFile(cacheKey);
 
             var flightResult = allowCache ?
@@ -232,34 +232,11 @@ public sealed class NavDataLoader
     (
         SceneDefinition      scene,
         NavmeshCustomization customization
-    )
-    {
-        var legacy = customization.GetBuildSettings(scene);
-        return new()
+    ) =>
+        customization.CustomizeGroundOptions(scene, new()) with
         {
-            CellSize                   = legacy.CellSize,
-            CellHeight                 = legacy.CellHeight,
-            AgentMaxSlopeDeg           = legacy.AgentMaxSlopeDeg,
-            Filtering                  = legacy.Filtering,
-            RegionMinSize              = legacy.RegionMinSize,
-            RegionMergeSize            = legacy.RegionMergeSize,
-            Partitioning               = legacy.Partitioning,
-            PolyMaxEdgeLen             = legacy.PolyMaxEdgeLen,
-            PolyMaxSimplificationError = legacy.PolyMaxSimplificationError,
-            PolyMaxVerts               = legacy.PolyMaxVerts,
-            DetailSampleDist           = legacy.DetailSampleDist,
-            DetailMaxSampleError       = legacy.DetailMaxSampleError,
-            FastBuild                  = legacy.FastBuild,
-            GenerateClimbDownLinks     = legacy.GenerateEdgeClimbLinks,
-            GenerateEdgeJumpLinks      = legacy.GenerateEdgeJumpLinks,
-            ClimbDownMinHeight         = legacy.ClimbDownMinHeight,
-            ClimbDownMaxHeight         = legacy.ClimbDownMaxHeight,
-            EdgeJumpMinDrop            = legacy.EdgeJumpMinDrop,
-            EdgeJumpMaxDrop            = legacy.EdgeJumpMaxDrop,
-            GroundTolerance            = legacy.GroundTolerance,
-            CustomizationVersion       = customization.Version
+            CustomizationVersion = customization.Version
         };
-    }
 
     internal static LogicalLinkSet BuildLogicalLinks
     (

@@ -1,6 +1,6 @@
 using System.Numerics;
 using DotRecast.Recast;
-using Navex.Core.Build.Abstractions;
+using Navex.Core.World;
 
 namespace Navex.Core.Build.Ground;
 
@@ -28,14 +28,12 @@ internal static class UpwardJumpLinkGenerator
 
     public static List<UpwardJumpLink> Generate
     (
-        RcCompactHeightfield chf,
-        GroundBuildOptions   options
+        RcCompactHeightfield chf
     )
     {
         var results = new List<UpwardJumpLink>();
 
-        if (chf.spanCount               == 0 ||
-            options.MaxUpwardJumpHeight <= options.AgentMaxClimb)
+        if (chf.spanCount == 0)
         {
             return results;
         }
@@ -43,9 +41,9 @@ internal static class UpwardJumpLinkGenerator
         var cs             = chf.cs;
         var ch             = chf.ch;
         var border         = chf.borderSize;
-        var minJumpVoxels  = (int)MathF.Floor(options.AgentMaxClimb / ch) + 1;
-        var maxJumpVoxels  = (int)MathF.Floor(options.MaxUpwardJumpHeight / ch);
-        var clearanceVoxel = (int)MathF.Ceiling(options.AgentHeight       / ch);
+        var minJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.GROUND_AGENT_MAX_CLIMB / ch) + 1;
+        var maxJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.JUMP_HEIGHT           / ch);
+        var clearanceVoxel = (int)MathF.Ceiling(WorldCharacterPhysics.GROUND_AGENT_HEIGHT / ch);
 
         if (maxJumpVoxels < minJumpVoxels)
         {

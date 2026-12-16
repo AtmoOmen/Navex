@@ -263,28 +263,6 @@ internal readonly struct Localization
         korean: "경로 이동 중 캐릭터의 현재 이동 방향으로 카메라를 자동 회전합니다."
     );
 
-    public string AlignCameraHeight => Select
-    (
-        chineseSimplified: "镜头高度角",
-        english: "Camera elevation",
-        japanese: "カメラの仰角",
-        german: "Kameraneigung",
-        french: "Inclinaison de la caméra",
-        chineseTraditional: "鏡頭高度角",
-        korean: "카메라 고도각"
-    );
-
-    public string AlignCameraHeightHelp => Select
-    (
-        chineseSimplified: "数值越高越偏向俯视，数值越低越偏向平视。",
-        english: "Higher values look down more; lower values give a more level view.",
-        japanese: "値が大きいほど見下ろす角度になり、小さいほど水平に近づきます。",
-        german: "Höhere Werte blicken stärker nach unten, niedrigere Werte eher waagerecht.",
-        french: "Les valeurs élevées donnent une vue plongeante, les valeurs basses une vue plus horizontale.",
-        chineseTraditional: "數值越高越偏向俯視，數值越低越偏向平視。",
-        korean: "값이 높을수록 내려다보며, 낮을수록 수평에 가까워집니다."
-    );
-
     public string HandlePlayerStuck => Select
     (
         chineseSimplified: "处理角色卡死",
@@ -330,28 +308,6 @@ internal readonly struct Localization
         french: "Considérer le personnage comme bloqué s’il ne se déplace pas de manière significative pendant cette durée.",
         chineseTraditional: "當角色在設定時間內都未能有效移動，判定角色卡住。",
         korean: "설정한 시간 동안 캐릭터가 유의미하게 이동하지 못하면 끼임 상태로 판단합니다."
-    );
-
-    public string UnstuckCooldownSeconds => Select
-    (
-        chineseSimplified: "尝试脱困间隔（秒）",
-        english: "Recovery attempt interval (seconds)",
-        japanese: "復帰試行の間隔（秒）",
-        german: "Intervall zwischen Befreiungsversuchen (Sekunden)",
-        french: "Intervalle entre les tentatives de déblocage (secondes)",
-        chineseTraditional: "嘗試脫困間隔（秒）",
-        korean: "끼임 해제 시도 간격 (초)"
-    );
-
-    public string UnstuckCooldownSecondsHelp => Select
-    (
-        chineseSimplified: "每次尝试脱困后，都会暂停卡死检测一段时间，然后再继续检测是否卡死。",
-        english: "After each recovery attempt, pause stuck detection for this duration before checking again.",
-        japanese: "復帰を試みるたびに、設定した時間だけスタック検出を停止してから、再び検出を行います。",
-        german: "Nach jedem Befreiungsversuch die Stillstandserkennung für diese Dauer aussetzen und anschließend fortsetzen.",
-        french: "Après chaque tentative de déblocage, suspendre la détection du blocage pendant cette durée avant de la reprendre.",
-        chineseTraditional: "每次嘗試脫困後，都會暫停卡住偵測一段時間，然後再繼續偵測是否卡住。",
-        korean: "끼임 해제를 시도할 때마다 설정한 시간 동안 끼임 감지를 일시 중지한 뒤 다시 감지합니다."
     );
 
     public string CommandHelp => Select

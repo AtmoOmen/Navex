@@ -71,9 +71,7 @@ internal sealed partial class CustomizationEditorView
     private int                 sceneRevision   = -1;
     private bool                originalScene;
 
-    private          string                          search          = "";
-    private          string                          parameterSearch = "";
-    private          bool                            profile;
+    private          string                          search = "";
     private          bool                            confirmRemoval;
     private          bool                            focusSelection;
     private          int                             listRevision = -1;
@@ -247,9 +245,7 @@ internal sealed partial class CustomizationEditorView
             }
         }
 
-        var definition = layoutService.CaptureActiveScene();
-        inspector.Defaults = customizationSource.ResolveForScene(definition, new()).GetBuildSettings(definition);
-        layoutKey          = key;
+        layoutKey = key;
         return true;
     }
 
@@ -284,7 +280,6 @@ internal sealed partial class CustomizationEditorView
         focusSelection           = false;
         confirmRemoval           = false;
         search                   = "";
-        parameterSearch          = "";
         error                    = null;
         status                   = "";
         page                     = Page.Draft;
@@ -325,7 +320,7 @@ internal sealed partial class CustomizationEditorView
             return;
 
         if (mode is Operation.Build or Operation.Extract &&
-            document!.Validate(inspector.Defaults).Count > 0)
+            document!.Validate().Count > 0)
         {
             page  = Page.Preview;
             error = "请先处理草稿检查中的问题";
@@ -556,7 +551,7 @@ internal sealed partial class CustomizationEditorView
         {
             if (ImGui.Button("导出 C#"))
             {
-                if (active.Validate(inspector.Defaults).Count != 0)
+                if (active.Validate().Count != 0)
                 {
                     page  = Page.Preview;
                     error = "请先处理草稿检查中的问题";

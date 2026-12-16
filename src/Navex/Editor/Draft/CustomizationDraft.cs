@@ -7,9 +7,9 @@ public sealed class CustomizationDraft
     public string TerritoryName = "";
 
     public bool? FlyingSupportedOverride;
-
-    public DraftBuildProfileOverrides  BuildProfile  = new();
-    public DraftBuildSettingsOverrides BuildSettings = new();
+    public bool? GenerateUpwardJumpLinksOverride;
+    public bool? GenerateClimbDownLinksOverride;
+    public bool? GenerateEdgeJumpLinksOverride;
 
     public List<DraftSceneMeshRemoval>       MeshRemovals       = [];
     public List<DraftSceneInstancePatch>     InstancePatches    = [];

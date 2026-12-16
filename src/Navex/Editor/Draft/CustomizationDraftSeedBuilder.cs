@@ -1,6 +1,5 @@
 using System.Numerics;
 using Dalamud.Plugin.Services;
-using Navex.Core.Build;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Models;
 using Navex.Core.Data;
@@ -30,14 +29,23 @@ internal static class CustomizationDraftSeedBuilder
         if (flying != defaults.IsFlyingSupported(scene))
             draft.FlyingSupportedOverride = flying;
 
-        var defaultProfile = new NavmeshBuildProfile();
-        defaults.CustomizeBuildProfile(scene, defaultProfile);
-        var profile = new NavmeshBuildProfile();
-        customization.CustomizeBuildProfile(scene, profile);
-        DraftOverrides<DraftBuildProfileOverrides, NavmeshBuildProfile>.Capture(draft.BuildProfile, profile, defaultProfile);
-        var settings = defaults.GetBuildSettings(scene);
-        profile.ApplyTo(settings);
-        DraftOverrides<DraftBuildSettingsOverrides, NavmeshSettings>.Capture(draft.BuildSettings, customization.GetBuildSettings(scene), settings);
+        var defaultOptions = defaults.CustomizeGroundOptions(scene, new());
+        var options        = customization.CustomizeGroundOptions(scene, new());
+
+        if (options.GenerateUpwardJumpLinks != defaultOptions.GenerateUpwardJumpLinks)
+        {
+            draft.GenerateUpwardJumpLinksOverride = options.GenerateUpwardJumpLinks;
+        }
+
+        if (options.GenerateClimbDownLinks != defaultOptions.GenerateClimbDownLinks)
+        {
+            draft.GenerateClimbDownLinksOverride = options.GenerateClimbDownLinks;
+        }
+
+        if (options.GenerateEdgeJumpLinks != defaultOptions.GenerateEdgeJumpLinks)
+        {
+            draft.GenerateEdgeJumpLinksOverride = options.GenerateEdgeJumpLinks;
+        }
 
         var offMeshBuilder = new OffMeshConnectionBuilder();
         customization.CustomizeOffMeshConnections(offMeshBuilder);

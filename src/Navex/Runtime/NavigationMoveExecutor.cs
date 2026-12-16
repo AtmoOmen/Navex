@@ -28,8 +28,6 @@ public sealed class NavigationMoveExecutor
 {
     private const float DEFAULT_STEP_TOLERANCE = 0.25f;
 
-    private const float STUCK_CHECK_SECONDS = 2.5f;
-
     private const float STUCK_MIN_MOVEMENT_SQ = 0.25f * 0.25f;
 
     private const float JUMP_COOLDOWN_SECONDS = 0.55f;
@@ -477,6 +475,11 @@ public sealed class NavigationMoveExecutor
         Vector3 playerPos
     )
     {
+        if (!configStore.Current.HandlePlayerStuck)
+        {
+            return;
+        }
+
         if (Vector3.DistanceSquared(playerPos, lastProgressPosition) >= STUCK_MIN_MOVEMENT_SQ)
         {
             lastProgressPosition  = playerPos;
@@ -484,8 +487,10 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
-        if ((DateTime.UtcNow - lastProgressTimestamp).TotalSeconds < STUCK_CHECK_SECONDS ||
-            pendingPlanTask                                        != null               ||
+        var stuckSeconds = MathF.Max(0.5f, configStore.Current.UnstuckDetectionSeconds);
+
+        if ((DateTime.UtcNow - lastProgressTimestamp).TotalSeconds < stuckSeconds ||
+            pendingPlanTask                                        != null        ||
             activePath                                             == null)
         {
             return;

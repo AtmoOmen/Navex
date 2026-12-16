@@ -54,7 +54,7 @@ public sealed class NavmeshBuildAndSerializationTests
 
             flightStream.Position = 0;
             using var flightReader   = new BinaryReader(flightStream, Encoding.UTF8, true);
-            var       restoredFlight = flightCodec.TryRead(flightReader, flightOptions.CustomizationVersion, flightOptions.ComputeBuildSignature());
+            var       restoredFlight = flightCodec.TryRead(flightReader, flightOptions.CustomizationVersion, FlightBuildOptions.ComputeBuildSignature());
 
             Assert.NotNull(restoredFlight);
             Assert.Equal(flightData.Metadata.BuildSignature, restoredFlight.Data.Metadata.BuildSignature);

@@ -12,15 +12,15 @@ public static class WorldCharacterPhysics
 
     public const float JUMP_HEIGHT = 1.8f;
 
-    public const float MIN_PASSAGE_WIDTH = 1f;
+    public const float GROUND_AGENT_RADIUS = 0.2f;
 
-    public const float MIN_CLEARANCE_HEIGHT = 1.8f;
+    public const float GROUND_AGENT_HEIGHT = 1.6f;
 
-    public const float DEFAULT_AGENT_RADIUS = 0.2f;
+    public const float GROUND_AGENT_MAX_CLIMB = 0.5f;
 
-    public const float DEFAULT_AGENT_HEIGHT = 1.6f;
+    public const float GROUND_AGENT_MAX_SLOPE_DEG = 60f;
 
-    public const float DEFAULT_AGENT_MAX_CLIMB = 0.5f;
+    public const float FLIGHT_CLEARANCE_RADIUS = 0.45f;
 
-    public const float DEFAULT_AGENT_MAX_SLOPE_DEG = 60f;
+    public const float FLIGHT_CLEARANCE_HEIGHT = 1.55f;
 }

@@ -1,11 +1,10 @@
 using System.Numerics;
-using DotRecast.Detour;
-using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
 using Navex.Customization.Extensions;
 using Navex.Game.Scene;
 using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Models;
@@ -19,12 +18,15 @@ internal class Z1252蜃景幻界新月岛南征之章 : NavmeshCustomization
 {
     public override int Version => 3;
 
-    public override void CustomizeBuildSettings
+    public override GroundBuildOptions CustomizeGroundOptions
     (
-        SceneDefinition definition,
-        NavmeshSettings settings
+        SceneDefinition    definition,
+        GroundBuildOptions options
     ) =>
-        settings.GenerateEdgeJumpLinks = false;
+        options with
+        {
+            GenerateEdgeJumpLinks = false
+        };
 
     public override void CustomizeScene
     (

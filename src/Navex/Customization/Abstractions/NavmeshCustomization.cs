@@ -2,6 +2,7 @@ using System.Numerics;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Ground.Models;
 using Navex.Core.Extensions;
@@ -17,16 +18,6 @@ public class NavmeshCustomization
 
     public virtual int Version => 0;
 
-    public virtual NavmeshSettings GetBuildSettings
-    (
-        SceneDefinition definition
-    )
-    {
-        var settings = new NavmeshSettings();
-        ApplyBuildSettings(definition, settings);
-        return settings;
-    }
-
     // 野外、无人岛、云冠群岛
     public virtual bool IsFlyingSupported
     (
@@ -34,25 +25,16 @@ public class NavmeshCustomization
     ) =>
         definition.TerritoryIntendedUse is 1 or 49 or 47;
 
+    public virtual GroundBuildOptions CustomizeGroundOptions
+    (
+        SceneDefinition    definition,
+        GroundBuildOptions options
+    ) =>
+        options;
+
     public virtual void CustomizeScene
     (
         SceneExtractor scene
-    )
-    {
-    }
-
-    public virtual void CustomizeBuildProfile
-    (
-        SceneDefinition     definition,
-        NavmeshBuildProfile profile
-    )
-    {
-    }
-
-    public virtual void CustomizeBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
     )
     {
     }
@@ -105,18 +87,6 @@ public class NavmeshCustomization
         NavmeshLinkTraversalProfile? traversalProfile = null
     ) =>
         LinkPoints(meshData, startPos, endPos, NavmeshArea.ClientPath, NavmeshPolyFlags.ClientPath, NavmeshOffMeshKind.ClientPath, bidirectional, traversalProfile);
-
-    protected internal virtual void ApplyBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
-    )
-    {
-        var profile = new NavmeshBuildProfile();
-        CustomizeBuildProfile(definition, profile);
-        profile.ApplyTo(settings);
-        CustomizeBuildSettings(definition, settings);
-    }
 
     #endregion
 

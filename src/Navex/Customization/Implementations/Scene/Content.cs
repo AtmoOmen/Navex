@@ -1,4 +1,4 @@
-using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
 using Navex.Customization.Abstractions;
 using Navex.Game.Scene;
 
@@ -12,10 +12,13 @@ public class Content : SceneNavmeshCustomization
     ) =>
         definition.TerritoryContentFinderConditionID > 0;
 
-    public override void CustomizeBuildSettings
+    public override GroundBuildOptions CustomizeGroundOptions
     (
-        SceneDefinition definition,
-        NavmeshSettings settings
+        SceneDefinition    definition,
+        GroundBuildOptions options
     ) =>
-        settings.GenerateEdgeJumpLinks = true;
+        options with
+        {
+            GenerateEdgeJumpLinks = true
+        };
 }

@@ -1,11 +1,8 @@
 using System.Numerics;
-using DotRecast.Detour;
-using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
 using Navex.Customization.Extensions;
 using Navex.Game.Scene;
-using Navex.Core.Build;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Models;
@@ -18,17 +15,6 @@ namespace Navex.Customization.Implementations.Territory.Overworld;
 internal class Z0139拉诺西亚高地 : NavmeshCustomization
 {
     public override int Version => 4;
-
-    public override void CustomizeBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
-    )
-    {
-        settings.Filtering       = NavmeshFilter.LowHangingObstacles | NavmeshFilter.LedgeSpans | NavmeshFilter.WalkableLowHeightSpans;
-        settings.RegionMinSize   = 4f;
-        settings.RegionMergeSize = 40f;
-    }
 
     public override void CustomizeScene
     (

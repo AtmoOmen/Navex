@@ -19,7 +19,7 @@ public sealed class FlightNavBuilder : IFlightBuilder
         ArgumentNullException.ThrowIfNull(options);
 
         progress?.Report(0d);
-        var volume = FlightVoxelizer.Build(scene, options, progress, cancel);
+        var volume = FlightVoxelizer.Build(scene, progress, cancel);
         var graph  = FlightGraphBuilder.Build(volume, progress, cancel);
 
         var metadata = new NavDataMetadata
@@ -27,7 +27,7 @@ public sealed class FlightNavBuilder : IFlightBuilder
             cacheKey,
             FlightNavCodec.FORMAT_VERSION,
             options.CustomizationVersion,
-            options.ComputeBuildSignature()
+            FlightBuildOptions.ComputeBuildSignature()
         );
 
         return new(metadata, volume, graph);

@@ -1,4 +1,5 @@
 using Navex.Core.Build;
+using Navex.Core.Build.Abstractions;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
 using Navex.Game.Scene;
@@ -28,17 +29,20 @@ internal sealed class CompositeNavmeshCustomization
         }
     }
 
-    public override NavmeshSettings GetBuildSettings
+    public override GroundBuildOptions CustomizeGroundOptions
     (
-        SceneDefinition definition
+        SceneDefinition    definition,
+        GroundBuildOptions options
     )
     {
-        var settings = new NavmeshSettings();
+        var current = options;
 
         foreach (var customization in customizations)
-            customization.ApplyBuildSettings(definition, settings);
+        {
+            current = customization.CustomizeGroundOptions(definition, current);
+        }
 
-        return settings;
+        return current;
     }
 
     public override bool IsFlyingSupported
@@ -61,26 +65,6 @@ internal sealed class CompositeNavmeshCustomization
     {
         foreach (var customization in customizations)
             customization.CustomizeScene(scene);
-    }
-
-    public override void CustomizeBuildProfile
-    (
-        SceneDefinition     definition,
-        NavmeshBuildProfile profile
-    )
-    {
-        foreach (var customization in customizations)
-            customization.CustomizeBuildProfile(definition, profile);
-    }
-
-    public override void CustomizeBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
-    )
-    {
-        foreach (var customization in customizations)
-            customization.CustomizeBuildSettings(definition, settings);
     }
 
     public override void CustomizeOffMeshConnections

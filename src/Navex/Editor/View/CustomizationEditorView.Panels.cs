@@ -74,7 +74,7 @@ internal sealed partial class CustomizationEditorView
             Start(Operation.Build);
         ImGui.EndDisabled();
         ImGui.SameLine();
-        var issues = active.Validate(inspector.Defaults);
+        var issues = active.Validate();
         if (issues.Count != 0)
             ImGui.TextColored(Warning, $"{issues.Count} 项待处理");
         else if (preview == null)
@@ -416,7 +416,7 @@ internal sealed partial class CustomizationEditorView
         ImGui.EndChild();
     }
 
-    private void DrawSettings(DraftDocument active)
+    private static void DrawSettings(DraftDocument active)
     {
         var draft  = active.Draft;
         var flying = draft.FlyingSupportedOverride;
@@ -448,40 +448,69 @@ internal sealed partial class CustomizationEditorView
             draft.FlyingSupportedOverride = flying;
         }
 
-        if (ImGui.RadioButton("基础配置档", profile))
-            profile = true;
-        ImGui.SameLine();
-        if (ImGui.RadioButton("最终构建参数", !profile))
-            profile = false;
-        ImGui.TextWrapped("勾选字段以覆盖继承值。最终构建参数优先于基础配置档。悬停名称可查看代码字段。");
-        ImGui.InputText("筛选参数", ref parameterSearch);
-        ImGui.SameLine();
+        DrawNullableBoolOverride(active, "自动向上跳跃连接", ref draft.GenerateUpwardJumpLinksOverride);
+        DrawNullableBoolOverride(active, "自动向下攀爬连接", ref draft.GenerateClimbDownLinksOverride);
+        DrawNullableBoolOverride(active, "自动边缘跳跃连接", ref draft.GenerateEdgeJumpLinksOverride);
 
         if (ImGui.SmallButton("重置本组"))
         {
             active.Edit();
-            if (profile)
-                draft.BuildProfile = new();
-            else
-                draft.BuildSettings = new();
+            draft.FlyingSupportedOverride         = null;
+            draft.GenerateUpwardJumpLinksOverride = null;
+            draft.GenerateClimbDownLinksOverride  = null;
+            draft.GenerateEdgeJumpLinksOverride   = null;
+        }
+    }
+
+    private static void DrawNullableBoolOverride
+    (
+        DraftDocument active,
+        string        label,
+        ref bool?     field
+    )
+    {
+        var current = field;
+
+        if (ImGui.BeginCombo
+            (
+                label,
+                current switch
+                {
+                    null  => "区域默认",
+                    true  => "启用",
+                    false => "禁用"
+                }
+            ))
+        {
+            if (ImGui.Selectable("区域默认", current == null))
+            {
+                current = null;
+            }
+
+            if (ImGui.Selectable("启用", current == true))
+            {
+                current = true;
+            }
+
+            if (ImGui.Selectable("禁用", current == false))
+            {
+                current = false;
+            }
+
+            ImGui.EndCombo();
         }
 
-        ImGui.Separator();
-        inspector.Draw
-        (
-            active,
-            profile ?
-                draft.BuildProfile :
-                draft.BuildSettings,
-            world,
-            parameterSearch
-        );
+        if (current != field)
+        {
+            active.Edit();
+            field = current;
+        }
     }
 
     private void DrawPreview(DraftDocument active)
     {
         ImGui.TextColored(Accent, "草稿检查");
-        var issues = active.Validate(inspector.Defaults);
+        var issues = active.Validate();
         if (issues.Count == 0)
             ImGui.TextDisabled("基础参数检查通过。构建时还会核对场景中的网格和索引。");
         foreach (var issue in issues)

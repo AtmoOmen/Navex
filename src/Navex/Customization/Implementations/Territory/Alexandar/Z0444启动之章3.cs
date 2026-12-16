@@ -1,12 +1,9 @@
-using DotRecast.Detour;
-using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
 using Navex.Customization.Extensions;
 using Navex.Game.Scene;
 using Navex.Core.Build;
 using Navex.Core.Build.Enums;
-using Navex.Core.Build.Ground;
 using Navex.Core.Build.Ground.Enums;
 using AABB = Navex.Core.Geometry.AABB;
 
@@ -16,18 +13,6 @@ namespace Navex.Customization.Implementations.Territory.Alexandar;
 internal class Z0444启动之章3 : NavmeshCustomization
 {
     public override int Version => 4;
-
-    public override void CustomizeBuildSettings
-    (
-        SceneDefinition definition,
-        NavmeshSettings settings
-    )
-    {
-        settings.CellSize    = 0.25f;
-        settings.CellHeight  = 0.125f;
-        settings.AgentHeight = 1.5f;
-        settings.AgentRadius = 0.5f;
-    }
 
     public override void CustomizeScene
     (
