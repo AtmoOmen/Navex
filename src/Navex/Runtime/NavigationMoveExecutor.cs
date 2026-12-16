@@ -3,7 +3,6 @@ using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
-using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
@@ -22,7 +21,6 @@ public sealed class NavigationMoveExecutor
     NavigationPlanStore planStore,
     GameWorldState      worldState,
     GameControlService  gameControl,
-    CameraAlignmentHook camera,
     MovementInputHook   movement,
     ICondition          condition,
     IPluginLog          log
@@ -57,8 +55,6 @@ public sealed class NavigationMoveExecutor
     private const float LAND_GROUND_WALK_MAX_DIST_SQ = 6f * 6f;
 
     private const float LAND_GROUND_WALK_MAX_DY = 2.5f;
-
-    private const float CAMERA_MIN_HORIZ_DIST_SQ = 0.5f * 0.5f;
 
     private NavigationPath? activePath;
 
@@ -626,8 +622,6 @@ public sealed class NavigationMoveExecutor
         movement.AllowVerticalControl = verticalControl;
         movement.Precision            = MIN_FINAL_TOLERANCE;
 
-        UpdateCameraAlignment(currentPos, target, verticalControl);
-
         if (step.Action == NavigationActionKind.Jump)
         {
             TryExecuteStepJump(step, currentPos);
@@ -743,7 +737,6 @@ public sealed class NavigationMoveExecutor
         movement.AllowVerticalControl = false;
         movement.Precision            = MIN_FINAL_TOLERANCE;
 
-        UpdateCameraAlignment(currentPos, target, false);
         gameControl.ResetAFKTime();
         return false;
     }
@@ -786,35 +779,6 @@ public sealed class NavigationMoveExecutor
         }
 
         return target;
-    }
-
-    private void UpdateCameraAlignment
-    (
-        Vector3 currentPos,
-        Vector3 target,
-        bool    verticalControl
-    )
-    {
-        if (!configStore.Current.AlignCameraToMovement)
-        {
-            camera.Enabled = false;
-            return;
-        }
-
-        var delta   = target              - currentPos;
-        var horizSq = (delta.X * delta.X) + (delta.Z * delta.Z);
-        camera.Enabled       = true;
-        camera.AlignAltitude = verticalControl;
-
-        if (horizSq >= CAMERA_MIN_HORIZ_DIST_SQ)
-        {
-            camera.DesiredAzimuth = Angle.FromDirectionXZ(delta) + 180.Degrees();
-        }
-
-        if (verticalControl)
-        {
-            camera.DesiredAltitude = -Angle.FromDirection(new(delta.Y, MathF.Sqrt(horizSq)));
-        }
     }
 
     private void TryExecuteStepJump
@@ -1000,9 +964,6 @@ public sealed class NavigationMoveExecutor
         cts?.Dispose();
     }
 
-    private void ResetHooks()
-    {
+    private void ResetHooks() =>
         movement.Enabled = false;
-        camera.Enabled   = false;
-    }
 }

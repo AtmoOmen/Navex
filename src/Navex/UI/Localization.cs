@@ -63,15 +63,15 @@ internal readonly struct Localization
         korean: "탐색 및 표시"
     );
 
-    public string MovementAndCamera => Select
+    public string Movement => Select
     (
-        chineseSimplified: "移动与镜头",
-        english: "Movement and camera",
-        japanese: "移動とカメラ",
-        german: "Bewegung und Kamera",
-        french: "Déplacement et caméra",
-        chineseTraditional: "移動與鏡頭",
-        korean: "이동 및 카메라"
+        chineseSimplified: "移动",
+        english: "Movement",
+        japanese: "移動",
+        german: "Bewegung",
+        french: "Déplacement",
+        chineseTraditional: "移動",
+        korean: "이동"
     );
 
     public string StuckHandling => Select
@@ -239,28 +239,6 @@ internal readonly struct Localization
         french: "Lorsque la distance à la cible est inférieure à cette valeur, considérer la destination atteinte et terminer la navigation.",
         chineseTraditional: "當距離目標點不足該設定值時，視為已經到達目的地並結束尋路。",
         korean: "목표 지점까지의 거리가 설정값보다 작아지면 목적지에 도착한 것으로 간주하고 경로 이동을 종료합니다."
-    );
-
-    public string AlignCameraToMovement => Select
-    (
-        chineseSimplified: "镜头跟随寻路移动方向",
-        english: "Face the camera in the navigation movement direction",
-        japanese: "ナビゲーション中の移動方向にカメラを向ける",
-        german: "Kamera während der Navigation in Bewegungsrichtung ausrichten",
-        french: "Orienter la caméra dans le sens du déplacement pendant la navigation",
-        chineseTraditional: "鏡頭跟隨尋路移動方向",
-        korean: "경로 이동 방향으로 카메라 회전"
-    );
-
-    public string AlignCameraToMovementHelp => Select
-    (
-        chineseSimplified: "寻路时，自动将镜头转向角色当前的移动方向。",
-        english: "During navigation, automatically turn the camera toward the character’s current movement direction.",
-        japanese: "ナビゲーション中、キャラクターの現在の移動方向にカメラを自動で向けます。",
-        german: "Während der Navigation die Kamera automatisch in die aktuelle Bewegungsrichtung des Charakters drehen.",
-        french: "Pendant la navigation, orienter automatiquement la caméra dans le sens du déplacement actuel du personnage.",
-        chineseTraditional: "尋路時，自動將鏡頭轉向角色目前的移動方向。",
-        korean: "경로 이동 중 캐릭터의 현재 이동 방향으로 카메라를 자동 회전합니다."
     );
 
     public string HandlePlayerStuck => Select

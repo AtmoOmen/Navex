@@ -51,7 +51,6 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<GameWorldState>();
             services.AddSingleton<GameLayoutService>();
             services.AddSingleton<GameControlService>();
-            services.AddSingleton<CameraAlignmentHook>();
             services.AddSingleton<MovementInputHook>();
 
             services.AddSingleton

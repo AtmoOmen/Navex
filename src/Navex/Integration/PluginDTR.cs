@@ -55,7 +55,7 @@ internal sealed class PluginDTR
         else if (dataLoader.IsGroundReady)
         {
             meshStatus = flightProgress >= 0f ?
-                             $"{text.Ready} (F {flightProgress * 100f:f0}%)" :
+                             $"{text.Ready}（F {flightProgress * 100f:f0}%）" :
                              text.Ready;
         }
         else

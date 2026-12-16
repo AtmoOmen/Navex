@@ -15,8 +15,6 @@ public sealed class PluginConfig : IPluginConfiguration
 
     public bool EnableDTR { get; set; } = true;
 
-    public bool AlignCameraToMovement { get; set; }
-
     public bool ShowWaypoints { get; set; } = true;
 
     public bool RenderWhenGameUIHidden { get; set; }

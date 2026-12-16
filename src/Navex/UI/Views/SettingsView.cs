@@ -29,7 +29,7 @@ internal sealed class SettingsView
 
         ImGui.Spacing();
         DrawSection(text.NavigationAndDisplay, DrawNavigationAndDisplaySection);
-        DrawSection(text.MovementAndCamera,    DrawMovementAndCameraSection);
+        DrawSection(text.Movement,             DrawMovementSection);
     }
 
     private void DrawNavigationAndDisplaySection()
@@ -44,7 +44,7 @@ internal sealed class SettingsView
         DrawCheckbox(text.EnableDTR,              config.EnableDTR,              value => config.EnableDTR = value, text.EnableDTRHelp);
     }
 
-    private void DrawMovementAndCameraSection()
+    private void DrawMovementSection()
     {
         var config = configStore.Current;
         var text   = new Localization(config.UILanguage);
@@ -53,14 +53,6 @@ internal sealed class SettingsView
         DrawSliderFloat(text.PathTolerance, config.PathTolerance, value => config.PathTolerance = value, 0.01f, 1f, "%.2f", text.PathToleranceHelp);
 
         ImGui.Spacing();
-        DrawCheckbox
-        (
-            text.AlignCameraToMovement,
-            config.AlignCameraToMovement,
-            value => config.AlignCameraToMovement = value,
-            text.AlignCameraToMovementHelp
-        );
-
         DrawCheckbox
         (
             text.HandlePlayerStuck,
