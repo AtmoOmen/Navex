@@ -28,4 +28,7 @@ public struct CameraEx
 
     [FieldOffset(0x15C)]
     public float DirVMax;
+
+    [FieldOffset(0x180)]
+    public int Mode;
 }

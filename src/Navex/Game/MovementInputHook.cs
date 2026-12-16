@@ -4,6 +4,7 @@ using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility.Signatures;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 
@@ -12,6 +13,10 @@ namespace Navex.Game;
 public sealed unsafe class MovementInputHook : IDisposable
 {
     private const float FULL_TURN_INPUT_ANGLE = MathF.PI / 4;
+
+    private const int IS_CAMERA_ORIENTATION_ACTIVE_OFFSET = 0x3F;
+
+    private const int TARGET_SYSTEM_LOCK_FLAGS_OFFSET = 0x134;
 
     private delegate bool RMIWalkIsInputEnabled
     (
@@ -35,8 +40,10 @@ public sealed unsafe class MovementInputHook : IDisposable
         PlayerMoveControllerFlyInput* result
     );
 
-    private readonly IGameConfig  gameConfig;
-    private readonly IObjectTable objectTable;
+    private readonly IGameConfig        gameConfig;
+    private readonly IObjectTable       objectTable;
+    private readonly GameWorldState     worldState;
+    private readonly GameControlService gameControl;
 
     [Signature("E8 ?? ?? ?? ?? 84 C0 75 10 38 43 3C")]
     private readonly RMIWalkIsInputEnabled rmiWalkIsInputEnabled1 = null!;
@@ -57,6 +64,11 @@ public sealed unsafe class MovementInputHook : IDisposable
         get => rmiWalkHook.IsEnabled;
         set
         {
+            if (value == rmiWalkHook.IsEnabled)
+            {
+                return;
+            }
+
             if (value)
             {
                 rmiWalkHook.Enable();
@@ -64,7 +76,8 @@ public sealed unsafe class MovementInputHook : IDisposable
             }
             else
             {
-                UserInput = false;
+                UserInput          = false;
+                NativeInputAllowed = true;
                 rmiWalkHook.Disable();
                 rmiFlyHook.Disable();
             }
@@ -79,16 +92,21 @@ public sealed unsafe class MovementInputHook : IDisposable
     public float   Precision            { get; set; } = 0.01f;
     public float   FacingPrecisionRad   { get; set; } = 1.Degrees().Rad;
     public bool    UserInput            { get; private set; }
+    public bool    NativeInputAllowed   { get; private set; } = true;
 
     public MovementInputHook
     (
         IGameInteropProvider gameInteropProvider,
         IGameConfig          gameConfig,
-        IObjectTable         objectTable
+        IObjectTable         objectTable,
+        GameWorldState       worldState,
+        GameControlService   gameControl
     )
     {
         this.gameConfig  = gameConfig;
         this.objectTable = objectTable;
+        this.worldState  = worldState;
+        this.gameControl = gameControl;
 
         gameInteropProvider.InitializeFromAttributes(this);
         this.gameConfig.UiControlChanged += OnConfigChanged;
@@ -118,23 +136,27 @@ public sealed unsafe class MovementInputHook : IDisposable
         var movementAllowed = bAdditiveUnk == 0            &&
                               rmiWalkIsInputEnabled1(self) &&
                               rmiWalkIsInputEnabled2(self);
-        UserInput = *sumLeft    != 0 ||
-                    *sumForward != 0;
+        NativeInputAllowed = movementAllowed;
 
-        if (movementAllowed &&
-            (IgnoreUserInput ||
-             (*sumLeft    == 0 &&
-              *sumForward == 0)) &&
-            DirectionToDestination() is { } relDir)
+        var autoControl = gameControl.IsAutoControlActive();
+        UserInput = !autoControl &&
+                    (*sumLeft     != 0f ||
+                     *sumForward  != 0f ||
+                     *sumTurnLeft != 0f);
+
+        if (movementAllowed                 &&
+            (IgnoreUserInput || !UserInput) &&
+            DirectionToDestination(self) is { } relDir)
         {
             var dir = relDir.ToDirection();
-            *sumLeft    = dir.X;
-            *sumForward = dir.Y;
+            *sumLeft              = dir.X;
+            *sumForward           = dir.Y;
+            *haveBackwardOrStrafe = 0;
         }
 
         if (movementAllowed &&
             (IgnoreUserInput ||
-             *sumTurnLeft == 0) &&
+             *sumTurnLeft == 0f) &&
             ResolveFacingTurnInput() is { } turnInput)
         {
             *sumTurnLeft = turnInput;
@@ -148,28 +170,37 @@ public sealed unsafe class MovementInputHook : IDisposable
     )
     {
         rmiFlyHook.Original(self, result);
-        UserInput = result->Forward != 0 ||
-                    result->Left    != 0 ||
-                    result->Up      != 0;
 
-        if ((IgnoreUserInput ||
-             (result->Forward == 0 &&
-              result->Left    == 0 &&
-              result->Up      == 0)) &&
+        var movementAllowed = gameControl.CanPlayerMove();
+        NativeInputAllowed = movementAllowed;
+
+        var autoControl = gameControl.IsAutoControlActive();
+        UserInput = !autoControl &&
+                    (result->Forward != 0f ||
+                     result->Left    != 0f ||
+                     result->Up      != 0f ||
+                     result->Turn    != 0f);
+
+        if (movementAllowed                 &&
+            (IgnoreUserInput || !UserInput) &&
             TryComputeFlightDirection(out var localDir))
         {
             WriteFlightInput(result, localDir);
         }
 
-        if ((IgnoreUserInput ||
-             result->Turn == 0) &&
+        if (movementAllowed &&
+            (IgnoreUserInput ||
+             result->Turn == 0f) &&
             ResolveFacingTurnInput() is { } turnInput)
         {
             result->Turn = turnInput;
         }
     }
 
-    private Angle? DirectionToDestination()
+    private Angle? DirectionToDestination
+    (
+        void* walkController
+    )
     {
         var player = objectTable.LocalPlayer;
 
@@ -178,18 +209,87 @@ public sealed unsafe class MovementInputHook : IDisposable
             return null;
         }
 
-        var dist = DesiredPosition - player.Position;
+        var currentPos = worldState.ReferencePosition;
+        var dx         = DesiredPosition.X - currentPos.X;
+        var dz         = DesiredPosition.Z - currentPos.Z;
 
-        if (dist.LengthSquared() <= Precision * Precision)
+        if ((dx * dx) + (dz * dz) <= Precision * Precision)
         {
             return null;
         }
 
-        var dirH = Angle.FromDirectionXZ(dist);
-        var refDir = legacyMode ?
-                         ((CameraEx*)CameraManager.Instance()->GetActiveCamera())->DirH.Radians() + 180.Degrees() :
-                         player.Rotation.Radians();
+        var dirH   = Angle.FromDirectionXZ(new(dx, 0f, dz));
+        var refDir = ResolveWalkReferenceDirection(walkController, currentPos, player.Rotation);
         return dirH - refDir;
+    }
+
+    private Angle ResolveWalkReferenceDirection
+    (
+        void*   walkController,
+        Vector3 currentPos,
+        float   playerRotation
+    )
+    {
+        if (TryGetLockedTargetPosition(out var lockedTargetPos))
+        {
+            return Angle.FromDirectionXZ(lockedTargetPos - currentPos);
+        }
+
+        var cameraManager = CameraManager.Instance();
+        var activeCamera = cameraManager != null ?
+                               (CameraEx*)cameraManager->GetActiveCamera() :
+                               null;
+
+        var isCameraOrientationActive = *(byte*)((nint)walkController + IS_CAMERA_ORIENTATION_ACTIVE_OFFSET) != 0;
+
+        if (activeCamera != null &&
+            (isCameraOrientationActive ||
+             (legacyMode &&
+              activeCamera->Mode != 0)))
+        {
+            return activeCamera->DirH.Radians() + 180.Degrees();
+        }
+
+        return playerRotation.Radians();
+    }
+
+    private static bool TryGetLockedTargetPosition
+    (
+        out Vector3 targetPosition
+    )
+    {
+        targetPosition = default;
+
+        var targetSystem = TargetSystem.Instance();
+
+        if (targetSystem == null)
+        {
+            return false;
+        }
+
+        var         lockFlags = *(byte*)((nint)targetSystem + TARGET_SYSTEM_LOCK_FLAGS_OFFSET);
+        GameObject* lockedObj = null;
+
+        if (targetSystem->SoftTarget != null)
+        {
+            if ((lockFlags & 0x80) != 0)
+            {
+                lockedObj = targetSystem->SoftTarget;
+            }
+        }
+        else if (targetSystem->Target != null &&
+                 (lockFlags & 0x40)   != 0)
+        {
+            lockedObj = targetSystem->Target;
+        }
+
+        if (lockedObj == null)
+        {
+            return false;
+        }
+
+        targetPosition = lockedObj->Position;
+        return true;
     }
 
     private bool TryComputeFlightDirection
@@ -206,7 +306,7 @@ public sealed unsafe class MovementInputHook : IDisposable
             return false;
         }
 
-        var dist = DesiredPosition - player.Position;
+        var dist = DesiredPosition - worldState.ReferencePosition;
 
         if (!AllowVerticalControl)
         {
@@ -247,12 +347,12 @@ public sealed unsafe class MovementInputHook : IDisposable
 
         if (horizSq < 1e-8f)
         {
-            result->Forward       = 0f;
-            result->Left          = 0f;
-            result->PitchOverride = 0f;
-            result->Up = localDir.Y >= 0f ?
-                             1f :
-                             -1f;
+            result->Forward = 1f;
+            result->Left    = 0f;
+            result->Up      = 0f;
+            result->PitchOverride = localDir.Y >= 0f ?
+                                        -(MathF.PI * 0.5f) :
+                                        MathF.PI * 0.5f;
             return;
         }
 

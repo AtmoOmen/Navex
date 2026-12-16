@@ -41,6 +41,7 @@ public sealed unsafe class CameraAlignmentHook : IDisposable
     }
 
     public bool  IgnoreUserInput { get; set; }
+    public bool  AlignAltitude   { get; set; }
     public Angle DesiredAzimuth  { get; set; }
     public Angle DesiredAltitude { get; set; }
     public Angle SpeedH          { get; set; } = 360.Degrees();
@@ -78,35 +79,60 @@ public sealed unsafe class CameraAlignmentHook : IDisposable
     {
         rmiCameraHook.Original(self, inputMode, speedH, speedV);
 
-        if (IgnoreUserInput ||
-            inputMode == 0)
+        if (!IgnoreUserInput &&
+            inputMode != 0)
         {
-            var dt = Framework.Instance()->FrameDeltaTime;
-            if (dt <= 0)
-                return;
-
-            var deltaH = (DesiredAzimuth  - self->DirH.Radians()).Normalized();
-            var deltaV = (DesiredAltitude - self->DirV.Radians()).Normalized();
-            var maxH   = SpeedH.Rad * dt;
-            var maxV   = SpeedV.Rad * dt;
-
-            if (!EnableSmoothing ||
-                (SmoothTimeH <= 0 &&
-                 SmoothTimeV <= 0))
-            {
-                self->InputDeltaH = Math.Clamp(deltaH.Rad, -maxH, maxH);
-                self->InputDeltaV = Math.Clamp(deltaV.Rad, -maxV, maxV);
-                return;
-            }
-
-            var desiredH = self->DirH + deltaH.Rad;
-            var desiredV = Math.Clamp(self->DirV + deltaV.Rad, self->DirVMin, self->DirVMax);
-            var newH     = SmoothDamp(self->DirH, desiredH, ref velocityH, SmoothTimeH, SpeedH.Rad, dt);
-            var newV     = SmoothDamp(self->DirV, desiredV, ref velocityV, SmoothTimeV, SpeedV.Rad, dt);
-
-            self->InputDeltaH = Math.Clamp(newH - self->DirH, -maxH, maxH);
-            self->InputDeltaV = Math.Clamp(newV - self->DirV, -maxV, maxV);
+            ResetSmoothing();
+            return;
         }
+
+        var dt = Framework.Instance()->FrameDeltaTime;
+
+        if (dt <= 0)
+        {
+            return;
+        }
+
+        var deltaH = (DesiredAzimuth - self->DirH.Radians()).Normalized();
+        var maxH   = SpeedH.Rad * dt;
+
+        if (!EnableSmoothing ||
+            SmoothTimeH <= 0)
+        {
+            self->InputDeltaH = Math.Clamp(deltaH.Rad, -maxH, maxH);
+        }
+        else
+        {
+            var desiredH = self->DirH + deltaH.Rad;
+            var newH     = SmoothDamp(self->DirH, desiredH, ref velocityH, SmoothTimeH, SpeedH.Rad, dt);
+            self->InputDeltaH = Math.Clamp(newH - self->DirH, -maxH, maxH);
+        }
+
+        if (!AlignAltitude)
+        {
+            velocityV = 0;
+            return;
+        }
+
+        var   deltaV = (DesiredAltitude - self->DirV.Radians()).Normalized();
+        var   maxV   = SpeedV.Rad * dt;
+        float inputDeltaV;
+
+        if (!EnableSmoothing ||
+            SmoothTimeV <= 0)
+        {
+            inputDeltaV = Math.Clamp(deltaV.Rad, -maxV, maxV);
+        }
+        else
+        {
+            var desiredV = Math.Clamp(self->DirV + deltaV.Rad, self->DirVMin, self->DirVMax);
+            var newV     = SmoothDamp(self->DirV, desiredV, ref velocityV, SmoothTimeV, SpeedV.Rad, dt);
+            inputDeltaV = Math.Clamp(newV - self->DirV, -maxV, maxV);
+        }
+
+        self->InputDeltaV = self->Mode == 0 ?
+                                -inputDeltaV :
+                                inputDeltaV;
     }
 
     private static float SmoothDamp
