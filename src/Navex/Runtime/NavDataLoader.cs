@@ -34,11 +34,18 @@ public sealed class NavDataLoader
 
     private float flightProgress = -1f;
 
+    private bool isFlightSupported;
+
     public float GroundLoadProgress =>
         Volatile.Read(ref groundProgress);
 
     public float FlightLoadProgress =>
         Volatile.Read(ref flightProgress);
+
+    public bool IsReady =>
+        IsGroundReady &&
+        (!Volatile.Read(ref isFlightSupported) ||
+         IsFlightReady);
 
     public bool IsGroundReady =>
         dataStore.Current?.HasGround == true;
@@ -157,12 +164,15 @@ public sealed class NavDataLoader
                                throw new InvalidOperationException("地面缓存写入后读取失败");
             }
 
+            var flightSupported = customization.IsFlyingSupported(scene);
+
             cancel.ThrowIfCancellationRequested();
+            Volatile.Write(ref isFlightSupported, flightSupported);
             dataStore.PublishGround(cacheKey, groundResult.Data, links);
             Volatile.Write(ref groundProgress, -1f);
             log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
 
-            if (!customization.IsFlyingSupported(scene))
+            if (!flightSupported)
             {
                 log.Debug($"[NavDataLoader] 当前区域不支持飞行，跳过飞行导航构建: {cacheKey}, IntendedUse={scene.TerritoryIntendedUse}");
                 return;
@@ -301,7 +311,8 @@ public sealed class NavDataLoader
         previous?.Dispose();
         navigationService.CancelAll();
         dataStore.Clear();
-        Volatile.Write(ref groundProgress, -1f);
-        Volatile.Write(ref flightProgress, -1f);
+        Volatile.Write(ref isFlightSupported, false);
+        Volatile.Write(ref groundProgress,    -1f);
+        Volatile.Write(ref flightProgress,    -1f);
     }
 }

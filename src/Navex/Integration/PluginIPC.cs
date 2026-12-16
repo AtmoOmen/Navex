@@ -22,6 +22,7 @@ internal sealed class PluginIPC
 
     public void Start()
     {
+        RegisterFunc("Mesh.IsReady",            () => dataLoader.IsReady);
         RegisterFunc("Mesh.IsGroundReady",      () => dataLoader.IsGroundReady);
         RegisterFunc("Mesh.IsFlightReady",      () => dataLoader.IsFlightReady);
         RegisterFunc("Mesh.GroundLoadProgress", () => dataLoader.GroundLoadProgress);
