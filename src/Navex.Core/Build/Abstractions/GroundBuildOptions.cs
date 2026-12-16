@@ -16,6 +16,6 @@ public sealed record GroundBuildOptions
         var drop = GenerateDropDownLinks ?
                        '1' :
                        '0';
-        return $"v=3;up={up};drop={drop};";
+        return $"v=4;up={up};drop={drop};";
     }
 }

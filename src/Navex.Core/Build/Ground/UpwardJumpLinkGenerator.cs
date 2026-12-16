@@ -23,6 +23,14 @@ internal static class UpwardJumpLinkGenerator
         int EndZ
     );
 
+    private const float BODY_BOTTOM_CLEARANCE = 0.30f;
+
+    private const float MIN_TAKEOFF_BACK_DIST = 0.40f;
+
+    private const float MAX_TAKEOFF_BACK_DIST = 2.00f;
+
+    private const float TAKEOFF_SAFETY_MARGIN = 0.25f;
+
     private static readonly int[] DirOffsetX = [1, 0, -1, 0];
     private static readonly int[] DirOffsetZ = [0, 1, 0, -1];
 
@@ -38,12 +46,14 @@ internal static class UpwardJumpLinkGenerator
             return results;
         }
 
-        var cs             = chf.cs;
-        var ch             = chf.ch;
-        var border         = chf.borderSize;
-        var minJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT / ch) + 1;
-        var maxJumpVoxels  = (int)MathF.Floor(WorldCharacterPhysics.JUMP_HEIGHT        / ch);
-        var clearanceVoxel = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT / ch);
+        var cs                     = chf.cs;
+        var ch                     = chf.ch;
+        var border                 = chf.borderSize;
+        var walkableClimbVoxels    = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT / ch);
+        var minJumpVoxels          = walkableClimbVoxels + 1;
+        var maxJumpVoxels          = (int)MathF.Floor(WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT / ch);
+        var clearanceVoxels        = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT   / ch);
+        var bodyBottomOffsetVoxels = (int)MathF.Floor(BODY_BOTTOM_CLEARANCE                      / ch);
 
         if (maxJumpVoxels < minJumpVoxels)
         {
@@ -93,7 +103,7 @@ internal static class UpwardJumpLinkGenerator
                                 maxStepCells,
                                 minJumpVoxels,
                                 maxJumpVoxels,
-                                clearanceVoxel,
+                                clearanceVoxels,
                                 out var landX,
                                 out var landZ,
                                 out var landY
@@ -102,11 +112,89 @@ internal static class UpwardJumpLinkGenerator
                             continue;
                         }
 
+                        var edgeDeltaY = (landY - span.y) * ch;
+
+                        if (!WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow
+                            (
+                                edgeDeltaY,
+                                WorldCharacterPhysics.MOVE_SPEED,
+                                out var minDist,
+                                out var maxDist
+                            ))
+                        {
+                            continue;
+                        }
+
+                        var edgeToLandCells = Math.Abs(landX - x) + Math.Abs(landZ - z);
+                        var edgeToLandDist  = edgeToLandCells * cs;
+                        var idealTotalDist  = Math.Clamp(minDist        + TAKEOFF_SAFETY_MARGIN, minDist,               MathF.Max(minDist, maxDist - 0.2f));
+                        var desiredBackDist = Math.Clamp(idealTotalDist - edgeToLandDist,        MIN_TAKEOFF_BACK_DIST, MAX_TAKEOFF_BACK_DIST);
+                        var backSteps       = Math.Clamp((int)MathF.Round(desiredBackDist / cs), 2,                     10);
+
+                        if (!TryFindRunUpTakeoffSpan
+                            (
+                                chf,
+                                x,
+                                z,
+                                span.y,
+                                -dx,
+                                -dz,
+                                backSteps,
+                                walkableClimbVoxels,
+                                clearanceVoxels,
+                                out var takeoffX,
+                                out var takeoffZ,
+                                out var takeoffY
+                            ))
+                        {
+                            continue;
+                        }
+
+                        var totalDeltaY = (landY - takeoffY) * ch;
+
+                        if (totalDeltaY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT    ||
+                            totalDeltaY > WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT ||
+                            !WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow
+                            (
+                                totalDeltaY,
+                                WorldCharacterPhysics.MOVE_SPEED,
+                                out var actualMinDist,
+                                out var actualMaxDist
+                            ))
+                        {
+                            continue;
+                        }
+
+                        var totalSteps = Math.Abs(landX - takeoffX) + Math.Abs(landZ - takeoffZ);
+                        var totalDist  = totalSteps * cs;
+
+                        if (totalDist < actualMinDist ||
+                            totalDist > actualMaxDist)
+                        {
+                            continue;
+                        }
+
+                        if (!HasClearParabolicTrajectory
+                            (
+                                chf,
+                                takeoffX,
+                                takeoffZ,
+                                takeoffY,
+                                dx,
+                                dz,
+                                totalSteps,
+                                clearanceVoxels,
+                                bodyBottomOffsetVoxels
+                            ))
+                        {
+                            continue;
+                        }
+
                         var start = new Vector3
                         (
-                            chf.bmin.X + ((x + 0.5f) * cs),
-                            chf.bmin.Y + (span.y     * ch),
-                            chf.bmin.Z + ((z + 0.5f) * cs)
+                            chf.bmin.X + ((takeoffX + 0.5f) * cs),
+                            chf.bmin.Y + (takeoffY          * ch),
+                            chf.bmin.Z + ((takeoffZ + 0.5f) * cs)
                         );
                         var target = new Vector3
                         (
@@ -138,6 +226,150 @@ internal static class UpwardJumpLinkGenerator
         }
 
         return results;
+    }
+
+    private static bool TryFindRunUpTakeoffSpan
+    (
+        RcCompactHeightfield chf,
+        int                  edgeX,
+        int                  edgeZ,
+        int                  edgeY,
+        int                  backDx,
+        int                  backDz,
+        int                  backSteps,
+        int                  walkableClimbVoxels,
+        int                  clearanceVoxels,
+        out int              takeoffX,
+        out int              takeoffZ,
+        out int              takeoffY
+    )
+    {
+        takeoffX = edgeX;
+        takeoffZ = edgeZ;
+        takeoffY = edgeY;
+
+        var prevY = edgeY;
+
+        for (var step = 1; step <= backSteps; ++step)
+        {
+            var cx = edgeX + (backDx * step);
+            var cz = edgeZ + (backDz * step);
+
+            if (cx < chf.borderSize              ||
+                cx >= chf.width - chf.borderSize ||
+                cz < chf.borderSize              ||
+                cz >= chf.height - chf.borderSize)
+            {
+                return false;
+            }
+
+            ref readonly var cell      = ref chf.cells[(cz * chf.width) + cx];
+            var              found     = false;
+            var              bestY     = 0;
+            var              bestDelta = int.MaxValue;
+
+            for (int i = cell.index, end = cell.index + cell.count; i < end; ++i)
+            {
+                if (chf.areas[i] == RcRecast.RC_NULL_AREA)
+                {
+                    continue;
+                }
+
+                ref readonly var s = ref chf.spans[i];
+
+                if (s.h < clearanceVoxels)
+                {
+                    continue;
+                }
+
+                var delta = Math.Abs(s.y - prevY);
+
+                if (delta <= walkableClimbVoxels &&
+                    delta < bestDelta)
+                {
+                    bestDelta = delta;
+                    bestY     = s.y;
+                    found     = true;
+                }
+            }
+
+            if (!found)
+            {
+                return false;
+            }
+
+            prevY    = bestY;
+            takeoffX = cx;
+            takeoffZ = cz;
+            takeoffY = bestY;
+        }
+
+        return true;
+    }
+
+    private static bool HasClearParabolicTrajectory
+    (
+        RcCompactHeightfield chf,
+        int                  takeoffX,
+        int                  takeoffZ,
+        int                  takeoffY,
+        int                  dx,
+        int                  dz,
+        int                  totalSteps,
+        int                  clearanceVoxels,
+        int                  bodyBottomOffsetVoxels
+    )
+    {
+        var cs = chf.cs;
+        var ch = chf.ch;
+
+        for (var step = 1; step < totalSteps; ++step)
+        {
+            var cx = takeoffX + (dx * step);
+            var cz = takeoffZ + (dz * step);
+
+            if (cx < chf.borderSize              ||
+                cx >= chf.width - chf.borderSize ||
+                cz < chf.borderSize              ||
+                cz >= chf.height - chf.borderSize)
+            {
+                return false;
+            }
+
+            var elapsedTime = step * cs / WorldCharacterPhysics.MOVE_SPEED;
+            var arcDeltaY   = WorldCharacterPhysics.EvaluateJumpHeight(elapsedTime);
+            var arcFootY    = takeoffY + (int)MathF.Floor(arcDeltaY / ch);
+            var bodyMinY    = arcFootY + bodyBottomOffsetVoxels;
+            var bodyMaxY    = arcFootY + clearanceVoxels;
+
+            ref readonly var cell = ref chf.cells[(cz * chf.width) + cx];
+
+            if (cell.count == 0)
+            {
+                continue;
+            }
+
+            var hasClearSpan = false;
+
+            for (int i = cell.index, end = cell.index + cell.count; i < end; ++i)
+            {
+                ref readonly var s = ref chf.spans[i];
+
+                if (s.y       <= bodyMinY &&
+                    s.y + s.h >= bodyMaxY)
+                {
+                    hasClearSpan = true;
+                    break;
+                }
+            }
+
+            if (!hasClearSpan)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool TryFindLandingSpan

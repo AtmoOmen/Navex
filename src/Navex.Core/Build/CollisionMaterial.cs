@@ -9,7 +9,13 @@ public static class CollisionMaterial
         ulong material
     )
     {
-        if (!MatchesFilter(material, CollisionMaterialFlags.CharacterCollision, CollisionMaterialFlags.CharacterCollision))
+        if (!MatchesFilter
+            (
+                material,
+                CollisionMaterialFlags.CharacterCollision |
+                CollisionMaterialFlags.WaterSurface,
+                CollisionMaterialFlags.CharacterCollision
+            ))
             return PrimitiveFlags.Ignore;
 
         var flags = PrimitiveFlags.None;

@@ -4,12 +4,19 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using Navex.Core.World;
 
 namespace Navex.Game;
 
 public sealed unsafe class GameControlService
 {
     private const int PLAYER_CONTROLLER_OFFSET = 0x70B0;
+
+    private const int MOVE_CONTROLLER_WALK_OFFSET = 0x10;
+
+    private const int WALK_CURRENT_SPEED_OFFSET = 0x44;
+
+    private const int WALK_BASE_MOVE_SPEED_OFFSET = 0x58;
 
     private const int CONTROL_MODE_OFFSET = 0x585;
 
@@ -195,6 +202,38 @@ public sealed unsafe class GameControlService
         var actionManager = ActionManager.Instance();
         return actionManager                                               != null &&
                actionManager->GetActionStatus(ActionType.GeneralAction, 2) == 0;
+    }
+
+    public float GetCurrentMoveSpeed()
+    {
+        var control = Control.Instance();
+
+        if (control == null)
+        {
+            return 0f;
+        }
+
+        var speed = *(float*)((nint)control + PLAYER_CONTROLLER_OFFSET + MOVE_CONTROLLER_WALK_OFFSET + WALK_CURRENT_SPEED_OFFSET);
+        return float.IsFinite(speed) &&
+               speed > 0f ?
+                   speed :
+                   0f;
+    }
+
+    public float GetBaseMoveSpeed()
+    {
+        var control = Control.Instance();
+
+        if (control == null)
+        {
+            return WorldCharacterPhysics.MOVE_SPEED;
+        }
+
+        var speed = *(float*)((nint)control + PLAYER_CONTROLLER_OFFSET + MOVE_CONTROLLER_WALK_OFFSET + WALK_BASE_MOVE_SPEED_OFFSET);
+        return float.IsFinite(speed) &&
+               speed > 0.5f ?
+                   speed :
+                   WorldCharacterPhysics.MOVE_SPEED;
     }
 
     public void ExecuteJump()

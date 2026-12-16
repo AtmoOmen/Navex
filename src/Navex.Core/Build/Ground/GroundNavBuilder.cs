@@ -20,7 +20,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 {
     private const float CELL_SIZE = 0.2f;
 
-    private const float CELL_HEIGHT = 0.25f;
+    private const float CELL_HEIGHT = 0.1f;
 
     private const float TILE_WORLD_SIZE = 64f;
 
@@ -212,9 +212,9 @@ public sealed class GroundNavBuilder : IGroundBuilder
     {
         var tilesPerAxis         = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / TILE_WORLD_SIZE));
         var tileWorldSize        = WorldBounds.EXTENT / tilesPerAxis;
-        var walkableClimbVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT        / CELL_HEIGHT);
-        var walkableHeightVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT      / CELL_HEIGHT);
-        var walkableRadiusVoxels = (int)MathF.Floor(WorldCharacterPhysics.COLLISION_SPHERE_RADIUS / CELL_SIZE);
+        var walkableClimbVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT          / CELL_HEIGHT);
+        var walkableHeightVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT        / CELL_HEIGHT);
+        var walkableRadiusVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.COLLISION_SPHERE_RADIUS / CELL_SIZE);
         var normalCos            = MathF.Cos(WorldCharacterPhysics.MAX_WALKABLE_SLOPE_DEG * (MathF.PI / 180f));
         var borderSizeVoxels     = 3 + walkableRadiusVoxels;
         var borderSizeWorld      = borderSizeVoxels * CELL_SIZE;
@@ -377,6 +377,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         );
 
         RcFilters.FilterLowHangingWalkableObstacles(telemetry, spec.WalkableClimbVoxels, shf);
+        RcFilters.FilterLedgeSpans(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
         RcFilters.FilterWalkableLowHeightSpans(telemetry, spec.WalkableHeightVoxels, shf);
 
         var chf = RcCompacts.BuildCompactHeightfield(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);

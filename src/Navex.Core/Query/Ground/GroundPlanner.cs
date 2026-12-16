@@ -261,8 +261,9 @@ public sealed class GroundPlanner : IGroundPlanner
                 continue;
             }
 
-            var areaWeight = GetAreaCostWeight((NavmeshArea)nextPoly.GetArea());
-            var stepCost   = Vector3.Distance(current.Position, nextPos) * areaWeight;
+            var nextArea   = (NavmeshArea)nextPoly.GetArea();
+            var areaWeight = GetAreaCostWeight(nextArea);
+            var stepCost   = (Vector3.Distance(current.Position, nextPos) * areaWeight) + GetAreaFixedPenalty(nextArea);
             var avoidCost  = ComputeAvoidancePenalty(current.Position, nextPos, avoidance);
             var tentativeG = current.G + stepCost + avoidCost;
 
@@ -582,10 +583,21 @@ public sealed class GroundPlanner : IGroundPlanner
         area switch
         {
             NavmeshArea.Ground              => 1.0f,
-            NavmeshArea.GeneratedDropDown   => 1.35f,
-            NavmeshArea.GeneratedUpwardJump => 1.45f,
+            NavmeshArea.GeneratedDropDown   => 1.25f,
+            NavmeshArea.GeneratedUpwardJump => 1.50f,
             NavmeshArea.Shortcut            => 1.15f,
             _                               => 1.0f
+        };
+
+    private static float GetAreaFixedPenalty
+    (
+        NavmeshArea area
+    ) =>
+        area switch
+        {
+            NavmeshArea.GeneratedDropDown   => 2.0f,
+            NavmeshArea.GeneratedUpwardJump => 12.0f,
+            _                               => 0f
         };
 
     private static float ComputeAvoidancePenalty

@@ -3,10 +3,12 @@ using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
 using Navex.Core.Query;
+using Navex.Core.World;
 using Navex.Game;
 using Navex.Hosting;
 using Navex.Movement;
@@ -40,6 +42,14 @@ public sealed class NavigationMoveExecutor
 
     private const float JUMP_COOLDOWN_SECONDS = 0.55f;
 
+    private const float JUMP_LAND_MAX_DY_BELOW = 0.35f;
+
+    private const float JUMP_RUN_UP_TIMEOUT_SECONDS = 1.2f;
+
+    private const float JUMP_ALIGNMENT_MAX_RAD = 35f * (MathF.PI / 180f);
+
+    private const int MAX_JUMP_FAILURES = 1;
+
     private const float TAKEOFF_COOLDOWN_SECONDS = 0.35f;
 
     private const int MAX_TAKEOFF_FAILURES = 3;
@@ -55,6 +65,14 @@ public sealed class NavigationMoveExecutor
     private const float LAND_GROUND_WALK_MAX_DIST_SQ = 6f * 6f;
 
     private const float LAND_GROUND_WALK_MAX_DY = 2.5f;
+
+    private enum JumpExecutionPhase
+    {
+        None,
+        PrepareRunUp,
+        RunAndLaunch,
+        Airborne
+    }
 
     private NavigationPath? activePath;
 
@@ -83,6 +101,14 @@ public sealed class NavigationMoveExecutor
     private float? takeoffGroundY;
 
     private float? recoveryClimbTargetY;
+
+    private JumpExecutionPhase jumpPhase;
+
+    private Vector3? jumpRunUpTarget;
+
+    private long jumpPhaseTimestamp;
+
+    private int jumpFailCount;
 
     public bool MovementAllowed { get; set; } = true;
 
@@ -207,6 +233,7 @@ public sealed class NavigationMoveExecutor
         takeoffFailCount     = 0;
         stuckRetryCount      = 0;
         bestStepDistanceSq   = null;
+        ResetJumpState();
         ResetHooks();
     }
 
@@ -339,6 +366,7 @@ public sealed class NavigationMoveExecutor
         recoveryClimbTargetY = null;
         takeoffFailCount     = 0;
         bestStepDistanceSq   = null;
+        ResetJumpState();
         ResetStuckClock(startPos);
     }
 
@@ -365,6 +393,7 @@ public sealed class NavigationMoveExecutor
             takeoffFailCount     = 0;
             stuckRetryCount      = 0;
             bestStepDistanceSq   = null;
+            ResetJumpState();
             ResetStuckClock(currentPos);
         }
     }
@@ -384,6 +413,7 @@ public sealed class NavigationMoveExecutor
             NavigationActionKind.Fly        => IsFlightStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.Takeoff    => IsTakeoffStepReached(step, currentPos, tolerance),
             NavigationActionKind.Land       => IsLandStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
+            NavigationActionKind.Jump       => IsJumpStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos, tolerance),
             NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos, tolerance),
             _                               => IsGroundStepReached(step, currentPos, prevPos, tolerance, isFinalStep)
@@ -509,6 +539,48 @@ public sealed class NavigationMoveExecutor
                dy                    <= 2.0f;
     }
 
+    private bool IsJumpStepReached
+    (
+        NavigationStep step,
+        Vector3        currentPos,
+        Vector3        prevPos,
+        float          tolerance,
+        bool           isFinalStep
+    )
+    {
+        if (IsAirborne ||
+            gameControl.IsJumping())
+        {
+            return false;
+        }
+
+        if (currentPos.Y < step.End.Y - JUMP_LAND_MAX_DY_BELOW)
+        {
+            return false;
+        }
+
+        var landTolerance = MathF.Max(tolerance, 0.35f);
+
+        if (IsHorizontalReached(currentPos, prevPos, step.End, landTolerance, 1.0f))
+        {
+            return true;
+        }
+
+        if (isFinalStep)
+        {
+            return false;
+        }
+
+        var flatStart = step.Start with { Y = 0f };
+        var flatEnd   = step.End with { Y = 0f };
+        var flatCurr  = currentPos with { Y = 0f };
+        var segDir    = flatEnd - flatStart;
+
+        return segDir.LengthSquared()                                                      > 0.01f &&
+               Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f   &&
+               WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= 1.2f;
+    }
+
     private static bool IsGroundStepReached
     (
         NavigationStep step,
@@ -600,6 +672,7 @@ public sealed class NavigationMoveExecutor
         return step.Action switch
         {
             NavigationActionKind.Takeoff or NavigationActionKind.Fly when !IsAirborne => DriveTakeoff(step, currentPos),
+            NavigationActionKind.Jump                                                 => DriveJumpStep(step, currentPos),
             NavigationActionKind.Teleport or NavigationActionKind.ClientPath          => DriveTransferStep(step, currentPos),
             _                                                                         => DriveMovementStep(step, currentPos)
         };
@@ -622,13 +695,209 @@ public sealed class NavigationMoveExecutor
         movement.AllowVerticalControl = verticalControl;
         movement.Precision            = MIN_FINAL_TOLERANCE;
 
-        if (step.Action == NavigationActionKind.Jump)
-        {
-            TryExecuteStepJump(step, currentPos);
-        }
-
         gameControl.ResetAFKTime();
         return false;
+    }
+
+    private bool DriveJumpStep
+    (
+        NavigationStep step,
+        Vector3        currentPos
+    )
+    {
+        if (!IsAirborne &&
+            gameControl.IsJumping())
+        {
+            jumpPhase       = JumpExecutionPhase.Airborne;
+            jumpRunUpTarget = null;
+            DriveGroundTo(step.End);
+            return false;
+        }
+
+        if (jumpPhase == JumpExecutionPhase.Airborne)
+        {
+            jumpPhase = JumpExecutionPhase.None;
+
+            if (currentPos.Y < step.End.Y - JUMP_LAND_MAX_DY_BELOW)
+            {
+                jumpFailCount++;
+
+                if (jumpFailCount > MAX_JUMP_FAILURES)
+                {
+                    ResetJumpState();
+                    TriggerRepath(currentPos, "跳跃未能到达目标高度", true);
+                    return false;
+                }
+            }
+        }
+
+        var deltaY  = step.End.Y - currentPos.Y;
+        var toEndXZ = new Vector3(step.End.X - currentPos.X, 0f, step.End.Z - currentPos.Z);
+        var distXZ  = toEndXZ.Length();
+
+        if (deltaY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
+        {
+            DriveGroundTo(step.End);
+            TryExecuteFlatJump(step, currentPos);
+            return false;
+        }
+
+        var baseSpeed      = gameControl.GetBaseMoveSpeed();
+        var currentSpeed   = gameControl.GetCurrentMoveSpeed();
+        var effectiveSpeed = MathF.Max(currentSpeed, baseSpeed * 0.85f);
+
+        if (!WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow(deltaY, effectiveSpeed, out var minDist, out var maxDist))
+        {
+            ResetJumpState();
+            TriggerRepath(currentPos, "跳跃目标高度超出物理极限", true);
+            return false;
+        }
+
+        var linkDirXZ = new Vector3(step.End.X - step.Start.X, 0f, step.End.Z - step.Start.Z);
+
+        if (linkDirXZ.LengthSquared() < 0.01f)
+        {
+            linkDirXZ = toEndXZ;
+        }
+
+        if (linkDirXZ.LengthSquared() < 1e-4f)
+        {
+            DriveGroundTo(step.End);
+            return false;
+        }
+
+        linkDirXZ = Vector3.Normalize(linkDirXZ);
+        var idealDist = Math.Clamp(minDist + 0.30f, minDist, MathF.Max(minDist, maxDist - 0.15f));
+
+        if (jumpPhase == JumpExecutionPhase.PrepareRunUp &&
+            jumpRunUpTarget is { } runUpTarget)
+        {
+            var runUpElapsed = Stopwatch.GetElapsedTime(jumpPhaseTimestamp).TotalSeconds;
+            var toRunUpXZ    = new Vector3(runUpTarget.X - currentPos.X, 0f, runUpTarget.Z - currentPos.Z);
+
+            if (distXZ                    >= idealDist     ||
+                toRunUpXZ.LengthSquared() <= 0.35f * 0.35f ||
+                runUpElapsed              >= JUMP_RUN_UP_TIMEOUT_SECONDS)
+            {
+                jumpPhase       = JumpExecutionPhase.RunAndLaunch;
+                jumpRunUpTarget = null;
+            }
+            else
+            {
+                DriveGroundTo(runUpTarget);
+                return false;
+            }
+        }
+        else if (distXZ < minDist &&
+                 (jumpPhase    == JumpExecutionPhase.None ||
+                  currentSpeed < baseSpeed * 0.35f))
+        {
+            var runUpBackDist = Math.Clamp(idealDist + 0.50f, minDist + 0.35f, maxDist);
+            jumpRunUpTarget    = new Vector3(step.End.X - (linkDirXZ.X * runUpBackDist), currentPos.Y, step.End.Z - (linkDirXZ.Z * runUpBackDist));
+            jumpPhase          = JumpExecutionPhase.PrepareRunUp;
+            jumpPhaseTimestamp = Stopwatch.GetTimestamp();
+            DriveGroundTo(jumpRunUpTarget.Value);
+            return false;
+        }
+
+        jumpPhase = JumpExecutionPhase.RunAndLaunch;
+        DriveGroundTo(step.End);
+
+        var now = Stopwatch.GetTimestamp();
+
+        if (distXZ       >= minDist           &&
+            distXZ       <= maxDist           &&
+            currentSpeed >= baseSpeed * 0.65f &&
+            IsAlignedWithDirection(toEndXZ)   &&
+            now >= nextJumpAllowedTimestamp   &&
+            gameControl.CanJump())
+        {
+            gameControl.ExecuteJump();
+            nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
+            jumpPhase                = JumpExecutionPhase.Airborne;
+            jumpRunUpTarget          = null;
+        }
+
+        return false;
+    }
+
+    private void DriveGroundTo
+    (
+        Vector3 target
+    )
+    {
+        movement.Enabled              = true;
+        movement.DesiredPosition      = target;
+        movement.AllowVerticalControl = false;
+        movement.Precision            = MIN_FINAL_TOLERANCE;
+        gameControl.ResetAFKTime();
+    }
+
+    private bool IsAlignedWithDirection
+    (
+        Vector3 directionXZ
+    )
+    {
+        var player = worldState.LocalPlayer;
+
+        if (player                      == null ||
+            directionXZ.LengthSquared() < 1e-4f)
+        {
+            return true;
+        }
+
+        var desired = Angle.FromDirectionXZ(directionXZ);
+        var delta   = (desired - player.Rotation.Radians()).Normalized().Rad;
+        return MathF.Abs(delta) <= JUMP_ALIGNMENT_MAX_RAD;
+    }
+
+    private void TryExecuteFlatJump
+    (
+        NavigationStep step,
+        Vector3        currentPos
+    )
+    {
+        if (IsAirborne ||
+            gameControl.IsJumping())
+        {
+            return;
+        }
+
+        var dxStart = step.Start.X - currentPos.X;
+        var dzStart = step.Start.Z - currentPos.Z;
+
+        if ((dxStart * dxStart) + (dzStart * dzStart) > 1.0f * 1.0f)
+        {
+            return;
+        }
+
+        var dxEnd = step.End.X - currentPos.X;
+        var dzEnd = step.End.Z - currentPos.Z;
+
+        if ((dxEnd * dxEnd) + (dzEnd * dzEnd) <= 0.75f * 0.75f)
+        {
+            return;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+
+        if (now < nextJumpAllowedTimestamp ||
+            !gameControl.CanJump())
+        {
+            return;
+        }
+
+        gameControl.ExecuteJump();
+        nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
+        jumpPhase                = JumpExecutionPhase.Airborne;
+    }
+
+    private void ResetJumpState()
+    {
+        jumpPhase          = JumpExecutionPhase.None;
+        jumpRunUpTarget    = null;
+        jumpPhaseTimestamp = 0;
+        jumpFailCount      = 0;
     }
 
     private bool DriveTakeoff
@@ -779,55 +1048,6 @@ public sealed class NavigationMoveExecutor
         }
 
         return target;
-    }
-
-    private void TryExecuteStepJump
-    (
-        NavigationStep step,
-        Vector3        currentPos
-    )
-    {
-        if (IsAirborne ||
-            gameControl.IsJumping())
-        {
-            return;
-        }
-
-        var now = Stopwatch.GetTimestamp();
-
-        if (now < nextJumpAllowedTimestamp       ||
-            !ShouldTriggerJump(step, currentPos) ||
-            !gameControl.CanJump())
-        {
-            return;
-        }
-
-        gameControl.ExecuteJump();
-        nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
-    }
-
-    private static bool ShouldTriggerJump
-    (
-        NavigationStep step,
-        Vector3        currentPos
-    )
-    {
-        var dxStart = step.Start.X - currentPos.X;
-        var dzStart = step.Start.Z - currentPos.Z;
-
-        if ((dxStart * dxStart) + (dzStart * dzStart) > 1.0f * 1.0f)
-        {
-            return false;
-        }
-
-        if (step.End.Y > step.Start.Y + 0.25f)
-        {
-            return currentPos.Y < step.End.Y - 0.25f;
-        }
-
-        var dxEnd = step.End.X - currentPos.X;
-        var dzEnd = step.End.Z - currentPos.Z;
-        return (dxEnd * dxEnd) + (dzEnd * dzEnd) > 0.75f * 0.75f;
     }
 
     private void CheckStuckAndRepath
