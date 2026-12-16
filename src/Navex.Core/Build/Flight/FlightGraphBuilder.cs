@@ -54,10 +54,6 @@ internal static class FlightGraphBuilder
         public List<FlightGraph.SplitSeed>? L2SplitSeeds { get; } = l2SplitSeeds;
     }
 
-    private static readonly int[] NeighborDX = [1, -1, 0, 0, 0, 0];
-    private static readonly int[] NeighborDY = [0, 0, 1, -1, 0, 0];
-    private static readonly int[] NeighborDZ = [0, 0, 0, 0, 1, -1];
-
     public static FlightGraph Build
     (
         FlightVolume            volume,
@@ -119,11 +115,14 @@ internal static class FlightGraphBuilder
                 0,
                 mixedL0Coords.Count,
                 parallelOptions,
-                i =>
+                static () => new int[FlightVolume.BLOCK_CELL_COUNT][],
+                (i, _, buffers) =>
                 {
                     var item = mixedL0Coords[i];
-                    mixedResults[i] = ExtractMixedRegion(volume, item.L0X, item.L0Y, item.L0Z, item.L0Index, item.L0Val);
-                }
+                    mixedResults[i] = ExtractMixedRegion(volume, item, buffers);
+                    return buffers;
+                },
+                static _ => { }
             );
         }
 
@@ -259,18 +258,17 @@ internal static class FlightGraphBuilder
     private static MixedRegionResult? ExtractMixedRegion
     (
         FlightVolume volume,
-        int          l0X,
-        int          l0Y,
-        int          l0Z,
-        int          l0Index,
-        int          l0Val
+        MixedL0Item  region,
+        int[]?[]     buffers
     )
     {
-        var l1Base        = (l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT;
-        var l1EmptyCompId = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var brickSubIds   = new int[]?[FlightVolume.BLOCK_CELL_COUNT];
-        var bfsQueue      = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var nextCompId    = 0;
+        var (l0X, l0Y, l0Z, l0Index, l0Val) = region;
+        var         l1Base        = (l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT;
+        var         l1EmptyCompId = new int[FlightVolume.BLOCK_CELL_COUNT];
+        var         brickSubIds   = new int[]?[FlightVolume.BLOCK_CELL_COUNT];
+        var         bufferCount   = 0;
+        Span<ulong> open          = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+        var         nextCompId    = 0;
 
         Array.Fill(l1EmptyCompId, -1);
 
@@ -287,55 +285,16 @@ internal static class FlightGraphBuilder
                     continue;
             }
 
-            var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
-            var subIds   = new int[FlightVolume.BLOCK_CELL_COUNT];
+            var subIds = buffers[bufferCount++] ??= new int[FlightVolume.BLOCK_CELL_COUNT];
             Array.Fill(subIds, -1);
+            CopyOpenLayers(volume, l1Val, open);
 
-            for (var seed = 0; seed < FlightVolume.BLOCK_CELL_COUNT; ++seed)
+            for (var y = 0; y < open.Length; ++y)
             {
-                if (subIds[seed] >= 0 ||
-                    IsBrickBitSolid(volume.L2Bits, wordBase, seed))
+                while (open[y] != 0)
                 {
-                    continue;
-                }
-
-                var compId = nextCompId++;
-                var head   = 0;
-                var tail   = 0;
-                bfsQueue[tail++] = seed;
-                subIds[seed]     = compId;
-
-                while (head < tail)
-                {
-                    var curr = bfsQueue[head++];
-                    var vx   = curr                               & FlightVolume.BLOCK_MASK;
-                    var vz   = (curr >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
-                    var vy   = curr >> (FlightVolume.BLOCK_SHIFT * 2);
-
-                    for (var dir = 0; dir < 6; ++dir)
-                    {
-                        var nx = vx + NeighborDX[dir];
-                        var ny = vy + NeighborDY[dir];
-                        var nz = vz + NeighborDZ[dir];
-
-                        if ((uint)nx >= FlightVolume.BLOCK_DIM ||
-                            (uint)ny >= FlightVolume.BLOCK_DIM ||
-                            (uint)nz >= FlightVolume.BLOCK_DIM)
-                        {
-                            continue;
-                        }
-
-                        var next = FlightVolume.GetLocalIndex(nx, ny, nz);
-
-                        if (subIds[next] >= 0 ||
-                            IsBrickBitSolid(volume.L2Bits, wordBase, next))
-                        {
-                            continue;
-                        }
-
-                        subIds[next]     = compId;
-                        bfsQueue[tail++] = next;
-                    }
+                    var seed = (y * 64) + BitOperations.TrailingZeroCount(open[y]);
+                    FillComponent(open, subIds, seed, nextCompId++);
                 }
             }
 
@@ -683,10 +642,9 @@ internal static class FlightGraphBuilder
         CancellationToken        cancel
     )
     {
-        var portals   = new Dictionary<NodePairKey, PortalCandidate>();
-        var decodedA  = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var decodedB  = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var decodeBfs = new int[FlightVolume.BLOCK_CELL_COUNT];
+        var portals  = new Dictionary<NodePairKey, PortalCandidate>();
+        var decodedA = new int[FlightVolume.BLOCK_CELL_COUNT];
+        var decodedB = new int[FlightVolume.BLOCK_CELL_COUNT];
 
         for (var y = 0; y < volume.L0CountY; ++y)
         {
@@ -719,7 +677,6 @@ internal static class FlightGraphBuilder
                             l2SplitSeeds,
                             decodedA,
                             decodedB,
-                            decodeBfs,
                             portals
                         );
                     }
@@ -739,7 +696,6 @@ internal static class FlightGraphBuilder
                             l2SplitSeeds,
                             decodedA,
                             decodedB,
-                            decodeBfs,
                             portals
                         );
                     }
@@ -759,7 +715,6 @@ internal static class FlightGraphBuilder
                             l2SplitSeeds,
                             decodedA,
                             decodedB,
-                            decodeBfs,
                             portals
                         );
                     }
@@ -783,7 +738,6 @@ internal static class FlightGraphBuilder
         FlightGraph.SplitSeed[]                  l2SplitSeeds,
         int[]                                    decodedA,
         int[]                                    decodedB,
-        int[]                                    decodeBfs,
         Dictionary<NodePairKey, PortalCandidate> portals
     )
     {
@@ -847,12 +801,12 @@ internal static class FlightGraphBuilder
 
                 if (splitA)
                 {
-                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA, decodeBfs);
+                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
                 }
 
                 if (splitB)
                 {
-                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB, decodeBfs);
+                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
                 }
 
                 for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
@@ -902,7 +856,6 @@ internal static class FlightGraphBuilder
         FlightGraph.SplitSeed[]                  l2SplitSeeds,
         int[]                                    decodedA,
         int[]                                    decodedB,
-        int[]                                    decodeBfs,
         Dictionary<NodePairKey, PortalCandidate> portals
     )
     {
@@ -966,12 +919,12 @@ internal static class FlightGraphBuilder
 
                 if (splitA)
                 {
-                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA, decodeBfs);
+                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
                 }
 
                 if (splitB)
                 {
-                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB, decodeBfs);
+                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
                 }
 
                 for (var dz = 0; dz < FlightVolume.BLOCK_DIM; ++dz)
@@ -1021,7 +974,6 @@ internal static class FlightGraphBuilder
         FlightGraph.SplitSeed[]                  l2SplitSeeds,
         int[]                                    decodedA,
         int[]                                    decodedB,
-        int[]                                    decodeBfs,
         Dictionary<NodePairKey, PortalCandidate> portals
     )
     {
@@ -1085,12 +1037,12 @@ internal static class FlightGraphBuilder
 
                 if (splitA)
                 {
-                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA, decodeBfs);
+                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
                 }
 
                 if (splitB)
                 {
-                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB, decodeBfs);
+                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
                 }
 
                 for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
@@ -1133,8 +1085,7 @@ internal static class FlightGraphBuilder
         int                     l1Val,
         FlightGraph.SplitRange  range,
         FlightGraph.SplitSeed[] allSeeds,
-        int[]                   decoded,
-        int[]                   bfsQueue
+        int[]                   decoded
     )
     {
         Array.Fill(decoded, FlightGraph.NO_NODE);
@@ -1144,54 +1095,78 @@ internal static class FlightGraphBuilder
             return;
         }
 
-        var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
-        var seeds    = allSeeds.AsSpan(range.Start, range.Count);
+        Span<ulong> open = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+        CopyOpenLayers(volume, l1Val, open);
 
-        foreach (ref readonly var seed in seeds)
+        foreach (ref readonly var seed in allSeeds.AsSpan(range.Start, range.Count))
         {
-            var start = seed.LocalVoxelIndex;
+            FillComponent(open, decoded, seed.LocalVoxelIndex, seed.NodeIndex);
+        }
+    }
 
-            if (decoded[start] != FlightGraph.NO_NODE)
+    private static void CopyOpenLayers(FlightVolume volume, int l1Val, Span<ulong> open)
+    {
+        var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
+
+        for (var y = 0; y < open.Length; ++y)
+        {
+            open[y] = ~volume.L2Bits[wordBase + y];
+        }
+    }
+
+    private static void FillComponent(Span<ulong> open, int[] labels, int seed, int label)
+    {
+        // 每层按 Z 排列8行，每行的8位对应 X 轴。左右扩展时屏蔽跨行的位。
+        const ulong FIRST_COLUMN = 0x0101010101010101UL;
+        const ulong LAST_COLUMN  = FIRST_COLUMN << FlightVolume.BLOCK_MASK;
+        Span<ulong> pending      = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+        pending.Clear();
+        pending[seed >> 6] = 1UL << (seed & 63);
+        var layers = 1U << (seed >> 6);
+
+        while (layers != 0)
+        {
+            var y = BitOperations.TrailingZeroCount(layers);
+            layers &= layers - 1;
+            var reached = pending[y];
+            pending[y] = 0;
+
+            while (true)
             {
-                continue;
+                var neighbors = ((reached & ~LAST_COLUMN)  << 1)                      |
+                                ((reached & ~FIRST_COLUMN) >> 1)                      |
+                                (reached                   << FlightVolume.BLOCK_DIM) |
+                                (reached                   >> FlightVolume.BLOCK_DIM);
+                var expanded = reached | (neighbors & open[y]);
+
+                if (expanded == reached)
+                {
+                    break;
+                }
+
+                reached = expanded;
             }
 
-            var head = 0;
-            var tail = 0;
-            bfsQueue[tail++] = start;
-            decoded[start]   = seed.NodeIndex;
+            open[y] &= ~reached;
 
-            while (head < tail)
+            if (y                       > 0 &&
+                (open[y - 1] & reached) != 0)
             {
-                var curr = bfsQueue[head++];
-                var lx   = curr                               & FlightVolume.BLOCK_MASK;
-                var lz   = (curr >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
-                var ly   = curr >> (FlightVolume.BLOCK_SHIFT * 2);
+                pending[y - 1] |= open[y - 1] & reached;
+                layers         |= 1U << (y - 1);
+            }
 
-                for (var dir = 0; dir < 6; ++dir)
-                {
-                    var nx = lx + NeighborDX[dir];
-                    var ny = ly + NeighborDY[dir];
-                    var nz = lz + NeighborDZ[dir];
+            if (y + 1                   < open.Length &&
+                (open[y + 1] & reached) != 0)
+            {
+                pending[y + 1] |= open[y + 1] & reached;
+                layers         |= 1U << (y + 1);
+            }
 
-                    if ((uint)nx >= FlightVolume.BLOCK_DIM ||
-                        (uint)ny >= FlightVolume.BLOCK_DIM ||
-                        (uint)nz >= FlightVolume.BLOCK_DIM)
-                    {
-                        continue;
-                    }
-
-                    var next = FlightVolume.GetLocalIndex(nx, ny, nz);
-
-                    if (decoded[next] != FlightGraph.NO_NODE ||
-                        IsBrickBitSolid(volume.L2Bits, wordBase, next))
-                    {
-                        continue;
-                    }
-
-                    decoded[next]    = seed.NodeIndex;
-                    bfsQueue[tail++] = next;
-                }
+            while (reached != 0)
+            {
+                labels[(y * 64) + BitOperations.TrailingZeroCount(reached)] =  label;
+                reached                                                     &= reached - 1;
             }
         }
     }
@@ -1407,13 +1382,6 @@ internal static class FlightGraphBuilder
         !volume.IsSolidVoxel(vx, vy, vzA)    &&
         !volume.IsSolidVoxel(vx, vy, vzB);
 
-    private static bool IsBrickBitSolid
-    (
-        ulong[] l2Bits,
-        int     wordBase,
-        int     bitIndex
-    ) =>
-        (l2Bits[wordBase + (bitIndex >> 6)] & (1UL << (bitIndex & 63))) != 0UL;
 
     private static int FindRoot
     (

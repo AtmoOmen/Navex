@@ -243,7 +243,7 @@ public sealed class WorkerBuildClient
         startInfo.ArgumentList.Add("--target");
         startInfo.ArgumentList.Add(target.ToString().ToLowerInvariant());
 
-        var workerThreads = Math.Max(1, Environment.ProcessorCount / 4);
+        var workerThreads = Math.Max(1, Environment.ProcessorCount / 2);
         startInfo.Environment["DOTNET_PROCESSOR_COUNT"] = workerThreads.ToString(CultureInfo.InvariantCulture);
         startInfo.Environment["DOTNET_gcServer"]        = "1";
 

@@ -374,7 +374,6 @@ public sealed class GroundNavBuilder : IGroundBuilder
         }
 
         RcAreas.ErodeWalkableArea(telemetry, spec.WalkableRadiusVoxels, chf);
-        RcAreas.MedianFilterWalkableArea(telemetry, chf);
 
         RcRegions.BuildDistanceField(telemetry, chf);
         RcRegions.BuildRegions(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA);

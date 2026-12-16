@@ -98,15 +98,18 @@ internal static class FlightVoxelizer
                 0,
                 activeRegions.Count,
                 parallelOptions,
-                index =>
+                static () => new ulong[FlightVolume.BLOCK_CELL_COUNT * FlightVolume.LEAF_WORDS_PER_BRICK],
+                (index, _, bricks) =>
                 {
                     var l0Index = activeRegions[index];
                     DecodeL0Index(l0Index, spec.L0CountX, spec.L0CountZ, out var l0X, out var l0Y, out var l0Z);
-                    results[index] = BuildRegion(l0X, l0Y, l0Z, buckets[l0Index]!, spec);
+                    results[index] = BuildRegion(l0X, l0Y, l0Z, buckets[l0Index]!, spec, bricks);
 
                     var done = Interlocked.Increment(ref completed);
                     progress?.Report(done / (double)activeRegions.Count * 0.75d);
-                }
+                    return bricks;
+                },
+                static _ => { }
             );
         }
         else
@@ -306,7 +309,8 @@ internal static class FlightVoxelizer
         int             l0Y,
         int             l0Z,
         List<RegionJob> jobs,
-        GridSpec        spec
+        GridSpec        spec,
+        Span<ulong>     bricks
     )
     {
         var regMinX = spec.BoundsMin.X + (l0X * spec.RegionSizeX);
@@ -316,8 +320,12 @@ internal static class FlightVoxelizer
         var regMaxY = regMinY          + spec.RegionSizeY;
         var regMaxZ = regMinZ          + spec.RegionSizeZ;
 
-        var l1Cells        = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var l2Bricks       = new List<ulong[]>();
+        bricks.Clear();
+
+        var origin         = new Vector3(regMinX,           regMinY,             regMinZ);
+        var cellSize       = new Vector3(spec.LeafCellSize, spec.LeafCellHeight, spec.LeafCellSize);
+        var brickSize      = cellSize * FlightVolume.BLOCK_DIM;
+        var firstCenter    = origin + (brickSize * 0.5f) + new Vector3(0f, spec.SphereCenterY, 0f);
         var sphereRadiusSq = spec.SphereRadius * spec.SphereRadius;
         var jobSpan        = CollectionsMarshal.AsSpan(jobs);
 
@@ -385,44 +393,62 @@ internal static class FlightVoxelizer
                     var maxVz = Math.Clamp
                         ((int)MathF.Floor((triMax.Z + spec.SphereRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
 
-                    for (var vy = minVy; vy <= maxVy; ++vy)
+                    var bounds = new TriangleProjections(v0, v1, v2, brickSize, spec.SphereRadius);
+
+                    for (var by = minVy >> FlightVolume.BLOCK_SHIFT; by <= maxVy >> FlightVolume.BLOCK_SHIFT; ++by)
                     {
-                        var sphereCenterY = regMinY + ((vy + 0.5f) * spec.LeafCellHeight) + spec.SphereCenterY;
+                        var baseY   = by << FlightVolume.BLOCK_SHIFT;
+                        var centerY = firstCenter.Y + (by * brickSize.Y);
+                        var firstY  = Math.Max(minVy, baseY);
+                        var lastY   = Math.Min(maxVy, baseY + FlightVolume.BLOCK_MASK);
 
-                        for (var vz = minVz; vz <= maxVz; ++vz)
+                        for (var bz = minVz >> FlightVolume.BLOCK_SHIFT; bz <= maxVz >> FlightVolume.BLOCK_SHIFT; ++bz)
                         {
-                            var centerZ = regMinZ + ((vz + 0.5f) * spec.LeafCellSize);
+                            var baseZ   = bz << FlightVolume.BLOCK_SHIFT;
+                            var centerZ = firstCenter.Z + (bz * brickSize.Z);
+                            var firstZ  = Math.Max(minVz - baseZ, 0);
+                            var lastZ   = Math.Min(maxVz - baseZ, FlightVolume.BLOCK_MASK);
+                            var rows = (ulong.MaxValue << (firstZ                            * FlightVolume.BLOCK_DIM)) &
+                                       (ulong.MaxValue >> ((FlightVolume.BLOCK_MASK - lastZ) * FlightVolume.BLOCK_DIM));
 
-                            for (var vx = minVx; vx <= maxVx; ++vx)
+                            for (var bx = minVx >> FlightVolume.BLOCK_SHIFT; bx <= maxVx >> FlightVolume.BLOCK_SHIFT; ++bx)
                             {
-                                var l1Local = FlightVolume.GetLocalIndex
-                                    (vx >> FlightVolume.BLOCK_SHIFT, vy >> FlightVolume.BLOCK_SHIFT, vz >> FlightVolume.BLOCK_SHIFT);
-                                var l1Val   = l1Cells[l1Local];
-                                var bitIdx  = FlightVolume.GetLocalIndex(vx & FlightVolume.BLOCK_MASK, vy & FlightVolume.BLOCK_MASK, vz & FlightVolume.BLOCK_MASK);
-                                var wordIdx = bitIdx >> 6;
-                                var bitMask = 1UL    << (bitIdx & 63);
+                                var centerX = firstCenter.X + (bx * brickSize.X);
 
-                                if (l1Val                                    > 0 &&
-                                    (l2Bricks[l1Val - 1][wordIdx] & bitMask) != 0UL)
+                                if (!bounds.Overlaps(new(centerX, centerY, centerZ)))
                                 {
                                     continue;
                                 }
 
-                                var sphereCenter = new Vector3(regMinX + ((vx + 0.5f) * spec.LeafCellSize), sphereCenterY, centerZ);
+                                var baseX     = bx << FlightVolume.BLOCK_SHIFT;
+                                var firstX    = Math.Max(minVx - baseX, 0);
+                                var lastX     = Math.Min(maxVx - baseX, FlightVolume.BLOCK_MASK);
+                                var rowMask   = (1UL << (lastX + 1)) - (1UL << firstX);
+                                var layerMask = (rowMask * 0x0101010101010101UL) & rows;
+                                var wordBase  = FlightVolume.GetLocalIndex(bx, by, bz) * FlightVolume.LEAF_WORDS_PER_BRICK;
 
-                                if (!TriangleIntersectsSphere(v0, v1, v2, sphereCenter, sphereRadiusSq))
+                                for (var vy = firstY; vy <= lastY; ++vy)
                                 {
-                                    continue;
-                                }
+                                    var     sphereY    = regMinY + ((vy           + 0.5f) * spec.LeafCellHeight) + spec.SphereCenterY;
+                                    ref var layer      = ref bricks[wordBase + vy - baseY];
+                                    var     candidates = layerMask & ~layer;
 
-                                if (l1Val == FlightVolume.CELL_EMPTY)
-                                {
-                                    l2Bricks.Add(new ulong[FlightVolume.LEAF_WORDS_PER_BRICK]);
-                                    l1Val            = l2Bricks.Count;
-                                    l1Cells[l1Local] = l1Val;
-                                }
+                                    while (candidates != 0)
+                                    {
+                                        var bit = BitOperations.TrailingZeroCount(candidates);
+                                        candidates &= candidates - 1;
 
-                                l2Bricks[l1Val - 1][wordIdx] |= bitMask;
+                                        var vx      = baseX   + (bit & FlightVolume.BLOCK_MASK);
+                                        var vz      = baseZ   + (bit >> FlightVolume.BLOCK_SHIFT);
+                                        var sphereX = regMinX + ((vx + 0.5f) * spec.LeafCellSize);
+                                        var sphereZ = regMinZ + ((vz + 0.5f) * spec.LeafCellSize);
+
+                                        if (TriangleIntersectsSphere(v0, v1, v2, new(sphereX, sphereY, sphereZ), sphereRadiusSq))
+                                        {
+                                            layer |= 1UL << bit;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -434,86 +460,86 @@ internal static class FlightVoxelizer
             }
         }
 
-        if (l2Bricks.Count == 0)
+        var l1Cells    = new int[FlightVolume.BLOCK_CELL_COUNT];
+        var solidCount = 0;
+        var mixedCount = 0;
+
+        for (var local = 0; local < l1Cells.Length; ++local)
         {
-            return new(FlightVolume.CELL_EMPTY, null, null);
-        }
+            var brick = bricks.Slice(local * FlightVolume.LEAF_WORDS_PER_BRICK, FlightVolume.LEAF_WORDS_PER_BRICK);
 
-        var compactedL2 = new List<ulong>(l2Bricks.Count * FlightVolume.LEAF_WORDS_PER_BRICK);
-        var allEmpty    = true;
-        var allSolid    = true;
-
-        for (var local = 0; local < FlightVolume.BLOCK_CELL_COUNT; ++local)
-        {
-            var val = l1Cells[local];
-
-            if (val == FlightVolume.CELL_EMPTY)
+            if (!brick.ContainsAnyExcept(0UL))
             {
-                allSolid = false;
                 continue;
             }
 
-            var brick      = l2Bricks[val - 1];
-            var brickEmpty = true;
-            var brickSolid = true;
-
-            for (var w = 0; w < FlightVolume.LEAF_WORDS_PER_BRICK; ++w)
-            {
-                var word = brick[w];
-
-                if (word != 0UL)
-                {
-                    brickEmpty = false;
-                }
-
-                if (word != ulong.MaxValue)
-                {
-                    brickSolid = false;
-                }
-            }
-
-            if (brickEmpty)
-            {
-                l1Cells[local] = FlightVolume.CELL_EMPTY;
-                allSolid       = false;
-            }
-            else if (brickSolid)
+            if (!brick.ContainsAnyExcept(ulong.MaxValue))
             {
                 l1Cells[local] = FlightVolume.CELL_SOLID;
-                allEmpty       = false;
+                ++solidCount;
+                continue;
             }
-            else
-            {
-                allEmpty = false;
-                allSolid = false;
-                var newBrickIdx = (compactedL2.Count / FlightVolume.LEAF_WORDS_PER_BRICK) + 1;
-                l1Cells[local] = newBrickIdx;
 
-                for (var w = 0; w < FlightVolume.LEAF_WORDS_PER_BRICK; ++w)
-                {
-                    compactedL2.Add(brick[w]);
-                }
-            }
+            brick.CopyTo(bricks[(mixedCount * FlightVolume.LEAF_WORDS_PER_BRICK)..]);
+            l1Cells[local] = ++mixedCount;
         }
 
-        if (allEmpty)
-        {
-            return new(FlightVolume.CELL_EMPTY, null, null);
-        }
-
-        if (allSolid)
+        if (solidCount == FlightVolume.BLOCK_CELL_COUNT)
         {
             return new(FlightVolume.CELL_SOLID, null, null);
         }
 
-        return new
-        (
-            1,
-            l1Cells,
-            compactedL2.Count > 0 ?
-                [.. compactedL2] :
-                null
-        );
+        if (mixedCount == 0 &&
+            solidCount == 0)
+        {
+            return new(FlightVolume.CELL_EMPTY, null, null);
+        }
+
+        var bits = bricks[..(mixedCount * FlightVolume.LEAF_WORDS_PER_BRICK)].ToArray();
+        return new(1, l1Cells, bits);
+    }
+
+    private readonly struct TriangleProjections
+    {
+        private readonly Vector4 axisX;
+        private readonly Vector4 axisY;
+        private readonly Vector4 axisZ;
+
+        private readonly Vector4 min;
+        private readonly Vector4 max;
+
+        public TriangleProjections(Vector3 a, Vector3 b, Vector3 c, Vector3 brickSize, float radius)
+        {
+            // 同时投影到面法线和三条边的面内法线，整块分离时跳过精确碰撞检测。
+            var normal = Vector3.Cross(b - a,  c - a);
+            var ab     = Vector3.Cross(normal, b - a);
+            var bc     = Vector3.Cross(normal, c - b);
+            var ca     = Vector3.Cross(normal, a - c);
+            axisX = new(normal.X, ab.X, bc.X, ca.X);
+            axisY = new(normal.Y, ab.Y, bc.Y, ca.Y);
+            axisZ = new(normal.Z, ab.Z, bc.Z, ca.Z);
+
+            var extent = (Vector4.Abs(axisX) * brickSize.X) +
+                         (Vector4.Abs(axisY) * brickSize.Y) +
+                         (Vector4.Abs(axisZ) * brickSize.Z);
+            var lengths = Vector4.SquareRoot((axisX * axisX) + (axisY * axisY) + (axisZ * axisZ));
+            var padding = (extent * 0.5f) + (lengths * radius);
+            var pa      = Project(a);
+            var pb      = Project(b);
+            var pc      = Project(c);
+            min = Vector4.Min(pa, Vector4.Min(pb, pc)) - padding;
+            max = Vector4.Max(pa, Vector4.Max(pb, pc)) + padding;
+        }
+
+        public bool Overlaps(Vector3 center)
+        {
+            var projection = Project(center);
+            return !Vector4.LessThanAny(projection, min) &&
+                   !Vector4.GreaterThanAny(projection, max);
+        }
+
+        private Vector4 Project(Vector3 point) =>
+            (axisX * point.X) + (axisY * point.Y) + (axisZ * point.Z);
     }
 
     private static bool TriangleIntersectsSphere
