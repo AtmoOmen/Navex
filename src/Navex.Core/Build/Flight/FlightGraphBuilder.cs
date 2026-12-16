@@ -9,7 +9,8 @@ internal static class FlightGraphBuilder
     private readonly record struct PortalCandidate
     (
         Vector3 Point,
-        bool    IsOpenBlock
+        bool    IsOpenBlock,
+        int     Clearance
     );
 
     private readonly record struct NodePairKey
@@ -798,7 +799,7 @@ internal static class FlightGraphBuilder
             l0ValB == FlightVolume.CELL_EMPTY)
         {
             var faceCenter = (volume.L0ToWorldCenter(l0X, l0Y, l0Z) + volume.L0ToWorldCenter(l0X + 1, l0Y, l0Z)) * 0.5f;
-            AccumulatePortal(portals, entryA, entryB, faceCenter, true);
+            AccumulatePortal(portals, entryA, entryB, faceCenter, true, 16);
             return;
         }
 
@@ -837,7 +838,7 @@ internal static class FlightGraphBuilder
                     var midY = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
                     var midZ = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
                     var pt   = (volume.VoxelToWorldCenter(vxA, midY, midZ) + volume.VoxelToWorldCenter(vxB, midY, midZ)) * 0.5f;
-                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true);
+                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
                     continue;
                 }
 
@@ -854,7 +855,7 @@ internal static class FlightGraphBuilder
                     DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB, decodeBfs);
                 }
 
-                for (var dy = FlightVolume.BLOCK_DIM - 1; dy >= 0; --dy)
+                for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
                 {
                     var vy = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + dy;
 
@@ -878,8 +879,9 @@ internal static class FlightGraphBuilder
                         if (nodeA >= 0 &&
                             nodeB >= 0)
                         {
-                            var pt = (volume.VoxelToWorldCenter(vxA, vy, vz) + volume.VoxelToWorldCenter(vxB, vy, vz)) * 0.5f;
-                            AccumulatePortal(portals, nodeA, nodeB, pt, false);
+                            var pt        = (volume.VoxelToWorldCenter(vxA, vy, vz) + volume.VoxelToWorldCenter(vxB, vy, vz)) * 0.5f;
+                            var clearance = ScoreFaceClearanceX(volume, vxA, vxB, vy, vz);
+                            AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
                         }
                     }
                 }
@@ -916,7 +918,7 @@ internal static class FlightGraphBuilder
             l0ValB == FlightVolume.CELL_EMPTY)
         {
             var faceCenter = (volume.L0ToWorldCenter(l0X, l0Y, l0Z) + volume.L0ToWorldCenter(l0X, l0Y + 1, l0Z)) * 0.5f;
-            AccumulatePortal(portals, entryA, entryB, faceCenter, true);
+            AccumulatePortal(portals, entryA, entryB, faceCenter, true, 16);
             return;
         }
 
@@ -955,7 +957,7 @@ internal static class FlightGraphBuilder
                     var midX = baseVx + (l1X * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
                     var midZ = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
                     var pt   = (volume.VoxelToWorldCenter(midX, vyA, midZ) + volume.VoxelToWorldCenter(midX, vyB, midZ)) * 0.5f;
-                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true);
+                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
                     continue;
                 }
 
@@ -996,8 +998,9 @@ internal static class FlightGraphBuilder
                         if (nodeA >= 0 &&
                             nodeB >= 0)
                         {
-                            var pt = (volume.VoxelToWorldCenter(vx, vyA, vz) + volume.VoxelToWorldCenter(vx, vyB, vz)) * 0.5f;
-                            AccumulatePortal(portals, nodeA, nodeB, pt, false);
+                            var pt        = (volume.VoxelToWorldCenter(vx, vyA, vz) + volume.VoxelToWorldCenter(vx, vyB, vz)) * 0.5f;
+                            var clearance = ScoreFaceClearanceY(volume, vx, vyA, vyB, vz);
+                            AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
                         }
                     }
                 }
@@ -1034,7 +1037,7 @@ internal static class FlightGraphBuilder
             l0ValB == FlightVolume.CELL_EMPTY)
         {
             var faceCenter = (volume.L0ToWorldCenter(l0X, l0Y, l0Z) + volume.L0ToWorldCenter(l0X, l0Y, l0Z + 1)) * 0.5f;
-            AccumulatePortal(portals, entryA, entryB, faceCenter, true);
+            AccumulatePortal(portals, entryA, entryB, faceCenter, true, 16);
             return;
         }
 
@@ -1073,7 +1076,7 @@ internal static class FlightGraphBuilder
                     var midX = baseVx + (l1X * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
                     var midY = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
                     var pt   = (volume.VoxelToWorldCenter(midX, midY, vzA) + volume.VoxelToWorldCenter(midX, midY, vzB)) * 0.5f;
-                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true);
+                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
                     continue;
                 }
 
@@ -1090,7 +1093,7 @@ internal static class FlightGraphBuilder
                     DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB, decodeBfs);
                 }
 
-                for (var dy = FlightVolume.BLOCK_DIM - 1; dy >= 0; --dy)
+                for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
                 {
                     var vy = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + dy;
 
@@ -1114,8 +1117,9 @@ internal static class FlightGraphBuilder
                         if (nodeA >= 0 &&
                             nodeB >= 0)
                         {
-                            var pt = (volume.VoxelToWorldCenter(vx, vy, vzA) + volume.VoxelToWorldCenter(vx, vy, vzB)) * 0.5f;
-                            AccumulatePortal(portals, nodeA, nodeB, pt, false);
+                            var pt        = (volume.VoxelToWorldCenter(vx, vy, vzA) + volume.VoxelToWorldCenter(vx, vy, vzB)) * 0.5f;
+                            var clearance = ScoreFaceClearanceZ(volume, vx, vy, vzA, vzB);
+                            AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
                         }
                     }
                 }
@@ -1228,7 +1232,8 @@ internal static class FlightGraphBuilder
         int                                      nodeA,
         int                                      nodeB,
         Vector3                                  point,
-        bool                                     isOpenBlock
+        bool                                     isOpenBlock,
+        int                                      clearance
     )
     {
         var key = nodeA < nodeB ?
@@ -1238,18 +1243,169 @@ internal static class FlightGraphBuilder
         if (portals.TryGetValue(key, out var existing))
         {
             var better = (isOpenBlock                         && !existing.IsOpenBlock) ||
-                         (isOpenBlock == existing.IsOpenBlock && point.Y > existing.Point.Y);
+                         (isOpenBlock == existing.IsOpenBlock && clearance > existing.Clearance);
 
             if (better)
             {
-                portals[key] = new(point, isOpenBlock);
+                portals[key] = new(point, isOpenBlock, clearance);
             }
         }
         else
         {
-            portals[key] = new(point, isOpenBlock);
+            portals[key] = new(point, isOpenBlock, clearance);
         }
     }
+
+    private static int ScoreFaceClearanceX
+    (
+        FlightVolume volume,
+        int          vxA,
+        int          vxB,
+        int          vy,
+        int          vz
+    )
+    {
+        var score = 0;
+
+        if (IsOpenPair(volume, vxA, vxB, vy + 1, vz))
+        {
+            score += 2;
+        }
+
+        if (IsOpenPair(volume, vxA, vxB, vy + 2, vz))
+        {
+            score += 2;
+        }
+
+        if (IsOpenPair(volume, vxA, vxB, vy - 1, vz))
+        {
+            score += 2;
+        }
+
+        if (IsOpenPair(volume, vxA, vxB, vy, vz + 1))
+        {
+            score += 1;
+        }
+
+        if (IsOpenPair(volume, vxA, vxB, vy, vz - 1))
+        {
+            score += 1;
+        }
+
+        return score;
+    }
+
+    private static int ScoreFaceClearanceY
+    (
+        FlightVolume volume,
+        int          vx,
+        int          vyA,
+        int          vyB,
+        int          vz
+    )
+    {
+        var score = 0;
+
+        if (IsOpenPairY(volume, vx + 1, vyA, vyB, vz))
+        {
+            score += 1;
+        }
+
+        if (IsOpenPairY(volume, vx - 1, vyA, vyB, vz))
+        {
+            score += 1;
+        }
+
+        if (IsOpenPairY(volume, vx, vyA, vyB, vz + 1))
+        {
+            score += 1;
+        }
+
+        if (IsOpenPairY(volume, vx, vyA, vyB, vz - 1))
+        {
+            score += 1;
+        }
+
+        return score;
+    }
+
+    private static int ScoreFaceClearanceZ
+    (
+        FlightVolume volume,
+        int          vx,
+        int          vy,
+        int          vzA,
+        int          vzB
+    )
+    {
+        var score = 0;
+
+        if (IsOpenPairZ(volume, vx, vy + 1, vzA, vzB))
+        {
+            score += 2;
+        }
+
+        if (IsOpenPairZ(volume, vx, vy + 2, vzA, vzB))
+        {
+            score += 2;
+        }
+
+        if (IsOpenPairZ(volume, vx, vy - 1, vzA, vzB))
+        {
+            score += 2;
+        }
+
+        if (IsOpenPairZ(volume, vx + 1, vy, vzA, vzB))
+        {
+            score += 1;
+        }
+
+        if (IsOpenPairZ(volume, vx - 1, vy, vzA, vzB))
+        {
+            score += 1;
+        }
+
+        return score;
+    }
+
+    private static bool IsOpenPair
+    (
+        FlightVolume volume,
+        int          vxA,
+        int          vxB,
+        int          vy,
+        int          vz
+    ) =>
+        (uint)vy < (uint)volume.TotalVoxelsY &&
+        (uint)vz < (uint)volume.TotalVoxelsZ &&
+        !volume.IsSolidVoxel(vxA, vy, vz)    &&
+        !volume.IsSolidVoxel(vxB, vy, vz);
+
+    private static bool IsOpenPairY
+    (
+        FlightVolume volume,
+        int          vx,
+        int          vyA,
+        int          vyB,
+        int          vz
+    ) =>
+        (uint)vx < (uint)volume.TotalVoxelsX &&
+        (uint)vz < (uint)volume.TotalVoxelsZ &&
+        !volume.IsSolidVoxel(vx, vyA, vz)    &&
+        !volume.IsSolidVoxel(vx, vyB, vz);
+
+    private static bool IsOpenPairZ
+    (
+        FlightVolume volume,
+        int          vx,
+        int          vy,
+        int          vzA,
+        int          vzB
+    ) =>
+        (uint)vx < (uint)volume.TotalVoxelsX &&
+        (uint)vy < (uint)volume.TotalVoxelsY &&
+        !volume.IsSolidVoxel(vx, vy, vzA)    &&
+        !volume.IsSolidVoxel(vx, vy, vzB);
 
     private static bool IsBrickBitSolid
     (

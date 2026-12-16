@@ -335,8 +335,8 @@ public sealed class NavigationMoveExecutor
     )
     {
         var reachRadius = isFinalStep ?
-                              MathF.Max(0.5f, tolerance) :
-                              MathF.Max(1.0f, tolerance);
+                              MathF.Max(0.5f,  tolerance) :
+                              MathF.Max(0.65f, tolerance);
         var distSq = Vector3.DistanceSquared(playerPos, step.End);
 
         if (distSq <= reachRadius * reachRadius)
@@ -345,7 +345,7 @@ public sealed class NavigationMoveExecutor
         }
 
         if (isFinalStep ||
-            distSq > 4f)
+            distSq > 1f)
         {
             return false;
         }

@@ -41,6 +41,8 @@ internal static class FlightVoxelizer
         float   LeafCellHeight,
         float   InvLeafCellSize,
         float   InvLeafCellHeight,
+        float   ClearanceRadius,
+        float   ClearanceHeight,
         float   RegionSizeX,
         float   RegionSizeY,
         float   RegionSizeZ,
@@ -196,15 +198,17 @@ internal static class FlightVoxelizer
             throw new ArgumentOutOfRangeException(nameof(options), "LeafCellSize 与 LeafCellHeight 必须是有限正数");
         }
 
-        var padY        = MathF.Max(0f, options.VerticalPadding);
-        var boundsMin   = new Vector3(WorldBounds.MIN, WorldBounds.MIN - padY, WorldBounds.MIN);
-        var extentY     = WorldBounds.EXTENT + (2f * padY);
-        var regionSizeX = options.LeafCellSize   * FlightVolume.REGION_VOXEL_DIM;
-        var regionSizeY = options.LeafCellHeight * FlightVolume.REGION_VOXEL_DIM;
-        var regionSizeZ = options.LeafCellSize   * FlightVolume.REGION_VOXEL_DIM;
-        var l0CountX    = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / regionSizeX));
-        var l0CountY    = Math.Max(1, (int)MathF.Ceiling(extentY            / regionSizeY));
-        var l0CountZ    = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / regionSizeZ));
+        var padY            = MathF.Max(0f,                          options.VerticalPadding);
+        var clearanceRadius = MathF.Max(options.LeafCellSize * 0.5f, options.ClearanceRadius);
+        var clearanceHeight = MathF.Max(options.LeafCellHeight,      options.ClearanceHeight);
+        var boundsMin       = new Vector3(WorldBounds.MIN, WorldBounds.MIN - padY, WorldBounds.MIN);
+        var extentY         = WorldBounds.EXTENT + (2f * padY);
+        var regionSizeX     = options.LeafCellSize   * FlightVolume.REGION_VOXEL_DIM;
+        var regionSizeY     = options.LeafCellHeight * FlightVolume.REGION_VOXEL_DIM;
+        var regionSizeZ     = options.LeafCellSize   * FlightVolume.REGION_VOXEL_DIM;
+        var l0CountX        = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / regionSizeX));
+        var l0CountY        = Math.Max(1, (int)MathF.Ceiling(extentY            / regionSizeY));
+        var l0CountZ        = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / regionSizeZ));
 
         return new
         (
@@ -213,6 +217,8 @@ internal static class FlightVoxelizer
             options.LeafCellHeight,
             1f / options.LeafCellSize,
             1f / options.LeafCellHeight,
+            clearanceRadius,
+            clearanceHeight,
             regionSizeX,
             regionSizeY,
             regionSizeZ,
@@ -249,7 +255,12 @@ internal static class FlightVoxelizer
                         continue;
                     }
 
-                    var worldBounds = GroundRasterizer.TransformBounds(instance.WorldTransform, part.LocalBounds);
+                    var rawBounds = GroundRasterizer.TransformBounds(instance.WorldTransform, part.LocalBounds);
+                    var worldBounds = new AABB
+                    (
+                        new(rawBounds.Min.X - spec.ClearanceRadius, rawBounds.Min.Y                  - spec.ClearanceHeight, rawBounds.Min.Z - spec.ClearanceRadius),
+                        new(rawBounds.Max.X + spec.ClearanceRadius, rawBounds.Max.Y, rawBounds.Max.Z + spec.ClearanceRadius)
+                    );
 
                     if (worldBounds.Max.X < spec.BoundsMin.X ||
                         worldBounds.Min.X > maxPosX          ||
@@ -311,7 +322,8 @@ internal static class FlightVoxelizer
 
         var l1Cells    = new int[FlightVolume.BLOCK_CELL_COUNT];
         var l2Bricks   = new List<ulong[]>();
-        var halfExtent = new Vector3(spec.LeafCellSize * 0.5f, spec.LeafCellHeight * 0.5f, spec.LeafCellSize * 0.5f);
+        var halfHeight = spec.ClearanceHeight * 0.5f;
+        var halfExtent = new Vector3(spec.ClearanceRadius, halfHeight, spec.ClearanceRadius);
         var jobSpan    = CollectionsMarshal.AsSpan(jobs);
 
         foreach (ref readonly var job in jobSpan)
@@ -355,26 +367,31 @@ internal static class FlightVoxelizer
                     var triMin = Vector3.Min(v0, Vector3.Min(v1, v2));
                     var triMax = Vector3.Max(v0, Vector3.Max(v1, v2));
 
-                    if (triMax.X < regMinX ||
-                        triMin.X > regMaxX ||
-                        triMax.Y < regMinY ||
-                        triMin.Y > regMaxY ||
-                        triMax.Z < regMinZ ||
-                        triMin.Z > regMaxZ)
+                    if (triMax.X + spec.ClearanceRadius < regMinX ||
+                        triMin.X - spec.ClearanceRadius > regMaxX ||
+                        triMax.Y                        < regMinY ||
+                        triMin.Y - spec.ClearanceHeight > regMaxY ||
+                        triMax.Z + spec.ClearanceRadius < regMinZ ||
+                        triMin.Z - spec.ClearanceRadius > regMaxZ)
                     {
                         continue;
                     }
 
-                    var minVx = Math.Clamp((int)MathF.Floor((triMin.X - regMinX) * spec.InvLeafCellSize),   0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var maxVx = Math.Clamp((int)MathF.Floor((triMax.X - regMinX) * spec.InvLeafCellSize),   0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var minVy = Math.Clamp((int)MathF.Floor((triMin.Y - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                    var minVx = Math.Clamp
+                        ((int)MathF.Floor((triMin.X - spec.ClearanceRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                    var maxVx = Math.Clamp
+                        ((int)MathF.Floor((triMax.X + spec.ClearanceRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                    var minVy = Math.Clamp
+                        ((int)MathF.Floor((triMin.Y - spec.ClearanceHeight - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var maxVy = Math.Clamp((int)MathF.Floor((triMax.Y - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var minVz = Math.Clamp((int)MathF.Floor((triMin.Z - regMinZ) * spec.InvLeafCellSize),   0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var maxVz = Math.Clamp((int)MathF.Floor((triMax.Z - regMinZ) * spec.InvLeafCellSize),   0, FlightVolume.REGION_VOXEL_DIM - 1);
+                    var minVz = Math.Clamp
+                        ((int)MathF.Floor((triMin.Z - spec.ClearanceRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                    var maxVz = Math.Clamp
+                        ((int)MathF.Floor((triMax.Z + spec.ClearanceRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
 
                     for (var vy = minVy; vy <= maxVy; ++vy)
                     {
-                        var centerY = regMinY + ((vy + 0.5f) * spec.LeafCellHeight);
+                        var boxCenterY = regMinY + ((vy + 0.5f) * spec.LeafCellHeight) + halfHeight;
 
                         for (var vz = minVz; vz <= maxVz; ++vz)
                         {
@@ -395,7 +412,7 @@ internal static class FlightVoxelizer
                                     continue;
                                 }
 
-                                var center = new Vector3(regMinX + ((vx + 0.5f) * spec.LeafCellSize), centerY, centerZ);
+                                var center = new Vector3(regMinX + ((vx + 0.5f) * spec.LeafCellSize), boxCenterY, centerZ);
 
                                 if (!TriangleIntersectsBox(v0, v1, v2, center, halfExtent))
                                 {
