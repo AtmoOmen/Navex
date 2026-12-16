@@ -318,7 +318,7 @@ internal readonly struct Localization
                            /nx mesh reload：重新加载当前区域的导航数据，优先使用缓存。
                            /nx mesh rebuild：重新构建当前区域的导航数据，不使用缓存。
                            /nx move <X> <Y> <Z> [fly] [tol=<米>]：寻路移动到指定世界坐标。
-                           /nx move flag [fly] [tol=<米>]：寻路移动到地图旗标。
+                           /nx move flag [fly] [tol=<米>]：寻路移动到地图标点。
                            /nx move target [fly] [tol=<米>]：寻路移动到当前目标。
                            /nx move focus [fly] [tol=<米>]：寻路移动到焦点目标。
                            /nx move stop：停止当前移动并清空路径。
@@ -458,7 +458,7 @@ internal readonly struct Localization
 
     public string CommandNoFlag => Select
     (
-        chineseSimplified: "当前没有设置地图旗标。",
+        chineseSimplified: "当前没有设置地图标点。",
         english: "No map flag is currently set.",
         japanese: "現在地図のフラッグが設定されていません。",
         german: "Derzeit ist keine Kartenmarkierung gesetzt.",
@@ -469,7 +469,7 @@ internal readonly struct Localization
 
     public string CommandFlagDifferentTerritory => Select
     (
-        chineseSimplified: "当前地图旗标不在所在区域。",
+        chineseSimplified: "当前地图标点不在所在区域。",
         english: "The map flag is in a different zone.",
         japanese: "地図のフラッグは現在のエリアにありません。",
         german: "Die Kartenmarkierung befindet sich in einem anderen Gebiet.",
@@ -480,7 +480,7 @@ internal readonly struct Localization
 
     public string CommandFlagUnresolvable => Select
     (
-        chineseSimplified: "无法在地图旗标附近找到合理的导航坐标。",
+        chineseSimplified: "无法在地图标点附近找到合理的导航坐标。",
         english: "Unable to resolve a valid world position near the map flag.",
         japanese: "地図のフラッグ付近に有効な座標を見つけられませんでした。",
         german: "In der Nähe der Kartenmarkierung konnte keine gültige Position gefunden werden.",
