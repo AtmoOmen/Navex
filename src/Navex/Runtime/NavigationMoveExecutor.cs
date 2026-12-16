@@ -294,9 +294,10 @@ public sealed class NavigationMoveExecutor
         while (activePath      != null &&
                activeStepIndex < activePath.Steps.Count)
         {
-            var step = activePath.Steps[activeStepIndex];
+            var step        = activePath.Steps[activeStepIndex];
+            var isFinalStep = activeStepIndex == activePath.Steps.Count - 1;
 
-            if (!IsStepReached(step, playerPos))
+            if (!IsStepReached(step, playerPos, isFinalStep))
             {
                 break;
             }
@@ -310,18 +311,81 @@ public sealed class NavigationMoveExecutor
     private bool IsStepReached
     (
         NavigationStep step,
-        Vector3        playerPos
+        Vector3        playerPos,
+        bool           isFinalStep
     )
     {
         var tolerance = MathF.Max(DEFAULT_STEP_TOLERANCE, step.Tolerance);
 
         return step.Action switch
         {
-            NavigationActionKind.Fly     => Vector3.Distance(playerPos, step.End) <= MathF.Max(0.5f, tolerance),
-            NavigationActionKind.Takeoff => IsAirborne && Vector3.Distance(playerPos,  step.End) <= MathF.Max(1.0f, tolerance),
-            NavigationActionKind.Land    => !IsAirborne || Vector3.Distance(playerPos, step.End) <= MathF.Max(0.6f, tolerance),
+            NavigationActionKind.Fly     => IsFlightStepReached(step, playerPos, tolerance, isFinalStep),
+            NavigationActionKind.Takeoff => IsTakeoffStepReached(step, playerPos, tolerance),
+            NavigationActionKind.Land    => IsLandStepReached(step, playerPos, isFinalStep),
             _                            => IsHorizontalReached(playerPos, step.End, tolerance)
         };
+    }
+
+    private static bool IsFlightStepReached
+    (
+        NavigationStep step,
+        Vector3        playerPos,
+        float          tolerance,
+        bool           isFinalStep
+    )
+    {
+        var reachRadius = isFinalStep ?
+                              MathF.Max(0.5f, tolerance) :
+                              MathF.Max(1.0f, tolerance);
+        var distSq = Vector3.DistanceSquared(playerPos, step.End);
+
+        if (distSq <= reachRadius * reachRadius)
+        {
+            return true;
+        }
+
+        if (isFinalStep ||
+            distSq > 4f)
+        {
+            return false;
+        }
+
+        var segDir = step.End - step.Start;
+        return segDir.LengthSquared()                    > 0.01f &&
+               Vector3.Dot(playerPos - step.End, segDir) >= 0f;
+    }
+
+    private bool IsTakeoffStepReached
+    (
+        NavigationStep step,
+        Vector3        playerPos,
+        float          tolerance
+    )
+    {
+        if (!IsAirborne)
+        {
+            return false;
+        }
+
+        return Vector3.Distance(playerPos, step.End) <= MathF.Max(1.0f, tolerance) ||
+               playerPos.Y                           >= step.End.Y - 0.5f;
+    }
+
+    private bool IsLandStepReached
+    (
+        NavigationStep step,
+        Vector3        playerPos,
+        bool           isFinalStep
+    )
+    {
+        if (!IsAirborne)
+        {
+            return true;
+        }
+
+        return isFinalStep                                &&
+               step.Tolerance                        > 0f &&
+               Vector3.Distance(playerPos, step.End) <= step.Tolerance;
     }
 
     private static bool IsHorizontalReached
@@ -344,8 +408,39 @@ public sealed class NavigationMoveExecutor
         Vector3        playerPos
     )
     {
+        var now = DateTime.UtcNow;
+
+        if (step.Action == NavigationActionKind.Takeoff &&
+            !IsAirborne)
+        {
+            movement.Enabled = false;
+            camera.Enabled   = false;
+
+            if (now >= nextJumpAllowedAt &&
+                gameControl.CanJump())
+            {
+                gameControl.ExecuteJump();
+                nextJumpAllowedAt = now.AddSeconds(JUMP_COOLDOWN_SECONDS);
+            }
+
+            gameControl.ResetAFKTime();
+            return;
+        }
+
         var verticalControl = step.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff or NavigationActionKind.Land;
         var target          = step.End;
+
+        if (step.Action == NavigationActionKind.Land &&
+            IsAirborne)
+        {
+            var dx = target.X - playerPos.X;
+            var dz = target.Z - playerPos.Z;
+
+            if ((dx * dx) + (dz * dz) <= 1f)
+            {
+                target.Y -= 1.5f;
+            }
+        }
 
         movement.Enabled              = true;
         movement.DesiredPosition      = target;
@@ -358,7 +453,7 @@ public sealed class NavigationMoveExecutor
             camera.Enabled        = true;
             camera.DesiredAzimuth = Angle.FromDirectionXZ(delta) + 180.Degrees();
             camera.DesiredAltitude = verticalControl ?
-                                         Angle.FromDirection(new(delta.Y, new Vector2(delta.X, delta.Z).Length())) :
+                                         -Angle.FromDirection(new(delta.Y, new Vector2(delta.X, delta.Z).Length())) :
                                          default;
         }
         else
@@ -366,11 +461,8 @@ public sealed class NavigationMoveExecutor
             camera.Enabled = false;
         }
 
-        var now = DateTime.UtcNow;
-
-        if ((step.Action == NavigationActionKind.Jump ||
-             (step.Action == NavigationActionKind.Takeoff && !IsAirborne)) &&
-            now >= nextJumpAllowedAt                                       &&
+        if (step.Action == NavigationActionKind.Jump &&
+            now         >= nextJumpAllowedAt         &&
             gameControl.CanJump())
         {
             gameControl.ExecuteJump();

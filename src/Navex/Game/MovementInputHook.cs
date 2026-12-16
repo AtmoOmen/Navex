@@ -125,9 +125,9 @@ public sealed unsafe class MovementInputHook : IDisposable
             (IgnoreUserInput ||
              (*sumLeft    == 0 &&
               *sumForward == 0)) &&
-            DirectionToDestination(false) is { } relDir)
+            DirectionToDestination() is { } relDir)
         {
-            var dir = relDir.Horizontal.ToDirection();
+            var dir = relDir.ToDirection();
             *sumLeft    = dir.X;
             *sumForward = dir.Y;
         }
@@ -136,7 +136,9 @@ public sealed unsafe class MovementInputHook : IDisposable
             (IgnoreUserInput ||
              *sumTurnLeft == 0) &&
             ResolveFacingTurnInput() is { } turnInput)
+        {
             *sumTurnLeft = turnInput;
+        }
     }
 
     private void RMIFlyDetour
@@ -154,43 +156,135 @@ public sealed unsafe class MovementInputHook : IDisposable
              (result->Forward == 0 &&
               result->Left    == 0 &&
               result->Up      == 0)) &&
-            DirectionToDestination(AllowVerticalControl) is { } relDir)
+            TryComputeFlightDirection(out var localDir))
         {
-            var dir = relDir.Horizontal.ToDirection();
-            result->Forward = dir.Y;
-            result->Left    = dir.X;
-            result->Up = AllowVerticalControl ?
-                             relDir.Vertical.Rad :
-                             0;
+            WriteFlightInput(result, localDir);
         }
 
         if ((IgnoreUserInput ||
              result->Turn == 0) &&
             ResolveFacingTurnInput() is { } turnInput)
+        {
             result->Turn = turnInput;
+        }
     }
 
-    private (Angle Horizontal, Angle Vertical)? DirectionToDestination
-    (
-        bool allowVertical
-    )
+    private Angle? DirectionToDestination()
     {
         var player = objectTable.LocalPlayer;
+
         if (player == null)
+        {
             return null;
+        }
 
         var dist = DesiredPosition - player.Position;
+
         if (dist.LengthSquared() <= Precision * Precision)
+        {
             return null;
+        }
 
         var dirH = Angle.FromDirectionXZ(dist);
-        var dirV = allowVertical ?
-                       Angle.FromDirection(new(dist.Y, new Vector2(dist.X, dist.Z).Length())) :
-                       default;
         var refDir = legacyMode ?
                          ((CameraEx*)CameraManager.Instance()->GetActiveCamera())->DirH.Radians() + 180.Degrees() :
                          player.Rotation.Radians();
-        return (dirH - refDir, dirV);
+        return dirH - refDir;
+    }
+
+    private bool TryComputeFlightDirection
+    (
+        out Vector3 localDir
+    )
+    {
+        localDir = default;
+
+        var player = objectTable.LocalPlayer;
+
+        if (player == null)
+        {
+            return false;
+        }
+
+        var dist = DesiredPosition - player.Position;
+
+        if (!AllowVerticalControl)
+        {
+            dist.Y = 0f;
+        }
+
+        var distSq = dist.LengthSquared();
+
+        if (distSq <= Precision * Precision)
+        {
+            return false;
+        }
+
+        var invLen = 1f     / MathF.Sqrt(distSq);
+        var worldX = dist.X * invLen;
+        var worldY = dist.Y * invLen;
+        var worldZ = dist.Z * invLen;
+
+        var (sinYaw, cosYaw) = MathF.SinCos(player.Rotation);
+        var localX = (worldX * cosYaw) - (worldZ * sinYaw);
+        var localZ = (worldX * sinYaw) + (worldZ * cosYaw);
+
+        localDir = new(localX, worldY, localZ);
+        return true;
+    }
+
+    private static void WriteFlightInput
+    (
+        PlayerMoveControllerFlyInput* result,
+        Vector3                       localDir
+    )
+    {
+        result->DirMode              = 0;
+        result->HaveBackwardOrStrafe = 0;
+        result->Turn                 = 0f;
+
+        var horizSq = (localDir.X * localDir.X) + (localDir.Z * localDir.Z);
+
+        if (horizSq < 1e-8f)
+        {
+            result->Forward       = 0f;
+            result->Left          = 0f;
+            result->PitchOverride = 0f;
+            result->Up = localDir.Y >= 0f ?
+                             1f :
+                             -1f;
+            return;
+        }
+
+        var yzLen = MathF.Sqrt((localDir.Y * localDir.Y) + (localDir.Z * localDir.Z));
+
+        if (yzLen <= 1e-5f)
+        {
+            result->Forward = 0f;
+            result->Left = localDir.X >= 0f ?
+                               1f :
+                               -1f;
+            result->Up            = 0f;
+            result->PitchOverride = 1e-5f;
+            return;
+        }
+
+        var forward = localDir.Z >= 0f ?
+                          yzLen :
+                          -yzLen;
+        var pitch = forward > 0f ?
+                        MathF.Atan2(-localDir.Y, localDir.Z) :
+                        MathF.Atan2(localDir.Y,  -localDir.Z);
+
+        if (MathF.Abs(pitch) < 1e-5f)
+        {
+            pitch = 1e-5f;
+        }
+
+        result->Forward       = forward;
+        result->Left          = localDir.X;
+        result->Up            = 0f;
+        result->PitchOverride = pitch;
     }
 
     private float? ResolveFacingTurnInput()

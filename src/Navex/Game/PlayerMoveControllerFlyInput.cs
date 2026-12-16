@@ -18,7 +18,7 @@ public struct PlayerMoveControllerFlyInput
     public float Turn;
 
     [FieldOffset(0x10)]
-    public float U10;
+    public float PitchOverride;
 
     [FieldOffset(0x14)]
     public byte DirMode;
