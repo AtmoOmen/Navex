@@ -47,10 +47,13 @@ internal static class FlightVoxelizer
         float   LeafCellHeight,
         float   InvLeafCellSize,
         float   InvLeafCellHeight,
-        float   SphereRadius,
-        float   SphereCenterY,
-        float   SphereBottomOffset,
-        float   SphereTopOffset,
+        float   CapsuleRadius,
+        float   CapsuleBottomCenterY,
+        float   CapsuleTopCenterY,
+        float   CapsuleMidCenterY,
+        float   CapsuleHalfSegmentY,
+        float   CapsuleBottomOffset,
+        float   CapsuleTopOffset,
         float   RegionSizeX,
         float   RegionSizeY,
         float   RegionSizeZ,
@@ -214,10 +217,13 @@ internal static class FlightVoxelizer
             LEAF_CELL_HEIGHT,
             1f / LEAF_CELL_SIZE,
             1f / LEAF_CELL_HEIGHT,
-            WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
-            WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
-            WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
-            WorldCharacterPhysics.CHARACTER_HEIGHT,
+            WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS,
+            WorldCharacterPhysics.FLIGHT_CAPSULE_BOTTOM_CENTER_Y,
+            WorldCharacterPhysics.FLIGHT_CAPSULE_TOP_CENTER_Y,
+            WorldCharacterPhysics.FLIGHT_CAPSULE_MID_CENTER_Y,
+            WorldCharacterPhysics.FLIGHT_CAPSULE_HALF_SEGMENT_Y,
+            -WorldCharacterPhysics.FLIGHT_GROUND_CLEARANCE,
+            WorldCharacterPhysics.FLIGHT_HEAD_CLEARANCE,
             REGION_SIZE_X,
             REGION_SIZE_Y,
             REGION_SIZE_Z,
@@ -257,8 +263,8 @@ internal static class FlightVoxelizer
                     var rawBounds = GroundRasterizer.TransformBounds(instance.WorldTransform, part.LocalBounds);
                     var worldBounds = new AABB
                     (
-                        new(rawBounds.Min.X - spec.SphereRadius, rawBounds.Min.Y - spec.SphereTopOffset, rawBounds.Min.Z    - spec.SphereRadius),
-                        new(rawBounds.Max.X + spec.SphereRadius, rawBounds.Max.Y - spec.SphereBottomOffset, rawBounds.Max.Z + spec.SphereRadius)
+                        new(rawBounds.Min.X - spec.CapsuleRadius, rawBounds.Min.Y - spec.CapsuleTopOffset, rawBounds.Min.Z    - spec.CapsuleRadius),
+                        new(rawBounds.Max.X + spec.CapsuleRadius, rawBounds.Max.Y - spec.CapsuleBottomOffset, rawBounds.Max.Z + spec.CapsuleRadius)
                     );
 
                     if (worldBounds.Max.X < spec.BoundsMin.X ||
@@ -322,12 +328,13 @@ internal static class FlightVoxelizer
 
         bricks.Clear();
 
-        var origin         = new Vector3(regMinX,           regMinY,             regMinZ);
-        var cellSize       = new Vector3(spec.LeafCellSize, spec.LeafCellHeight, spec.LeafCellSize);
-        var brickSize      = cellSize * FlightVolume.BLOCK_DIM;
-        var firstCenter    = origin + (brickSize * 0.5f) + new Vector3(0f, spec.SphereCenterY, 0f);
-        var sphereRadiusSq = spec.SphereRadius * spec.SphereRadius;
-        var jobSpan        = CollectionsMarshal.AsSpan(jobs);
+        var origin          = new Vector3(regMinX,           regMinY,             regMinZ);
+        var cellSize        = new Vector3(spec.LeafCellSize, spec.LeafCellHeight, spec.LeafCellSize);
+        var brickSize       = cellSize * FlightVolume.BLOCK_DIM;
+        var brickSweepSize  = brickSize with { Y = brickSize.Y + (2f * spec.CapsuleHalfSegmentY) };
+        var firstCenter     = origin + (brickSize * 0.5f) + new Vector3(0f, spec.CapsuleMidCenterY, 0f);
+        var capsuleRadiusSq = spec.CapsuleRadius * spec.CapsuleRadius;
+        var jobSpan         = CollectionsMarshal.AsSpan(jobs);
 
         foreach (ref readonly var job in jobSpan)
         {
@@ -370,30 +377,30 @@ internal static class FlightVoxelizer
                     var triMin = Vector3.Min(v0, Vector3.Min(v1, v2));
                     var triMax = Vector3.Max(v0, Vector3.Max(v1, v2));
 
-                    if (triMax.X + spec.SphereRadius       < regMinX ||
-                        triMin.X - spec.SphereRadius       > regMaxX ||
-                        triMax.Y - spec.SphereBottomOffset < regMinY ||
-                        triMin.Y - spec.SphereTopOffset    > regMaxY ||
-                        triMax.Z + spec.SphereRadius       < regMinZ ||
-                        triMin.Z - spec.SphereRadius       > regMaxZ)
+                    if (triMax.X + spec.CapsuleRadius       < regMinX ||
+                        triMin.X - spec.CapsuleRadius       > regMaxX ||
+                        triMax.Y - spec.CapsuleBottomOffset < regMinY ||
+                        triMin.Y - spec.CapsuleTopOffset    > regMaxY ||
+                        triMax.Z + spec.CapsuleRadius       < regMinZ ||
+                        triMin.Z - spec.CapsuleRadius       > regMaxZ)
                     {
                         continue;
                     }
 
                     var minVx = Math.Clamp
-                        ((int)MathF.Floor((triMin.X - spec.SphereRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMin.X - spec.CapsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var maxVx = Math.Clamp
-                        ((int)MathF.Floor((triMax.X + spec.SphereRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMax.X + spec.CapsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var minVy = Math.Clamp
-                        ((int)MathF.Floor((triMin.Y - spec.SphereTopOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMin.Y - spec.CapsuleTopOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var maxVy = Math.Clamp
-                        ((int)MathF.Floor((triMax.Y - spec.SphereBottomOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMax.Y - spec.CapsuleBottomOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var minVz = Math.Clamp
-                        ((int)MathF.Floor((triMin.Z - spec.SphereRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMin.Z - spec.CapsuleRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
                     var maxVz = Math.Clamp
-                        ((int)MathF.Floor((triMax.Z + spec.SphereRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                        ((int)MathF.Floor((triMax.Z + spec.CapsuleRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
 
-                    var bounds = new TriangleProjections(v0, v1, v2, brickSize, spec.SphereRadius);
+                    var bounds = new TriangleProjections(v0, v1, v2, brickSweepSize, spec.CapsuleRadius);
 
                     for (var by = minVy >> FlightVolume.BLOCK_SHIFT; by <= maxVy >> FlightVolume.BLOCK_SHIFT; ++by)
                     {
@@ -429,21 +436,35 @@ internal static class FlightVoxelizer
 
                                 for (var vy = firstY; vy <= lastY; ++vy)
                                 {
-                                    var     sphereY    = regMinY + ((vy           + 0.5f) * spec.LeafCellHeight) + spec.SphereCenterY;
-                                    ref var layer      = ref bricks[wordBase + vy - baseY];
-                                    var     candidates = layerMask & ~layer;
+                                    var     voxelY         = regMinY + ((vy + 0.5f) * spec.LeafCellHeight);
+                                    var     capsuleBottomY = voxelY  + spec.CapsuleBottomCenterY;
+                                    var     capsuleTopY    = voxelY  + spec.CapsuleTopCenterY;
+                                    ref var layer          = ref bricks[wordBase + vy - baseY];
+                                    var     candidates     = layerMask & ~layer;
 
                                     while (candidates != 0)
                                     {
                                         var bit = BitOperations.TrailingZeroCount(candidates);
                                         candidates &= candidates - 1;
 
-                                        var vx      = baseX   + (bit & FlightVolume.BLOCK_MASK);
-                                        var vz      = baseZ   + (bit >> FlightVolume.BLOCK_SHIFT);
-                                        var sphereX = regMinX + ((vx + 0.5f) * spec.LeafCellSize);
-                                        var sphereZ = regMinZ + ((vz + 0.5f) * spec.LeafCellSize);
+                                        var vx       = baseX   + (bit & FlightVolume.BLOCK_MASK);
+                                        var vz       = baseZ   + (bit >> FlightVolume.BLOCK_SHIFT);
+                                        var capsuleX = regMinX + ((vx + 0.5f) * spec.LeafCellSize);
+                                        var capsuleZ = regMinZ + ((vz + 0.5f) * spec.LeafCellSize);
 
-                                        if (TriangleIntersectsSphere(v0, v1, v2, new(sphereX, sphereY, sphereZ), sphereRadiusSq))
+                                        if (TriangleIntersectsVerticalCapsule
+                                            (
+                                                v0,
+                                                v1,
+                                                v2,
+                                                triMin.Y,
+                                                triMax.Y,
+                                                capsuleX,
+                                                capsuleBottomY,
+                                                capsuleTopY,
+                                                capsuleZ,
+                                                capsuleRadiusSq
+                                            ))
                                         {
                                             layer |= 1UL << bit;
                                         }
@@ -540,6 +561,145 @@ internal static class FlightVoxelizer
 
         private Vector4 Project(Vector3 point) =>
             (axisX * point.X) + (axisY * point.Y) + (axisZ * point.Z);
+    }
+
+    private static bool TriangleIntersectsVerticalCapsule
+    (
+        Vector3 a,
+        Vector3 b,
+        Vector3 c,
+        float   triMinY,
+        float   triMaxY,
+        float   x,
+        float   yBottom,
+        float   yTop,
+        float   z,
+        float   radiusSq
+    )
+    {
+        if (TriangleIntersectsSphere(a, b, c, new(x, yBottom, z), radiusSq) ||
+            TriangleIntersectsSphere(a, b, c, new(x, yTop, z),    radiusSq))
+        {
+            return true;
+        }
+
+        if (yTop    < triMinY ||
+            yBottom > triMaxY)
+        {
+            return false;
+        }
+
+        if (VerticalSegmentIntersectsTriangle(a, b, c, x, yBottom, yTop, z))
+        {
+            return true;
+        }
+
+        return VerticalSegmentNearEdge(a, b, x, yBottom, yTop, z, radiusSq) ||
+               VerticalSegmentNearEdge(b, c, x, yBottom, yTop, z, radiusSq) ||
+               VerticalSegmentNearEdge(c, a, x, yBottom, yTop, z, radiusSq);
+    }
+
+    private static bool VerticalSegmentIntersectsTriangle
+    (
+        Vector3 a,
+        Vector3 b,
+        Vector3 c,
+        float   x,
+        float   yBottom,
+        float   yTop,
+        float   z
+    )
+    {
+        var abX = b.X         - a.X;
+        var abZ = b.Z         - a.Z;
+        var acX = c.X         - a.X;
+        var acZ = c.Z         - a.Z;
+        var det = (abX * acZ) - (abZ * acX);
+
+        if (MathF.Abs(det) <= 1e-8f)
+        {
+            return false;
+        }
+
+        var apX    = x - a.X;
+        var apZ    = z - a.Z;
+        var invDet = 1f                          / det;
+        var u      = ((apX * acZ) - (apZ * acX)) * invDet;
+
+        if (u is < 0f or > 1f)
+        {
+            return false;
+        }
+
+        var v = ((abX * apZ) - (abZ * apX)) * invDet;
+
+        if (v     < 0f ||
+            u + v > 1f)
+        {
+            return false;
+        }
+
+        var hitY = a.Y + (u * (b.Y - a.Y)) + (v * (c.Y - a.Y));
+        return hitY >= yBottom &&
+               hitY <= yTop;
+    }
+
+    private static bool VerticalSegmentNearEdge
+    (
+        Vector3 p,
+        Vector3 q,
+        float   x,
+        float   yBottom,
+        float   yTop,
+        float   z,
+        float   radiusSq
+    )
+    {
+        var   dy = q.Y - p.Y;
+        float tMin;
+        float tMax;
+
+        if (MathF.Abs(dy) <= 1e-8f)
+        {
+            if (p.Y < yBottom ||
+                p.Y > yTop)
+            {
+                return false;
+            }
+
+            tMin = 0f;
+            tMax = 1f;
+        }
+        else
+        {
+            var invDy = 1f              / dy;
+            var t0    = (yBottom - p.Y) * invDy;
+            var t1    = (yTop    - p.Y) * invDy;
+
+            if (t0 > t1)
+            {
+                (t0, t1) = (t1, t0);
+            }
+
+            tMin = MathF.Max(0f, t0);
+            tMax = MathF.Min(1f, t1);
+
+            if (tMin > tMax)
+            {
+                return false;
+            }
+        }
+
+        var dx      = q.X       - p.X;
+        var dz      = q.Z       - p.Z;
+        var horizSq = (dx * dx) + (dz * dz);
+        var t = horizSq > 1e-8f ?
+                    Math.Clamp((((x - p.X) * dx) + ((z - p.Z) * dz)) / horizSq, tMin, tMax) :
+                    tMin;
+
+        var closestX = p.X + (dx * t) - x;
+        var closestZ = p.Z + (dz * t) - z;
+        return (closestX * closestX) + (closestZ * closestZ) <= radiusSq;
     }
 
     private static bool TriangleIntersectsSphere

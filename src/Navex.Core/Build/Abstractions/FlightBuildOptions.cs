@@ -1,3 +1,6 @@
+using System.Globalization;
+using Navex.Core.World;
+
 namespace Navex.Core.Build.Abstractions;
 
 public sealed record FlightBuildOptions
@@ -5,5 +8,9 @@ public sealed record FlightBuildOptions
     public int CustomizationVersion { get; init; }
 
     public static string ComputeBuildSignature() =>
-        "v=3;r=0.50;cy=1.01;";
+        string.Create
+        (
+            CultureInfo.InvariantCulture,
+            $"v=4;r={WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS:F2};gc={WorldCharacterPhysics.FLIGHT_GROUND_CLEARANCE:F2};hc={WorldCharacterPhysics.FLIGHT_HEAD_CLEARANCE:F2};"
+        );
 }

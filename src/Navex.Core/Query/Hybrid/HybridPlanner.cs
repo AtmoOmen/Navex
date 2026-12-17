@@ -19,7 +19,7 @@ public sealed class HybridPlanner
 
     private const float TAKEOFF_CLEARANCE_Y = 2.5f;
 
-    private const float LAND_APPROACH_Y = 1.5f;
+    private const float LAND_APPROACH_Y = 2.0f;
 
     private static readonly Vector3 OpenProbeHalfExtents = new(4f, 6f, 4f);
 

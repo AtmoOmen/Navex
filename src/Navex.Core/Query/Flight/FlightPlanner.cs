@@ -1251,9 +1251,38 @@ public sealed class FlightPlanner : IFlightPlanner
                 continue;
             }
 
-            var cutA    = Vector3.Lerp(b, a, bestT);
-            var cutC    = Vector3.Lerp(b, c, bestT);
-            var savings = (lenA * bestT) + (lenC * bestT) - Vector3.Distance(cutA, cutC);
+            var shortLen = MathF.Min(lenA, lenC);
+            var cutDist  = shortLen * bestT;
+
+            if (cutDist <= CORNER_SAFETY_MARGIN)
+            {
+                if (result != null)
+                {
+                    AppendWaypoint(result, b);
+                }
+
+                lastA = b;
+                continue;
+            }
+
+            var safeT = bestT * ((cutDist - CORNER_SAFETY_MARGIN) / cutDist);
+            var cutA  = Vector3.Lerp(b, a, safeT);
+            var cutC  = Vector3.Lerp(b, c, safeT);
+
+            if (volume.IsSolidWorld(cutA) ||
+                volume.IsSolidWorld(cutC) ||
+                !FlightSpatialQuery.HasLineOfSight(volume, cutA, cutC, avoidance))
+            {
+                if (result != null)
+                {
+                    AppendWaypoint(result, b);
+                }
+
+                lastA = b;
+                continue;
+            }
+
+            var savings = (lenA * safeT) + (lenC * safeT) - Vector3.Distance(cutA, cutC);
 
             if (savings < MIN_CUT_SAVINGS)
             {
