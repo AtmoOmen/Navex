@@ -87,9 +87,7 @@ internal sealed class WindowHost
                                 debugWindow.IsOpen;
 
         if (needsOverlayFrame)
-        {
             debugDrawer.StartFrame(needsMeshSurface);
-        }
 
         windowSystem.Draw();
 

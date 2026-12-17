@@ -76,12 +76,8 @@ internal static class FlightVoxelizer
         var activeRegions = new List<int>();
 
         for (var i = 0; i < l0Total; ++i)
-        {
             if (buckets[i] is { Count: > 0 })
-            {
                 activeRegions.Add(i);
-            }
-        }
 
         activeRegions.Sort((lhs, rhs) => buckets[rhs]!.Count.CompareTo(buckets[lhs]!.Count));
 
@@ -116,9 +112,7 @@ internal static class FlightVoxelizer
             );
         }
         else
-        {
             progress?.Report(0.75d);
-        }
 
         var l0Cells     = new int[l0Total];
         var l1BlockList = new List<int[]>();
@@ -129,9 +123,7 @@ internal static class FlightVoxelizer
             var region = results[i];
 
             if (region == null)
-            {
                 continue;
-            }
 
             var l0Index = activeRegions[i];
 
@@ -146,9 +138,7 @@ internal static class FlightVoxelizer
             l1BlockList.Add(region.L1Cells);
 
             if (region.L2Bits != null)
-            {
                 l2WordCount += region.L2Bits.Length;
-            }
         }
 
         var l1Cells      = new int[l1BlockList.Count * FlightVolume.BLOCK_CELL_COUNT];
@@ -160,9 +150,7 @@ internal static class FlightVoxelizer
             var region = results[i];
 
             if (region?.L1Cells == null)
-            {
                 continue;
-            }
 
             var l0Index      = activeRegions[i];
             var l1BlockIndex = l0Cells[l0Index] - 1;
@@ -256,9 +244,7 @@ internal static class FlightVoxelizer
                 {
                     if (part.Vertices.Count   == 0 ||
                         part.Primitives.Count == 0)
-                    {
                         continue;
-                    }
 
                     var rawBounds = GroundRasterizer.TransformBounds(instance.WorldTransform, part.LocalBounds);
                     var worldBounds = new AABB
@@ -273,9 +259,7 @@ internal static class FlightVoxelizer
                         worldBounds.Min.Y > maxPosY          ||
                         worldBounds.Max.Z < spec.BoundsMin.Z ||
                         worldBounds.Min.Z > maxPosZ)
-                    {
                         continue;
-                    }
 
                     var minX = Math.Clamp((int)MathF.Floor((worldBounds.Min.X - spec.BoundsMin.X) * invX), 0, spec.L0CountX - 1);
                     var maxX = Math.Clamp((int)MathF.Floor((worldBounds.Max.X - spec.BoundsMin.X) * invX), 0, spec.L0CountX - 1);
@@ -344,9 +328,7 @@ internal static class FlightVoxelizer
                 job.WorldBounds.Min.Y > regMaxY ||
                 job.WorldBounds.Max.Z < regMinZ ||
                 job.WorldBounds.Min.Z > regMaxZ)
-            {
                 continue;
-            }
 
             var vertices   = job.Part.VertexSpan;
             var primitives = job.Part.PrimitiveSpan;
@@ -357,18 +339,14 @@ internal static class FlightVoxelizer
                 var transform = job.Instance.WorldTransform;
 
                 for (var i = 0; i < vertices.Length; ++i)
-                {
                     worldVerts[i] = transform.TransformCoordinate(vertices[i]);
-                }
 
                 foreach (ref readonly var prim in primitives)
                 {
                     var flags = job.Instance.GetPrimitiveFlags(prim);
 
                     if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.FlyThrough)) != 0)
-                    {
                         continue;
-                    }
 
                     var v0 = worldVerts[prim.V1];
                     var v1 = worldVerts[prim.V2];
@@ -383,9 +361,7 @@ internal static class FlightVoxelizer
                         triMin.Y - spec.CapsuleTopOffset    > regMaxY ||
                         triMax.Z + spec.CapsuleRadius       < regMinZ ||
                         triMin.Z - spec.CapsuleRadius       > regMaxZ)
-                    {
                         continue;
-                    }
 
                     var minVx = Math.Clamp
                         ((int)MathF.Floor((triMin.X - spec.CapsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
@@ -423,9 +399,7 @@ internal static class FlightVoxelizer
                                 var centerX = firstCenter.X + (bx * brickSize.X);
 
                                 if (!bounds.Overlaps(new(centerX, centerY, centerZ)))
-                                {
                                     continue;
-                                }
 
                                 var baseX     = bx << FlightVolume.BLOCK_SHIFT;
                                 var firstX    = Math.Max(minVx - baseX, 0);
@@ -465,9 +439,7 @@ internal static class FlightVoxelizer
                                                 capsuleZ,
                                                 capsuleRadiusSq
                                             ))
-                                        {
                                             layer |= 1UL << bit;
-                                        }
                                     }
                                 }
                             }
@@ -490,9 +462,7 @@ internal static class FlightVoxelizer
             var brick = bricks.Slice(local * FlightVolume.LEAF_WORDS_PER_BRICK, FlightVolume.LEAF_WORDS_PER_BRICK);
 
             if (!brick.ContainsAnyExcept(0UL))
-            {
                 continue;
-            }
 
             if (!brick.ContainsAnyExcept(ulong.MaxValue))
             {
@@ -506,15 +476,11 @@ internal static class FlightVoxelizer
         }
 
         if (solidCount == FlightVolume.BLOCK_CELL_COUNT)
-        {
             return new(FlightVolume.CELL_SOLID, null, null);
-        }
 
         if (mixedCount == 0 &&
             solidCount == 0)
-        {
             return new(FlightVolume.CELL_EMPTY, null, null);
-        }
 
         var bits = bricks[..(mixedCount * FlightVolume.LEAF_WORDS_PER_BRICK)].ToArray();
         return new(1, l1Cells, bits);
@@ -579,20 +545,14 @@ internal static class FlightVoxelizer
     {
         if (TriangleIntersectsSphere(a, b, c, new(x, yBottom, z), radiusSq) ||
             TriangleIntersectsSphere(a, b, c, new(x, yTop, z),    radiusSq))
-        {
             return true;
-        }
 
         if (yTop    < triMinY ||
             yBottom > triMaxY)
-        {
             return false;
-        }
 
         if (VerticalSegmentIntersectsTriangle(a, b, c, x, yBottom, yTop, z))
-        {
             return true;
-        }
 
         return VerticalSegmentNearEdge(a, b, x, yBottom, yTop, z, radiusSq) ||
                VerticalSegmentNearEdge(b, c, x, yBottom, yTop, z, radiusSq) ||
@@ -617,9 +577,7 @@ internal static class FlightVoxelizer
         var det = (abX * acZ) - (abZ * acX);
 
         if (MathF.Abs(det) <= 1e-8f)
-        {
             return false;
-        }
 
         var apX    = x - a.X;
         var apZ    = z - a.Z;
@@ -627,17 +585,13 @@ internal static class FlightVoxelizer
         var u      = ((apX * acZ) - (apZ * acX)) * invDet;
 
         if (u is < 0f or > 1f)
-        {
             return false;
-        }
 
         var v = ((abX * apZ) - (abZ * apX)) * invDet;
 
         if (v     < 0f ||
             u + v > 1f)
-        {
             return false;
-        }
 
         var hitY = a.Y + (u * (b.Y - a.Y)) + (v * (c.Y - a.Y));
         return hitY >= yBottom &&
@@ -663,9 +617,7 @@ internal static class FlightVoxelizer
         {
             if (p.Y < yBottom ||
                 p.Y > yTop)
-            {
                 return false;
-            }
 
             tMin = 0f;
             tMax = 1f;
@@ -677,17 +629,13 @@ internal static class FlightVoxelizer
             var t1    = (yTop    - p.Y) * invDy;
 
             if (t0 > t1)
-            {
                 (t0, t1) = (t1, t0);
-            }
 
             tMin = MathF.Max(0f, t0);
             tMax = MathF.Min(1f, t1);
 
             if (tMin > tMax)
-            {
                 return false;
-            }
         }
 
         var dx      = q.X       - p.X;
@@ -720,9 +668,7 @@ internal static class FlightVoxelizer
 
         if (d1 <= 0f &&
             d2 <= 0f)
-        {
             return Vector3.DistanceSquared(center, a) <= radiusSq;
-        }
 
         var bp = center - b;
         var d3 = Vector3.Dot(ab, bp);
@@ -730,9 +676,7 @@ internal static class FlightVoxelizer
 
         if (d3 >= 0f &&
             d4 <= d3)
-        {
             return Vector3.DistanceSquared(center, b) <= radiusSq;
-        }
 
         var vc = (d1 * d4) - (d3 * d2);
 
@@ -750,9 +694,7 @@ internal static class FlightVoxelizer
 
         if (d6 >= 0f &&
             d5 <= d6)
-        {
             return Vector3.DistanceSquared(center, c) <= radiusSq;
-        }
 
         var vb = (d5 * d2) - (d1 * d6);
 

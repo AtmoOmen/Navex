@@ -155,9 +155,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                         var index = Interlocked.Increment(ref nextTile);
 
                         if (index >= totalTiles)
-                        {
                             break;
-                        }
 
                         cancel.ThrowIfCancellationRequested();
                         var tileIndex = nonEmptyTiles[index];
@@ -174,9 +172,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             );
         }
         else
-        {
             progress?.Report(1d);
-        }
 
         var totalDropDown   = 0;
         var totalUpwardJump = 0;
@@ -184,17 +180,13 @@ public sealed class GroundNavBuilder : IGroundBuilder
         foreach (var built in builtResults)
         {
             if (built == null)
-            {
                 continue;
-            }
 
             totalDropDown   += built.DropDownLinks;
             totalUpwardJump += built.UpwardJumpLinks;
 
             if (built.MeshData != null)
-            {
                 navMesh.AddTile(built.MeshData, 0, 0, out _);
-            }
         }
 
         var metadata = new NavDataMetadata
@@ -253,9 +245,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 {
                     if (part.Vertices.Count   == 0 ||
                         part.Primitives.Count == 0)
-                    {
                         continue;
-                    }
 
                     var worldBounds = GroundRasterizer.TransformBounds(instance.WorldTransform, part.LocalBounds);
 
@@ -263,9 +253,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                         worldBounds.Min.X > WorldBounds.MAX ||
                         worldBounds.Max.Z < WorldBounds.MIN ||
                         worldBounds.Min.Z > WorldBounds.MAX)
-                    {
                         continue;
-                    }
 
                     var minX = Math.Clamp
                     (
@@ -320,12 +308,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var nonEmpty = new List<int>();
 
         for (var i = 0; i < buckets.Length; ++i)
-        {
             if (buckets[i] is { Count: > 0 })
-            {
                 nonEmpty.Add(i);
-            }
-        }
 
         nonEmpty.Sort((lhs, rhs) => buckets[rhs]!.Count.CompareTo(buckets[lhs]!.Count));
         return nonEmpty;
@@ -383,9 +367,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var chf = RcCompacts.BuildCompactHeightfield(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
 
         if (chf.spanCount == 0)
-        {
             return new(null, 0, 0);
-        }
 
         RcAreas.ErodeWalkableArea(telemetry, spec.WalkableRadiusVoxels, chf);
 
@@ -405,9 +387,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var pmesh = RcMeshs.BuildPolyMesh(telemetry, cset, POLY_MAX_VERTS);
 
         if (pmesh.npolys == 0)
-        {
             return new(null, 0, 0);
-        }
 
         for (var i = 0; i < pmesh.npolys; ++i)
         {
@@ -509,9 +489,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 );
 
                 if (!acceptedLinks.Add(key))
-                {
                     continue;
-                }
 
                 createParams.AddOffMeshConnection
                 (
@@ -555,9 +533,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
                 if (i                     != 0 &&
                     RcVec.Dist2D(prev, p) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS)
-                {
                     continue;
-                }
 
                 var start                = p.ToSystem();
                 var end                  = q.ToSystem();
@@ -567,14 +543,10 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
                 if (horizontalDistanceSq <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * WorldCharacterPhysics.COLLISION_SPHERE_RADIUS &&
                     verticalDistanceAbs  <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT        * 1.25f)
-                {
                     continue;
-                }
 
                 if (verticalDistanceAbs > DROP_DOWN_MAX_HEIGHT + WorldCharacterPhysics.CHARACTER_HEIGHT)
-                {
                     continue;
-                }
 
                 var key = new LinkDedupeKey
                 (
@@ -588,9 +560,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 );
 
                 if (!acceptedLinks.Add(key))
-                {
                     continue;
-                }
 
                 createParams.AddOffMeshConnection(start, end, WorldCharacterPhysics.COLLISION_SPHERE_RADIUS, false, 0, area, flags, kind);
                 prev = p;

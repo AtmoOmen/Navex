@@ -60,9 +60,7 @@ internal sealed class SettingsView
         using var table = ImRaii.Table("##MainLayout", 2, ImGuiTableFlags.None);
 
         if (!table)
-        {
             return;
-        }
 
         ImGui.TableSetupColumn("Sidebar", ImGuiTableColumnFlags.WidthFixed, sidebarWidth);
         ImGui.TableSetupColumn("Content", ImGuiTableColumnFlags.WidthStretch);
@@ -86,9 +84,7 @@ internal sealed class SettingsView
         var zoneName    = territory?.PlaceName.ValueNullable?.Name.ExtractText();
 
         if (string.IsNullOrWhiteSpace(zoneName))
-        {
             zoneName = loc.UnknownZone;
-        }
 
         var groundProgress = dataLoader.GroundLoadProgress;
         var flightProgress = dataLoader.FlightLoadProgress;
@@ -110,9 +106,7 @@ internal sealed class SettingsView
         ImGui.TextUnformatted(zoneName);
 
         if (ImGui.IsItemHovered())
-        {
             ImGui.SetTooltip($"{loc.ZoneLabel} ID: {territoryID}");
-        }
 
         ImGui.SameLine(0f, 10f * scale);
 
@@ -191,9 +185,7 @@ internal sealed class SettingsView
         }
 
         if (ImGui.Button($"{reloadText}##TopReload"))
-        {
             dataLoader.Reload(true);
-        }
 
         if (pauseText != null &&
             stopText  != null)
@@ -201,16 +193,12 @@ internal sealed class SettingsView
             ImGui.SameLine();
 
             if (ImGui.Button($"{pauseText}##TopPause"))
-            {
                 moveExecutor.MovementAllowed = !moveExecutor.MovementAllowed;
-            }
 
             ImGui.SameLine();
 
             if (NavexTheme.DrawDangerButton($"{stopText}##TopStop"))
-            {
                 moveExecutor.Stop();
-            }
         }
     }
 
@@ -231,24 +219,16 @@ internal sealed class SettingsView
         if (ImGui.BeginChild("##Sidebar", new(0f, height), true))
         {
             if (NavexTheme.DrawNavButton("##nav_general", FontAwesomeIcon.SlidersH, loc.NavGeneral, activeSection == Section.General))
-            {
                 activeSection = Section.General;
-            }
 
             if (NavexTheme.DrawNavButton("##nav_movement", FontAwesomeIcon.Route, loc.NavMovement, activeSection == Section.Movement))
-            {
                 activeSection = Section.Movement;
-            }
 
             if (NavexTheme.DrawNavButton("##nav_display", FontAwesomeIcon.Eye, loc.NavDisplayAndDTR, activeSection == Section.DisplayAndDTR))
-            {
                 activeSection = Section.DisplayAndDTR;
-            }
 
             if (NavexTheme.DrawNavButton("##nav_help", FontAwesomeIcon.QuestionCircle, loc.NavHelp, activeSection == Section.Help))
-            {
                 activeSection = Section.Help;
-            }
 
             var itemSpacingY    = ImGui.GetStyle().ItemSpacing.Y;
             var navButtonHeight = 34f * scale;
@@ -256,32 +236,22 @@ internal sealed class SettingsView
             var remainY         = ImGui.GetContentRegionAvail().Y - footerHeight;
 
             if (remainY > 0f)
-            {
                 ImGui.Dummy(new(0f, remainY));
-            }
 
             using (ImRaii.PushColor(ImGuiCol.Separator, NavexTheme.Divider))
-            {
                 ImGui.Separator();
-            }
 
             ImGui.Spacing();
             ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (6f * scale));
 
             using (ImRaii.PushColor(ImGuiCol.Text, NavexTheme.TextSecondary))
-            {
                 ImGui.TextUnformatted(loc.DeveloperTools);
-            }
 
             if (NavexTheme.DrawNavButton("##nav_debug", FontAwesomeIcon.Terminal, loc.OpenDebugWindow, false))
-            {
                 onOpenDebug();
-            }
 
             if (NavexTheme.DrawNavButton("##nav_editor", FontAwesomeIcon.DraftingCompass, loc.OpenEditorWindow, false))
-            {
                 onOpenEditor();
-            }
         }
 
         ImGui.EndChild();
@@ -367,9 +337,7 @@ internal sealed class SettingsView
                 ImGui.Spacing();
 
                 if (ImGui.Button($"{loc.OpenCacheFolder}##OpenCache"))
-                {
                     OpenDirectory(cacheStore.CacheDirectory);
-                }
 
                 ImGui.SameLine();
 
@@ -509,9 +477,7 @@ internal sealed class SettingsView
                         var commandToken = ExtractPrimaryCommand(line);
 
                         if (ImGui.SmallButton($"{loc.CopyAction}##cmd{i}"))
-                        {
                             ImGui.SetClipboardText(commandToken);
-                        }
 
                         ImGui.SameLine();
                         ImGui.TextWrapped(line);
@@ -559,14 +525,10 @@ internal sealed class SettingsView
         ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
 
         if (ImGui.SliderFloat(label, ref value, min, max, format))
-        {
             setter(value);
-        }
 
         if (ImGui.IsItemDeactivatedAfterEdit())
-        {
             configStore.Save();
-        }
 
         NavexTheme.DrawHelpText(help);
     }
@@ -586,14 +548,10 @@ internal sealed class SettingsView
         ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
 
         if (ImGui.SliderInt(label, ref value, min, max, format))
-        {
             setter(value);
-        }
 
         if (ImGui.IsItemDeactivatedAfterEdit())
-        {
             configStore.Save();
-        }
 
         NavexTheme.DrawHelpText(help);
     }
@@ -611,9 +569,7 @@ internal sealed class SettingsView
         using var combo = ImRaii.Combo(label, loc.FormatDTRClickAction(current));
 
         if (!combo)
-        {
             return;
-        }
 
         foreach (var candidate in ClickActions)
         {
@@ -633,9 +589,7 @@ internal sealed class SettingsView
         var now = Environment.TickCount64;
 
         if (now < nextCacheRefreshTick)
-        {
             return;
-        }
 
         cachedSummary        = cacheStore.GetSummary();
         nextCacheRefreshTick = now + 3000;
@@ -699,9 +653,7 @@ internal sealed class SettingsView
         var orIdx = prefix.IndexOf('或');
 
         if (orIdx > 0)
-        {
             prefix = prefix[..orIdx];
-        }
 
         return prefix.Trim();
     }

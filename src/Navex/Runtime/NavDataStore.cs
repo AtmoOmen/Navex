@@ -53,9 +53,7 @@ public sealed class NavDataStore
             var snapshot = current;
 
             if (snapshot == null || !string.Equals(snapshot.SceneKey, sceneKey, StringComparison.Ordinal))
-            {
                 return false;
-            }
 
             updated = snapshot.WithFlight(flight);
             Interlocked.Exchange(ref current, updated);

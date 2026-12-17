@@ -75,9 +75,7 @@ public static unsafe class SceneTimelineGeometry
                                         passable.Add(subId);
                                 }
                                 else
-                                {
                                     staticPoses.Add(subId, (nint)pose);
-                                }
 
                                 break;
                         }

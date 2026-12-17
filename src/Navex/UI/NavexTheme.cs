@@ -113,9 +113,7 @@ internal static class NavexTheme
             );
         }
         else if (hovered)
-        {
             draw.AddRectFilled(pos, max, ImGui.GetColorU32(SurfaceElevatedBg), 6f * scale);
-        }
 
         var iconColor = selected ?
                             AccentHover :
@@ -144,9 +142,7 @@ internal static class NavexTheme
 
         if (hovered &&
             textPos.X + textSize.X > textClipMaxX)
-        {
             ImGui.SetTooltip(label);
-        }
 
         return clicked;
     }
@@ -175,9 +171,7 @@ internal static class NavexTheme
         ImGui.PushTextWrapPos(localStartX + MathF.Max(availW - padX, 120f * scale));
 
         using (ImRaii.PushColor(ImGuiCol.Text, AccentHover))
-        {
             ImGui.TextUnformatted(title);
-        }
 
         ImGui.Spacing();
         var sepY = ImGui.GetCursorScreenPos().Y;
@@ -241,9 +235,7 @@ internal static class NavexTheme
     )
     {
         if (string.IsNullOrWhiteSpace(text))
-        {
             return;
-        }
 
         using var color = ImRaii.PushColor(ImGuiCol.Text, TextSecondary);
         ImGui.TextWrapped(text);
@@ -308,14 +300,10 @@ internal static class NavexTheme
         public void Dispose()
         {
             if (styleCount > 0)
-            {
                 ImGui.PopStyleVar(styleCount);
-            }
 
             if (colorCount > 0)
-            {
                 ImGui.PopStyleColor(colorCount);
-            }
         }
     }
 }

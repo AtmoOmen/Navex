@@ -59,9 +59,7 @@ public sealed class HybridSpatialQuery
 
         if (!float.IsFinite(request.PositionXZ.X) ||
             !float.IsFinite(request.PositionXZ.Y))
-        {
             return null;
-        }
 
         var flight = data.Flight;
         var useFlightContext = request.PreferFlight &&
@@ -72,16 +70,12 @@ public sealed class HybridSpatialQuery
             var resolved = ResolveOnGround(ground, data.Links, flight, request, useFlightContext);
 
             if (resolved.HasValue)
-            {
                 return resolved;
-            }
         }
 
         if (useFlightContext &&
             flight != null)
-        {
             return FindFlightColumnPoint(flight, request.PositionXZ, request.ReferencePosition);
-        }
 
         return null;
     }
@@ -126,29 +120,21 @@ public sealed class HybridSpatialQuery
             );
 
             if (best is not { } candidate)
-            {
                 continue;
-            }
 
             if (candidate.Tier >= 2)
-            {
                 return candidate.Position;
-            }
 
             if (fallbackTinyCandidate == null ||
                 candidate.Score       < fallbackTinyCandidate.Value.Score)
-            {
                 fallbackTinyCandidate = candidate;
-            }
         }
 
         if (useFlightContext &&
             flight != null)
         {
             if (FindFlightColumnPoint(flight, request.PositionXZ, request.ReferencePosition) is { } airPoint)
-            {
                 return airPoint;
-            }
         }
 
         return fallbackTinyCandidate?.Position;
@@ -183,9 +169,7 @@ public sealed class HybridSpatialQuery
 
         if (status.Failed() ||
             polyCount == 0)
-        {
             return null;
-        }
 
         var probeY = Math.Clamp(request.ReferencePosition.Y, WorldBounds.MIN, WorldBounds.MAX);
         var probe  = new RcVec3f(request.PositionXZ.X, probeY, request.PositionXZ.Y);
@@ -197,14 +181,10 @@ public sealed class HybridSpatialQuery
             var polyRef = polyBuffer[i];
 
             if (query.ClosestPointOnPoly(polyRef, probe, out var closest, out var posOverPoly).Failed())
-            {
                 continue;
-            }
 
             if (query.GetPolyHeight(polyRef, closest, out var exactY).Succeeded())
-            {
                 closest.Y = exactY;
-            }
 
             var candidate = closest.ToSystem();
             var dx        = candidate.X - request.PositionXZ.X;
@@ -213,9 +193,7 @@ public sealed class HybridSpatialQuery
 
             if (!posOverPoly &&
                 horizDist > halfExtentXZ + 0.5f)
-            {
                 continue;
-            }
 
             var hasComp = connectivity.TryGetComponent(polyRef, out var componentID, out var componentArea, out _);
             var isReachable = hasComp                     &&
@@ -241,20 +219,14 @@ public sealed class HybridSpatialQuery
             int tier;
 
             if (isReachable)
-            {
                 tier = 3;
-            }
             else if (componentArea >= MIN_MAJOR_COMPONENT_AREA ||
                      (useFlightContext  &&
                       isFlightConnected &&
                       componentArea >= MIN_FLIGHT_LANDING_COMPONENT_AREA))
-            {
                 tier = 2;
-            }
             else
-            {
                 tier = 1;
-            }
 
             var score = ComputeCandidateScore
             (
@@ -273,9 +245,7 @@ public sealed class HybridSpatialQuery
                 tier > best.Value.Tier ||
                 (tier  == best.Value.Tier &&
                  score < best.Value.Score))
-            {
                 best = new(candidate, tier, score);
-            }
         }
 
         return best;
@@ -303,22 +273,16 @@ public sealed class HybridSpatialQuery
         if (useFlightContext)
         {
             if (!isOpenSky)
-            {
                 score += 45f;
-            }
 
             if (hasPlayerFlightNode &&
                 !isFlightConnected)
-            {
                 score += 30f;
-            }
 
             score += dy * 0.12f;
         }
         else
-        {
             score += dy;
-        }
 
         score -= MathF.Min(componentArea, 200f) * 0.002f;
         return score;
@@ -335,51 +299,37 @@ public sealed class HybridSpatialQuery
     {
         if (!TrySnapReferencePoly(query, referencePosition, out var refPolyRef) ||
             !connectivity.TryGetComponent(refPolyRef, out var refComponentID, out _, out _))
-        {
             return null;
-        }
 
         var reachable = new HashSet<int> { refComponentID };
 
         if (links.Count == 0)
-        {
             return reachable;
-        }
 
         var adjacency = new Dictionary<int, List<int>>();
 
         foreach (var link in links.Links)
         {
             if ((link.ConditionMask & ~activeConditionMask) != 0)
-            {
                 continue;
-            }
 
             if (!TrySnapReferencePoly(query, link.Start, out var startRef) ||
                 !TrySnapReferencePoly(query, link.End,   out var endRef))
-            {
                 continue;
-            }
 
             if (!connectivity.TryGetComponent(startRef, out var startComp, out _, out _) ||
                 !connectivity.TryGetComponent(endRef,   out var endComp,   out _, out _) ||
                 startComp == endComp)
-            {
                 continue;
-            }
 
             AddComponentEdge(adjacency, startComp, endComp);
 
             if (link.Bidirectional)
-            {
                 AddComponentEdge(adjacency, endComp, startComp);
-            }
         }
 
         if (adjacency.Count == 0)
-        {
             return reachable;
-        }
 
         var queue = new Queue<int>();
         queue.Enqueue(refComponentID);
@@ -389,16 +339,12 @@ public sealed class HybridSpatialQuery
             var current = queue.Dequeue();
 
             if (!adjacency.TryGetValue(current, out var neighbors))
-            {
                 continue;
-            }
 
             foreach (var next in neighbors)
             {
                 if (reachable.Add(next))
-                {
                     queue.Enqueue(next);
-                }
             }
         }
 
@@ -442,9 +388,7 @@ public sealed class HybridSpatialQuery
 
         if (nearStatus.Succeeded() &&
             polyRef != 0)
-        {
             return true;
-        }
 
         var wideStatus = query.FindNearestPoly
         (
@@ -469,9 +413,7 @@ public sealed class HybridSpatialQuery
         var start = groundPoint + new Vector3(0f, OPEN_SKY_START_OFFSET_Y, 0f);
 
         if (!volume.TryWorldToVoxel(start, out var vx, out var startVy, out var vz))
-        {
             return false;
-        }
 
         var maxCheckY = MathF.Min(volume.BoundsMax.Y - 0.1f, groundPoint.Y + OPEN_SKY_CHECK_HEIGHT);
         var endVy = Math.Clamp
@@ -482,12 +424,8 @@ public sealed class HybridSpatialQuery
         );
 
         for (var vy = startVy; vy <= endVy; ++vy)
-        {
             if (volume.IsSolidVoxel(vx, vy, vz))
-            {
                 return false;
-            }
-        }
 
         return true;
     }
@@ -500,9 +438,7 @@ public sealed class HybridSpatialQuery
     )
     {
         if (flight.Graph.TryFindNode(flight.Volume, referencePosition, out nodeIndex))
-        {
             return true;
-        }
 
         var lifted = referencePosition + new Vector3(0f, OPEN_SKY_START_OFFSET_Y, 0f);
         return flight.Graph.TryFindNode(flight.Volume, lifted, out nodeIndex);
@@ -530,9 +466,7 @@ public sealed class HybridSpatialQuery
             for (var vy = 0; vy < totalVoxelsY; ++vy)
             {
                 if (volume.IsSolidVoxel(vx, vy, vz))
-                {
                     continue;
-                }
 
                 var center = volume.VoxelToWorldCenter(vx, vy, vz);
                 var dy     = MathF.Abs(center.Y - referencePosition.Y);
@@ -554,14 +488,10 @@ public sealed class HybridSpatialQuery
             }
 
             if (bestConnected.HasValue)
-            {
                 return bestConnected;
-            }
 
             if (bestOpen.HasValue)
-            {
                 return bestOpen;
-            }
         }
 
         return flightQuery.FindNearestOpenPoint
@@ -580,14 +510,10 @@ public sealed class HybridSpatialQuery
         var radii = new List<float>(3) { firstRadius };
 
         if (firstRadius < MEDIUM_SEARCH_RADIUS)
-        {
             radii.Add(MEDIUM_SEARCH_RADIUS);
-        }
 
         if (firstRadius < MAX_SEARCH_RADIUS)
-        {
             radii.Add(MAX_SEARCH_RADIUS);
-        }
 
         return radii;
     }

@@ -64,9 +64,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
             var tile = mesh.GetTile(i);
 
             if (tile?.data?.header == null)
-            {
                 continue;
-            }
 
             activeTiles.Add(new(mesh.GetTileRef(tile), tile.data));
         }
@@ -138,9 +136,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
         }
 
         foreach (var tile in compressedTiles)
-        {
             writer.BaseStream.Write(tile.Data, 0, tile.CompressedBytes);
-        }
     }
 
     public NavCodecReadResult<GroundNavData>? TryRead
@@ -157,18 +153,14 @@ public sealed class GroundNavCodec : IGroundNavCodec
         var startTimestamp = Stopwatch.GetTimestamp();
 
         if (reader.BaseStream.Length - reader.BaseStream.Position < sizeof(uint) + sizeof(int))
-        {
             return null;
-        }
 
         var magic         = reader.ReadUInt32();
         var formatVersion = reader.ReadInt32();
 
         if (magic         != MAGIC ||
             formatVersion != FORMAT_VERSION)
-        {
             return null;
-        }
 
         var cacheKey             = reader.ReadString();
         var customizationVersion = reader.ReadInt32();
@@ -176,9 +168,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
 
         if (customizationVersion != expectedCustomizationVersion ||
             !string.Equals(buildSignature, expectedBuildSignature, StringComparison.Ordinal))
-        {
             return null;
-        }
 
         var dropDownCount   = reader.ReadInt32();
         var upwardJumpCount = reader.ReadInt32();
@@ -196,9 +186,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
 
         if (maxVertsPerPoly is <= 0 or > DtPoly.MAX_VERTS ||
             tileCount < 0)
-        {
             return null;
-        }
 
         var entries         = new TileEntry[tileCount];
         var compressedTotal = 0L;
@@ -273,9 +261,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
                 );
 
                 for (var i = 0; i < tileCount; ++i)
-                {
                     mesh.AddTile(decodedTiles[i], 0, entries[i].TileRef, out _);
-                }
             }
             finally
             {
@@ -348,20 +334,14 @@ public sealed class GroundNavCodec : IGroundNavCodec
 
         if (h.bvNodeCount > 0 &&
             data.bvTree   != null)
-        {
             WriteStructSpan(dst, ref offset, data.bvTree.AsSpan(0, h.bvNodeCount));
-        }
 
         if (h.offMeshConCount > 0 &&
             data.offMeshCons  != null)
-        {
             WriteStructSpan(dst, ref offset, data.offMeshCons.AsSpan(0, h.offMeshConCount));
-        }
 
         if (offset != dst.Length)
-        {
             throw new InvalidOperationException($"地面瓦片写入字节数不匹配: 期望 {dst.Length}, 实际 {offset}");
-        }
     }
 
     private static DtMeshData ReadMeshTile
@@ -440,9 +420,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
         var written = decompressor.Unwrap(compressed, destination);
 
         if (written != destination.Length)
-        {
             throw new InvalidOperationException($"地面缓存块解压字节数不匹配: 期望 {destination.Length}, 实际 {written}");
-        }
     }
 
     private static void WriteStructSpan<T>
@@ -453,9 +431,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
     ) where T : unmanaged
     {
         if (data.IsEmpty)
-        {
             return;
-        }
 
         var bytes = MemoryMarshal.AsBytes(data);
         bytes.CopyTo(dst.Slice(offset, bytes.Length));
@@ -470,9 +446,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
     ) where T : unmanaged
     {
         if (count == 0)
-        {
             return [];
-        }
 
         var result = GC.AllocateUninitializedArray<T>(count);
         var bytes  = MemoryMarshal.AsBytes(result.AsSpan());
@@ -528,8 +502,6 @@ public sealed class GroundNavCodec : IGroundNavCodec
     private static void EnsureLittleEndian()
     {
         if (!BitConverter.IsLittleEndian)
-        {
             throw new PlatformNotSupportedException("缓存格式仅支持小端架构");
-        }
     }
 }

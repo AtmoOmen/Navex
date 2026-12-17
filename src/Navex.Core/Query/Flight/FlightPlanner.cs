@@ -198,9 +198,7 @@ public sealed class FlightPlanner : IFlightPlanner
         )
         {
             if ((NodeCount + 1) * 10 >= buckets.Length * 6)
-            {
                 GrowBuckets();
-            }
 
             if (NodeCount == Nodes.Length)
             {
@@ -228,9 +226,7 @@ public sealed class FlightPlanner : IFlightPlanner
             currentGeneration = 1;
 
             for (var i = 0; i < NodeCount; ++i)
-            {
                 InsertBucket(Nodes[i].Key, i);
-            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -244,9 +240,7 @@ public sealed class FlightPlanner : IFlightPlanner
             var slot = HashVoxelKey(key) & mask;
 
             while (bucketGenerations[slot] == currentGeneration)
-            {
                 slot = (slot + 1) & mask;
-            }
 
             bucketGenerations[slot] = currentGeneration;
             buckets[slot]           = nodeIndex;
@@ -283,9 +277,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
         if (startOpt is not { } start ||
             endOpt is not { } end)
-        {
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
-        }
 
         if (request.DestinationTolerance                 > 0f &&
             Vector3.Distance(start, request.Destination) <= request.DestinationTolerance)
@@ -302,35 +294,25 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance))
-        {
             return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
-        }
 
         if (!graph.TryFindNode(volume, start, out var startNode) ||
             !graph.TryFindNode(volume, end,   out var endNode))
-        {
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
-        }
 
         if (!graph.AreConnected(startNode, endNode))
         {
             if (!TryReconcileDisconnectedEndpoints(volume, graph, request.Start, request.Destination, ref start, ref startNode, ref end, ref endNode))
-            {
                 return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
-            }
 
             if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance))
-            {
                 return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
-            }
         }
 
         var anchors = FindHighLevelAnchors(volume, graph, start, end, startNode, endNode, request.Avoidance, cancel);
 
         if (anchors.Count < 2)
-        {
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
-        }
 
         var rawWaypoints = new List<Vector3>(anchors.Count * 2)
         {
@@ -362,9 +344,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 var segEnd = anchors[targetIndex].Position;
 
                 if (!FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance))
-                {
                     continue;
-                }
 
                 AppendWaypoint(rawWaypoints, segEnd);
                 currentIndex = targetIndex;
@@ -379,14 +359,10 @@ public sealed class FlightPlanner : IFlightPlanner
                     var segEnd = anchors[targetIndex].Position;
 
                     if (!TryFindLocalVoxelPath(volume, segStart, segEnd, request.Avoidance, cancel, out var localPath))
-                    {
                         continue;
-                    }
 
                     foreach (var pt in localPath)
-                    {
                         AppendWaypoint(rawWaypoints, pt);
-                    }
 
                     currentIndex = targetIndex;
                     connected    = true;
@@ -453,23 +429,17 @@ public sealed class FlightPlanner : IFlightPlanner
                iterations    < MAX_HIGH_LEVEL_ITERATIONS)
         {
             if ((iterations & 255) == 0)
-            {
                 cancel.ThrowIfCancellationRequested();
-            }
 
             iterations++;
 
             var currentIdx = openSet.Dequeue();
 
             if (states[currentIdx].Closed)
-            {
                 continue;
-            }
 
             if (currentIdx != startNode)
-            {
                 ResolveLazyParent(volume, graph, scratch, currentIdx, avoidance);
-            }
 
             ref var current = ref states[currentIdx];
             current.Closed = true;
@@ -491,9 +461,7 @@ public sealed class FlightPlanner : IFlightPlanner
                     directEndG < states[endNode].G)
                 {
                     if (!endVisited)
-                    {
                         scratch.MarkVisited(endNode);
-                    }
 
                     ref var endState = ref states[endNode];
                     endState.ParentNodeIndex   = currentIdx;
@@ -521,9 +489,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
                 if (visited &&
                     states[nextIdx].Closed)
-                {
                     continue;
-                }
 
                 var nextPos = visited ?
                                   states[nextIdx].Position :
@@ -534,14 +500,10 @@ public sealed class FlightPlanner : IFlightPlanner
                 if (visited)
                 {
                     if (tentativeG >= states[nextIdx].G)
-                    {
                         continue;
-                    }
                 }
                 else
-                {
                     scratch.MarkVisited(nextIdx);
-                }
 
                 ref var nextState = ref states[nextIdx];
                 nextState.ParentNodeIndex   = candidateParent;
@@ -555,9 +517,7 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         if (!reached)
-        {
             return anchors;
-        }
 
         var cursor = endNode;
 
@@ -567,9 +527,7 @@ public sealed class FlightPlanner : IFlightPlanner
             anchors.Add(new(state.Position, state.NeedsLocalBridge));
 
             if (cursor == startNode)
-            {
                 break;
-            }
 
             if (state.NeedsLocalBridge)
             {
@@ -578,9 +536,7 @@ public sealed class FlightPlanner : IFlightPlanner
                                    FlightSpatialQuery.FindNearestOpenPoint(volume, state.BridgePortalPoint, PortalSnapHalfExtents);
 
                 if (portalPt is { } openPortalPt)
-                {
                     anchors.Add(new(openPortalPt, true));
-                }
             }
 
             cursor = state.ParentNodeIndex;
@@ -604,9 +560,7 @@ public sealed class FlightPlanner : IFlightPlanner
         var     parentIdx = current.ParentNodeIndex;
 
         if (parentIdx == FlightGraph.NO_NODE)
-        {
             return;
-        }
 
         var parentPos = states[parentIdx].Position;
 
@@ -629,9 +583,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (!scratch.IsVisited(neighborIdx) ||
                 !states[neighborIdx].Closed)
-            {
                 continue;
-            }
 
             var neighborPos = states[neighborIdx].Position;
             var neighborG   = states[neighborIdx].G;
@@ -694,25 +646,19 @@ public sealed class FlightPlanner : IFlightPlanner
     )
     {
         if (nodeIndex == endNode)
-        {
             return end;
-        }
 
         var center = graph.Nodes[nodeIndex].Center;
 
         if (graph.TryFindNode(volume, center, out var centerNode) &&
             centerNode == nodeIndex)
-        {
             return center;
-        }
 
         var componentId = graph.Nodes[nodeIndex].ComponentId;
 
         if (graph.TryFindNode(volume, fallbackPortalPoint, out var portalNode) &&
             graph.Nodes[portalNode].ComponentId == componentId)
-        {
             return fallbackPortalPoint;
-        }
 
         return FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, fallbackPortalPoint, PortalSnapHalfExtents, componentId) ??
                fallbackPortalPoint;
@@ -754,9 +700,7 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         if (!hasAltEnd)
-        {
             return false;
-        }
 
         end     = altEnd!.Value;
         endNode = altEndNode;
@@ -779,9 +723,7 @@ public sealed class FlightPlanner : IFlightPlanner
             !volume.TryWorldToVoxel(end,   out var ex, out var ey, out var ez) ||
             volume.IsSolidVoxel(sx, sy, sz)                                    ||
             volume.IsSolidVoxel(ex, ey, ez))
-        {
             return false;
-        }
 
         var startKey = PackVoxelKey(sx, sy, sz);
         var endKey   = PackVoxelKey(ex, ey, ez);
@@ -834,9 +776,7 @@ public sealed class FlightPlanner : IFlightPlanner
                iterations                    < MAX_LOCAL_VOXEL_ITERATIONS)
         {
             if ((iterations & 255) == 0)
-            {
                 cancel.ThrowIfCancellationRequested();
-            }
 
             iterations++;
 
@@ -870,9 +810,7 @@ public sealed class FlightPlanner : IFlightPlanner
                         out meetForwardIndex,
                         out meetBackwardIndex
                     ))
-                {
                     break;
-                }
             }
             else if (ExpandLocalVoxelStep
                      (
@@ -900,9 +838,7 @@ public sealed class FlightPlanner : IFlightPlanner
                          out meetBackwardIndex,
                          out meetForwardIndex
                      ))
-            {
                 break;
-            }
 
             if ((iterations & 31) == 0 &&
                 FlightSpatialQuery.HasLineOfSight(volume, lastForwardPos, lastBackwardPos, avoidance))
@@ -915,9 +851,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
         if (meetForwardIndex  < 0 ||
             meetBackwardIndex < 0)
-        {
             return false;
-        }
 
         BuildBidirectionalVoxelPath(volume, forwardScratch, backwardScratch, meetForwardIndex, meetBackwardIndex, endKey, end, path);
         return true;
@@ -957,9 +891,7 @@ public sealed class FlightPlanner : IFlightPlanner
         ref var current      = ref activeScratch.Nodes[currentIndex];
 
         if (current.Closed)
-        {
             return false;
-        }
 
         current.Closed = true;
 
@@ -1053,24 +985,18 @@ public sealed class FlightPlanner : IFlightPlanner
                 ny > maxY ||
                 nz < minZ ||
                 nz > maxZ)
-            {
                 continue;
-            }
 
             if (!knownEmpty &&
                 volume.IsSolidVoxel(nx, ny, nz))
-            {
                 continue;
-            }
 
             var nextKey = PackVoxelKey(nx, ny, nz);
             var exists  = activeScratch.TryFindNode(nextKey, out var existingIndex);
 
             if (exists &&
                 activeScratch.Nodes[existingIndex].Closed)
-            {
                 continue;
-            }
 
             var stepCount = Math.Abs(nx - cx) + Math.Abs(ny - cy) + Math.Abs(nz - cz);
             var stepDist = dy != 0 ?
@@ -1083,9 +1009,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (exists &&
                 tentativeG >= activeScratch.Nodes[existingIndex].G)
-            {
                 continue;
-            }
 
             int nextIndex;
 
@@ -1097,9 +1021,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 nextIndex            = existingIndex;
             }
             else
-            {
                 nextIndex = activeScratch.AddNode(nextKey, currentIndex, tentativeG);
-            }
 
             if (otherScratch.TryFindNode(nextKey, out var hitOtherIndex))
             {
@@ -1134,14 +1056,10 @@ public sealed class FlightPlanner : IFlightPlanner
             ref readonly var node = ref forwardScratch.Nodes[cursor];
 
             if (node.ParentIndex < 0)
-            {
                 break;
-            }
 
             if (node.Key == endKey)
-            {
                 path.Add(end);
-            }
             else
             {
                 UnpackVoxelKey(node.Key, out var vx, out var vy, out var vz);
@@ -1162,9 +1080,7 @@ public sealed class FlightPlanner : IFlightPlanner
             ref readonly var node = ref backwardScratch.Nodes[backCursor];
 
             if (node.Key == endKey)
-            {
                 path.Add(end);
-            }
             else
             {
                 UnpackVoxelKey(node.Key, out var vx, out var vy, out var vz);
@@ -1210,9 +1126,7 @@ public sealed class FlightPlanner : IFlightPlanner
     )
     {
         if (waypoints.Count <= 2)
-        {
             return waypoints;
-        }
 
         var smoothed = new List<Vector3>(waypoints.Count)
         {
@@ -1229,13 +1143,11 @@ public sealed class FlightPlanner : IFlightPlanner
             var furthest = anchorIndex + 1;
 
             for (var candidate = waypoints.Count - 1; candidate > anchorIndex + 1; --candidate)
-            {
                 if (FlightSpatialQuery.HasLineOfSight(volume, anchor, waypoints[candidate], avoidance))
                 {
                     furthest = candidate;
                     break;
                 }
-            }
 
             AppendWaypoint(smoothed, waypoints[furthest]);
             anchorIndex = furthest;
@@ -1253,9 +1165,7 @@ public sealed class FlightPlanner : IFlightPlanner
     )
     {
         if (waypoints.Count <= 2)
-        {
             return waypoints;
-        }
 
         var current = waypoints;
 
@@ -1273,16 +1183,12 @@ public sealed class FlightPlanner : IFlightPlanner
             }
 
             if (!changed)
-            {
                 break;
-            }
 
             current = SmoothByLineOfSight(volume, current, avoidance, cancel);
 
             if (current.Count <= 2)
-            {
                 break;
-            }
         }
 
         return current;
@@ -1347,9 +1253,7 @@ public sealed class FlightPlanner : IFlightPlanner
                     lo    = mid;
                 }
                 else
-                {
                     hi = mid;
-                }
             }
 
             if (bestT > 0f)
@@ -1381,9 +1285,7 @@ public sealed class FlightPlanner : IFlightPlanner
         didCut = false;
 
         if (waypoints.Count <= 2)
-        {
             return waypoints;
-        }
 
         List<Vector3>? result = null;
         var            lastA  = waypoints[0];
@@ -1404,9 +1306,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 lenC <= MIN_CUT_SEGMENT_LENGTH)
             {
                 if (result != null)
-                {
                     AppendWaypoint(result, b);
-                }
 
                 lastA = b;
                 continue;
@@ -1417,9 +1317,7 @@ public sealed class FlightPlanner : IFlightPlanner
             if (cosAngle >= MAX_CUT_COS_ANGLE)
             {
                 if (result != null)
-                {
                     AppendWaypoint(result, b);
-                }
 
                 lastA = b;
                 continue;
@@ -1443,17 +1341,13 @@ public sealed class FlightPlanner : IFlightPlanner
                     lo    = mid;
                 }
                 else
-                {
                     hi = mid;
-                }
             }
 
             if (bestT <= 0f)
             {
                 if (result != null)
-                {
                     AppendWaypoint(result, b);
-                }
 
                 lastA = b;
                 continue;
@@ -1465,9 +1359,7 @@ public sealed class FlightPlanner : IFlightPlanner
             if (cutDist <= CORNER_SAFETY_MARGIN)
             {
                 if (result != null)
-                {
                     AppendWaypoint(result, b);
-                }
 
                 lastA = b;
                 continue;
@@ -1482,9 +1374,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 !FlightSpatialQuery.HasLineOfSight(volume, cutA, cutC, avoidance))
             {
                 if (result != null)
-                {
                     AppendWaypoint(result, b);
-                }
 
                 lastA = b;
                 continue;
@@ -1495,9 +1385,7 @@ public sealed class FlightPlanner : IFlightPlanner
             if (savings < MIN_CUT_SAVINGS)
             {
                 if (result != null)
-                {
                     AppendWaypoint(result, b);
-                }
 
                 lastA = b;
                 continue;
@@ -1508,9 +1396,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 result = new(waypoints.Count + 4);
 
                 for (var k = 0; k < i; ++k)
-                {
                     result.Add(waypoints[k]);
-                }
             }
 
             AppendWaypoint(result, cutA);
@@ -1520,9 +1406,7 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         if (result == null)
-        {
             return waypoints;
-        }
 
         AppendWaypoint(result, waypoints[^1]);
         return result;
@@ -1538,9 +1422,7 @@ public sealed class FlightPlanner : IFlightPlanner
     )
     {
         if (volume.IsSolidWorld(corner))
-        {
             return false;
-        }
 
         if (Vector3.DistanceSquared(a, corner) <= Vector3.DistanceSquared(corner, c))
         {
@@ -1566,16 +1448,12 @@ public sealed class FlightPlanner : IFlightPlanner
         var pulled = Vector3.Lerp(b, chord, bestT);
 
         if (bestT >= 0.99f)
-        {
             return pulled;
-        }
 
         var pullDist = Vector3.Distance(b, chord) * bestT;
 
         if (pullDist <= CORNER_SAFETY_MARGIN)
-        {
             return b;
-        }
 
         var safeT     = bestT * ((pullDist - CORNER_SAFETY_MARGIN) / pullDist);
         var candidate = Vector3.Lerp(b, chord, safeT);
@@ -1614,9 +1492,7 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         if (steps.Count == 0)
-        {
             steps.Add(new(NavigationActionKind.Fly, start, finalDestination, tolerance));
-        }
 
         var status = ResolveStatus(reachedGoal, finalDestination, requestedDestination, tolerance);
         return new
@@ -1639,15 +1515,11 @@ public sealed class FlightPlanner : IFlightPlanner
     )
     {
         if (reachedGoal)
-        {
             return PathfindStatus.Complete;
-        }
 
         if (tolerance                                                > 0f &&
             Vector3.Distance(finalDestination, requestedDestination) <= tolerance)
-        {
             return PathfindStatus.ReachedWithinRange;
-        }
 
         return PathfindStatus.Partial;
     }
@@ -1704,14 +1576,10 @@ public sealed class FlightPlanner : IFlightPlanner
     )
     {
         if (avoidance is not { IsActive: true } avoid)
-        {
             return 0f;
-        }
 
         if (!FlightSpatialQuery.SegmentIntersectsSphere(a, b, avoid.Center, avoid.Radius))
-        {
             return 0f;
-        }
 
         return avoid.Radius * AVOIDANCE_PENALTY_SCALE;
     }
@@ -1724,8 +1592,6 @@ public sealed class FlightPlanner : IFlightPlanner
     {
         if (list.Count                               == 0 ||
             Vector3.DistanceSquared(list[^1], point) > 1e-4f)
-        {
             list.Add(point);
-        }
     }
 }

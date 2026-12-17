@@ -49,9 +49,7 @@ try
 
     await using (var sceneStream = new FileStream(manifest.ScenePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 22, FileOptions.SequentialScan))
     using (var sceneReader = new BinaryReader(sceneStream, Encoding.UTF8, true))
-    {
         scene = BuildScene.Read(sceneReader);
-    }
 
     channel.SetProgress(0d);
     channel.StartProgressLoop();
@@ -157,9 +155,7 @@ static BuildTargetKind ResolveTarget
 )
 {
     if (string.IsNullOrWhiteSpace(option))
-    {
         return fallback;
-    }
 
     return Enum.TryParse<BuildTargetKind>(option, true, out var parsed) ?
                parsed :
@@ -173,12 +169,8 @@ static string? ReadOption
 )
 {
     for (var i = 0; i < args.Length - 1; ++i)
-    {
         if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
-        {
             return args[i + 1];
-        }
-    }
 
     return null;
 }

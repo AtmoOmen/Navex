@@ -33,19 +33,16 @@ internal static class CustomizationDraftSeedBuilder
         var options        = customization.CustomizeGroundOptions(scene, new());
 
         if (options.GenerateUpwardJumpLinks != defaultOptions.GenerateUpwardJumpLinks)
-        {
             draft.GenerateUpwardJumpLinksOverride = options.GenerateUpwardJumpLinks;
-        }
 
         if (options.GenerateDropDownLinks != defaultOptions.GenerateDropDownLinks)
-        {
             draft.GenerateDropDownLinksOverride = options.GenerateDropDownLinks;
-        }
 
         var offMeshBuilder = new OffMeshConnectionBuilder();
         customization.CustomizeOffMeshConnections(offMeshBuilder);
 
         foreach (var connection in offMeshBuilder.Connections)
+        {
             draft.OffMeshConnections.Add
             (
                 new()
@@ -61,6 +58,7 @@ internal static class CustomizationDraftSeedBuilder
                     TraversalProfile = connection.TraversalProfile
                 }
             );
+        }
 
         foreach (var link in links.Links)
         {
@@ -120,6 +118,7 @@ internal static class CustomizationDraftSeedBuilder
 
                 for (var vertex = 0; vertex < before.Vertices.Count; ++vertex)
                     if (before.Vertices[vertex] != after.Vertices[vertex])
+                    {
                         draft.PartPatches.Add
                         (
                             new()
@@ -130,6 +129,7 @@ internal static class CustomizationDraftSeedBuilder
                                 Position    = after.Vertices[vertex]
                             }
                         );
+                    }
 
                 for (var triangle = 0; triangle < before.Primitives.Count; ++triangle)
                 {
@@ -168,6 +168,7 @@ internal static class CustomizationDraftSeedBuilder
         if (target.Instances.Count == 0)
         {
             if (source.Instances.Count != 0)
+            {
                 draft.InstancePatches.Add
                 (
                     new()
@@ -176,6 +177,8 @@ internal static class CustomizationDraftSeedBuilder
                         Kind    = DraftSceneInstancePatchKind.ClearInstances
                     }
                 );
+            }
+
             return;
         }
 
@@ -205,6 +208,7 @@ internal static class CustomizationDraftSeedBuilder
                 original.WorldTransform.Row1 != current.WorldTransform.Row1 ||
                 original.WorldTransform.Row2 != current.WorldTransform.Row2 ||
                 original.WorldTransform.Row3 != current.WorldTransform.Row3)
+            {
                 draft.InstancePatches.Add
                 (
                     new()
@@ -216,9 +220,11 @@ internal static class CustomizationDraftSeedBuilder
                         WorldTransform = DraftMatrix4x3.FromRuntime(current.WorldTransform)
                     }
                 );
+            }
 
             if (original.ForceSetPrimFlags   != current.ForceSetPrimFlags ||
                 original.ForceClearPrimFlags != current.ForceClearPrimFlags)
+            {
                 draft.InstancePatches.Add
                 (
                     new()
@@ -231,6 +237,7 @@ internal static class CustomizationDraftSeedBuilder
                         ForceClearPrimFlags = current.ForceClearPrimFlags
                     }
                 );
+            }
         }
 
         foreach (var instance in remaining.Values.Reverse().SelectMany(group => group))

@@ -72,9 +72,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
     {
         if (volume.TryWorldToVoxel(point, out var cx, out var cy, out var cz) &&
             IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
-        {
             return point;
-        }
 
         var clampedX = Math.Clamp(point.X, volume.BoundsMin.X, volume.BoundsMax.X);
         var clampedY = Math.Clamp(point.Y, volume.BoundsMin.Y, volume.BoundsMax.Y);
@@ -84,9 +82,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         cz = Math.Clamp((int)MathF.Floor((clampedZ - volume.BoundsMin.Z) * volume.InvLeafCellSize),   0, volume.TotalVoxelsZ - 1);
 
         if (IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
-        {
             return volume.VoxelToWorldCenter(cx, cy, cz);
-        }
 
         var maxRx = Math.Max(0,     (int)MathF.Ceiling(halfExtents.X * volume.InvLeafCellSize));
         var maxRy = Math.Max(0,     (int)MathF.Ceiling(halfExtents.Y * volume.InvLeafCellHeight));
@@ -120,9 +116,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                         for (var x = minX; x <= maxX; ++x)
                         {
                             if (!IsMatchingOpenVoxel(volume, graph, x, y, z, requiredComponentId))
-                            {
                                 continue;
-                            }
 
                             var candidate = volume.VoxelToWorldCenter(x, y, z);
                             var distSq    = Vector3.DistanceSquared(point, candidate);
@@ -173,9 +167,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
             }
 
             if (found)
-            {
                 return bestPoint;
-            }
         }
 
         return null;
@@ -193,14 +185,10 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
     )
     {
         if (volume.IsSolidVoxel(vx, vy, vz))
-        {
             return false;
-        }
 
         if (graph == null)
-        {
             return true;
-        }
 
         return graph.TryFindNodeAtVoxel(volume, vx, vy, vz, out var nodeIndex) &&
                graph.Nodes[nodeIndex].ComponentId == requiredComponentId;
@@ -216,28 +204,20 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
     {
         if (avoidance is { IsActive: true } avoid &&
             SegmentIntersectsSphere(from, to, avoid.Center, avoid.Radius))
-        {
             return false;
-        }
 
         if (!volume.TryWorldToVoxel(from, out var vx,   out var vy,   out var vz) ||
             !volume.TryWorldToVoxel(to,   out var endX, out var endY, out var endZ))
-        {
             return false;
-        }
 
         if (volume.IsSolidVoxel(vx,   vy,   vz) ||
             volume.IsSolidVoxel(endX, endY, endZ))
-        {
             return false;
-        }
 
         if (vx == endX &&
             vy == endY &&
             vz == endZ)
-        {
             return true;
-        }
 
         var delta = to - from;
         var sx    = MathF.Sign(delta.X);
@@ -312,9 +292,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                     if (l0X == endL0X &&
                         l0Y == endL0Y &&
                         l0Z == endL0Z)
-                    {
                         return true;
-                    }
 
                     t = AdvanceToBlockExit
                     (
@@ -338,16 +316,12 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                     );
 
                     if (t >= 1f)
-                    {
                         return true;
-                    }
 
                     var nextPos = from + (delta * t);
 
                     if (!volume.TryWorldToVoxel(nextPos, out vx, out vy, out vz))
-                    {
                         return false;
-                    }
 
                     ddaInitialized = false;
                     continue;
@@ -373,9 +347,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                     if (g1X == endG1X &&
                         g1Y == endG1Y &&
                         g1Z == endG1Z)
-                    {
                         return true;
-                    }
 
                     t = AdvanceToBlockExit
                     (
@@ -399,16 +371,12 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                     );
 
                     if (t >= 1f)
-                    {
                         return true;
-                    }
 
                     var nextPos = from + (delta * t);
 
                     if (!volume.TryWorldToVoxel(nextPos, out vx, out vy, out vz))
-                    {
                         return false;
-                    }
 
                     ddaInitialized = false;
                     continue;
@@ -430,16 +398,12 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 var bitIndex = FlightVolume.GetLocalIndex(vx & FlightVolume.BLOCK_MASK, vy & FlightVolume.BLOCK_MASK, vz & FlightVolume.BLOCK_MASK);
 
                 if ((l2Bits[wordBase + (bitIndex >> 6)] & (1UL << (bitIndex & 63))) != 0UL)
-                {
                     return false;
-                }
 
                 if (vx == endX &&
                     vy == endY &&
                     vz == endZ)
-                {
                     return true;
-                }
 
                 if (nextTx <= nextTy &&
                     nextTx <= nextTz)
@@ -462,23 +426,17 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 }
 
                 if (t >= 1f)
-                {
                     return true;
-                }
 
                 if ((uint)vx >= totalX ||
                     (uint)vy >= totalY ||
                     (uint)vz >= totalZ)
-                {
                     return false;
-                }
 
                 if (vx >> FlightVolume.BLOCK_SHIFT != g1X ||
                     vy >> FlightVolume.BLOCK_SHIFT != g1Y ||
                     vz >> FlightVolume.BLOCK_SHIFT != g1Z)
-                {
                     break;
-                }
             }
         }
 
@@ -544,9 +502,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
     )
     {
         if (step == 0)
-        {
             return float.PositiveInfinity;
-        }
 
         var boundary = step > 0 ?
                            boundsMin + ((index + 1) * cellSize) :

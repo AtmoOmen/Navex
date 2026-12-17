@@ -16,14 +16,14 @@ namespace Navex.Game.Scene;
 public class SceneExtractor : BuildScene
 {
     private readonly IDataManager dataManager;
-    private const string KEY_ANALYTIC_BOX          = "<box>";
-    private const string KEY_ANALYTIC_SPHERE       = "<sphere>";
-    private const string KEY_ANALYTIC_CYLINDER     = "<cylinder>";
-    private const string KEY_ANALYTIC_PLANE_SINGLE = "<plane one-sided>";
-    private const string KEY_ANALYTIC_PLANE_DOUBLE = "<plane two-sided>";
-    private const string KEY_ANALYTIC_RAMP         = "<ramp>";
-    private const string KEY_WALKABLE_FLOOR        = "<walkable floor>";
-    private const string KEY_MESH_CYLINDER         = "<mesh cylinder>";
+    private const    string       KEY_ANALYTIC_BOX          = "<box>";
+    private const    string       KEY_ANALYTIC_SPHERE       = "<sphere>";
+    private const    string       KEY_ANALYTIC_CYLINDER     = "<cylinder>";
+    private const    string       KEY_ANALYTIC_PLANE_SINGLE = "<plane one-sided>";
+    private const    string       KEY_ANALYTIC_PLANE_DOUBLE = "<plane two-sided>";
+    private const    string       KEY_ANALYTIC_RAMP         = "<ramp>";
+    private const    string       KEY_WALKABLE_FLOOR        = "<walkable floor>";
+    private const    string       KEY_MESH_CYLINDER         = "<mesh cylinder>";
 
     private static List<MeshPart> MeshBox;
     private static List<MeshPart> MeshSphere;
@@ -50,7 +50,7 @@ public class SceneExtractor : BuildScene
         IDataManager    dataManager
     )
     {
-        this.dataManager = dataManager;
+        this.dataManager                  = dataManager;
         Meshes[KEY_ANALYTIC_BOX]          = CreateBuiltinMesh(MeshBox,           MeshType.AnalyticShape);
         Meshes[KEY_ANALYTIC_SPHERE]       = CreateBuiltinMesh(MeshSphere,        MeshType.AnalyticShape);
         Meshes[KEY_ANALYTIC_CYLINDER]     = CreateBuiltinMesh(MeshCylinder,      MeshType.AnalyticShape);

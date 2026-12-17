@@ -15,8 +15,6 @@ internal class Z0153黑衣森林南部林区 : NavmeshCustomization
     )
     {
         if (scene.Meshes.TryGetValue("<plane one-sided>", out var planes))
-        {
             planes.Instances.RemoveAll(instance => instance.WorldTransform.Row1.Y is > 3 and < 4);
-        }
     }
 }

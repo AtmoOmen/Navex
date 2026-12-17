@@ -35,8 +35,7 @@ public static class WaypointProgressionMath
         var ab = b - a;
         var av = v - a;
 
-        if (ab.Length() == 0
-            || Vector3.Dot(av, ab) <= 0)
+        if (ab.Length() == 0 || Vector3.Dot(av, ab) <= 0)
             return av.Length();
 
         var bv = v - b;
@@ -82,8 +81,7 @@ public static class WaypointProgressionMath
         out Vector3            end
     )
     {
-        if (traverseSegmentIndex < 0
-            || traverseSegmentIndex >= waypoints.Count)
+        if (traverseSegmentIndex < 0 || traverseSegmentIndex >= waypoints.Count)
         {
             start = default;
             end   = default;

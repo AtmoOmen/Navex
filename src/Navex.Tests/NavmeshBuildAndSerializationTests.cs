@@ -32,9 +32,7 @@ public sealed class NavmeshBuildAndSerializationTests
             using var groundStream = new MemoryStream();
 
             using (var writer = new BinaryWriter(groundStream, Encoding.UTF8, true))
-            {
                 groundCodec.Write(writer, groundData);
-            }
 
             groundStream.Position = 0;
             using var groundReader   = new BinaryReader(groundStream, Encoding.UTF8, true);
@@ -48,9 +46,7 @@ public sealed class NavmeshBuildAndSerializationTests
             using var flightStream = new MemoryStream();
 
             using (var writer = new BinaryWriter(flightStream, Encoding.UTF8, true))
-            {
                 flightCodec.Write(writer, flightData);
-            }
 
             flightStream.Position = 0;
             using var flightReader   = new BinaryReader(flightStream, Encoding.UTF8, true);

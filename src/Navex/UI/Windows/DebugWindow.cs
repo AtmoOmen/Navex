@@ -143,20 +143,14 @@ internal sealed partial class DebugWindow : Window, IDisposable
     public void DrawOverlays()
     {
         if (showGroundMeshOverlay)
-        {
             detourVisualizer?.DrawPersistentOverlay(groundHorizontalDistance, groundVerticalDistance);
-        }
 
         if (showLogicalLinksOverlay)
-        {
             linksVisualizer?.DrawOverlay(showLinkDrop, showLinkJump, showLinkShortcut, showLinkTeleport, showLinkClientPath);
-        }
 
         if (showFlightNodesOverlay ||
             showFlightPortalsOverlay)
-        {
             flightVisualizer?.DrawOverlay(showFlightNodesOverlay, showFlightPortalsOverlay, flightHorizontalDistance, flightVerticalDistance);
-        }
 
         DrawSandboxPreviewOverlay();
         debugGameCollision.DrawVisualizers();
@@ -171,9 +165,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
         using var table = ImRaii.Table("##DebugLayout", 2, ImGuiTableFlags.None);
 
         if (!table)
-        {
             return;
-        }
 
         ImGui.TableSetupColumn("Sidebar", ImGuiTableColumnFlags.WidthFixed, sidebarWidth);
         ImGui.TableSetupColumn("Content", ImGuiTableColumnFlags.WidthStretch);
@@ -231,34 +223,22 @@ internal sealed partial class DebugWindow : Window, IDisposable
         if (ImGui.BeginChild("##DebugSidebar", new(0f, height), true))
         {
             if (NavexTheme.DrawNavButton("##dbg_overview", FontAwesomeIcon.TachometerAlt, "总览与缓存", activeSection == DebugSection.Overview))
-            {
                 activeSection = DebugSection.Overview;
-            }
 
             if (NavexTheme.DrawNavButton("##dbg_vis", FontAwesomeIcon.LayerGroup, "可视化图层", activeSection == DebugSection.Visualization))
-            {
                 activeSection = DebugSection.Visualization;
-            }
 
             if (NavexTheme.DrawNavButton("##dbg_sandbox", FontAwesomeIcon.Compass, "寻路沙盒", activeSection == DebugSection.PathSandbox))
-            {
                 activeSection = DebugSection.PathSandbox;
-            }
 
             if (NavexTheme.DrawNavButton("##dbg_move", FontAwesomeIcon.Running, "移动监视器", activeSection == DebugSection.MoveMonitor))
-            {
                 activeSection = DebugSection.MoveMonitor;
-            }
 
             if (NavexTheme.DrawNavButton("##dbg_scene", FontAwesomeIcon.Cubes, "场景与碰撞", activeSection == DebugSection.SceneAndCollision))
-            {
                 activeSection = DebugSection.SceneAndCollision;
-            }
 
             if (NavexTheme.DrawNavButton("##dbg_ipc", FontAwesomeIcon.ExchangeAlt, "IPC 监控", activeSection == DebugSection.IPCMonitor))
-            {
                 activeSection = DebugSection.IPCMonitor;
-            }
 
             var itemSpacingY    = ImGui.GetStyle().ItemSpacing.Y;
             var navButtonHeight = 34f * scale;
@@ -266,21 +246,15 @@ internal sealed partial class DebugWindow : Window, IDisposable
             var remainY         = ImGui.GetContentRegionAvail().Y - footerHeight;
 
             if (remainY > 0f)
-            {
                 ImGui.Dummy(new(0f, remainY));
-            }
 
             using (ImRaii.PushColor(ImGuiCol.Separator, NavexTheme.Divider))
-            {
                 ImGui.Separator();
-            }
 
             ImGui.Spacing();
 
             if (NavexTheme.DrawNavButton("##dbg_open_editor", FontAwesomeIcon.DraftingCompass, "打开区域编辑器", false))
-            {
                 OnOpenEditor?.Invoke();
-            }
         }
 
         ImGui.EndChild();
@@ -340,30 +314,22 @@ internal sealed partial class DebugWindow : Window, IDisposable
                 ImGui.Spacing();
 
                 if (NavexTheme.DrawAccentButton("重载缓存##DbgReload"))
-                {
                     dataLoader.Reload(true);
-                }
 
                 ImGui.SameLine();
 
                 if (ImGui.Button("强制重建##DbgRebuild"))
-                {
                     dataLoader.Reload(false);
-                }
 
                 ImGui.SameLine();
 
                 if (NavexTheme.DrawDangerButton("停止移动##DbgStop"))
-                {
                     moveExecutor.Stop();
-                }
 
                 ImGui.SameLine();
 
                 if (ImGui.Button("取消全部算路##DbgCancelQueries"))
-                {
                     navigationService.CancelAll();
-                }
             }
         );
 
@@ -380,17 +346,13 @@ internal sealed partial class DebugWindow : Window, IDisposable
                 if (cacheStatusMessage.Length > 0)
                 {
                     using (ImRaii.PushColor(ImGuiCol.Text, NavexTheme.AccentHover))
-                    {
                         ImGui.TextUnformatted(cacheStatusMessage);
-                    }
                 }
 
                 ImGui.Spacing();
 
                 if (ImGui.Button("打开缓存目录##DbgOpenCache"))
-                {
                     OpenDirectory(cacheStore.CacheDirectory);
-                }
 
                 ImGui.SameLine();
 
@@ -510,24 +472,18 @@ internal sealed partial class DebugWindow : Window, IDisposable
         using var tabs = ImRaii.TabBar("##SceneCollisionTabs");
 
         if (!tabs)
-        {
             return;
-        }
 
         using (var tab = ImRaii.TabItem("游戏碰撞体 (BGCollision)"))
         {
             if (tab)
-            {
                 debugGameCollision.Draw();
-            }
         }
 
         using (var tab = ImRaii.TabItem("场景布局 (Layout)"))
         {
             if (tab)
-            {
                 debugLayout.Draw();
-            }
         }
     }
 
@@ -540,17 +496,13 @@ internal sealed partial class DebugWindow : Window, IDisposable
                 var capturePolling = pluginIPC.CapturePollingQueries;
 
                 if (ImGui.Checkbox("记录高频状态轮询 (IsReady / GetState 等)", ref capturePolling))
-                {
                     pluginIPC.CapturePollingQueries = capturePolling;
-                }
 
                 ImGui.SameLine();
 
                 if (ImGui.Checkbox("暂停列表刷新", ref ipcPaused) &&
                     ipcPaused)
-                {
                     frozenIPCEvents = pluginIPC.GetRecentEvents();
-                }
 
                 ImGui.SameLine();
 
@@ -576,9 +528,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
                 );
 
                 if (!table)
-                {
                     return;
-                }
 
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, 78f  * ImGuiHelpers.GlobalScale);
@@ -650,9 +600,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
         var now = Environment.TickCount64;
 
         if (now < nextCacheRefreshTick)
-        {
             return;
-        }
 
         cachedSummary        = cacheStore.GetSummary();
         nextCacheRefreshTick = now + 3000;

@@ -356,118 +356,118 @@ internal readonly struct Localization
 
     public string CommandHelp => Select
     (
-        chineseSimplified: """
-                           /nx 或 /navex：打开或关闭主设置窗口；以下子命令均支持这两个命令名。
-                           /nx debug：打开或关闭开发者调试台。
-                           /nx editor：打开或关闭区域自定义编辑器。
-                           /nx help：在聊天栏显示此帮助信息。
-                           /nx mesh reload：重新加载当前区域的导航数据，优先使用缓存。
-                           /nx mesh rebuild：重新构建当前区域的导航数据，不使用缓存。
-                           /nx move <X> <Y> <Z> [fly] [tol=<米>]：寻路移动到指定世界坐标。
-                           /nx move flag [fly] [tol=<米>]：寻路移动到地图标点。
-                           /nx move target [fly] [tol=<米>]：寻路移动到当前目标。
-                           /nx move focus [fly] [tol=<米>]：寻路移动到焦点目标。
-                           /nx move stop：停止当前移动并清空路径。
-                           /nx move pause：暂停当前移动。
-                           /nx move resume：恢复当前移动。
-                           选项 fly 与 tol=<米> 均可省略且顺序无关；坐标按 X、Y、Z 顺序填写（Y 为高度），小数使用英文句点。
-                           """,
-        english: """
-                 /nx or /navex: Toggle the settings window. Both command names support all subcommands below.
-                 /nx debug: Toggle the developer debug console.
-                 /nx editor: Toggle the zone customization editor.
-                 /nx help: Print this help message in chat.
-                 /nx mesh reload: Reload navigation data for the current zone, using the cache when available.
-                 /nx mesh rebuild: Rebuild navigation data for the current zone without using the cache.
-                 /nx move <X> <Y> <Z> [fly] [tol=<meters>]: Navigate to the specified world coordinates.
-                 /nx move flag [fly] [tol=<meters>]: Navigate to the map flag.
-                 /nx move target [fly] [tol=<meters>]: Navigate to the current target.
-                 /nx move focus [fly] [tol=<meters>]: Navigate to the focus target.
-                 /nx move stop: Stop the current movement and clear the path.
-                 /nx move pause: Pause the current movement.
-                 /nx move resume: Resume the current movement.
-                 Both fly and tol=<meters> are optional and order-independent. Enter coordinates in X, Y, Z order (Y is height) using a period as the decimal separator.
-                 """,
-        japanese: """
-                  /nx または /navex：設定ウィンドウを開閉します。以下のサブコマンドはどちらのコマンド名でも使用できます。
-                  /nx debug：開発者デバッグウィンドウを開閉します。
-                  /nx editor：エリア編集ウィンドウを開閉します。
-                  /nx help：このヘルプをチャット欄に表示します。
-                  /nx mesh reload：現在のエリアのナビゲーションデータを、キャッシュがあれば使用して再読み込みします。
-                  /nx mesh rebuild：キャッシュを使用せず、現在のエリアのナビゲーションデータを再構築します。
-                  /nx move <X> <Y> <Z> [fly] [tol=<m>]：指定したワールド座標まで移動します。
-                  /nx move flag [fly] [tol=<m>]：地図のフラッグまで移動します。
-                  /nx move target [fly] [tol=<m>]：現在のターゲットまで移動します。
-                  /nx move focus [fly] [tol=<m>]：フォーカスターゲットまで移動します。
-                  /nx move stop：現在の移動を停止し、経路をクリアします。
-                  /nx move pause：現在の移動を一時停止します。
-                  /nx move resume：現在の移動を再開します。
-                  fly と tol=<m> は省略可能で順序は問いません。座標は X、Y、Z の順（Y は高さ）で入力し、小数点には半角のピリオドを使用します。
-                  """,
-        german: """
-                /nx oder /navex: Einstellungsfenster öffnen oder schließen. Beide Befehlsnamen unterstützen alle folgenden Unterbefehle.
-                /nx debug: Entwicklerkonsole öffnen oder schließen.
-                /nx editor: Gebietseditor öffnen oder schließen.
-                /nx help: Diese Hilfe im Chat anzeigen.
-                /nx mesh reload: Navigationsdaten des aktuellen Gebiets neu laden und dabei den Cache verwenden, sofern vorhanden.
-                /nx mesh rebuild: Navigationsdaten des aktuellen Gebiets ohne Cache neu erstellen.
-                /nx move <X> <Y> <Z> [fly] [tol=<Meter>]: Zu den angegebenen Weltkoordinaten navigieren.
-                /nx move flag [fly] [tol=<Meter>]: Zur Kartenmarkierung navigieren.
-                /nx move target [fly] [tol=<Meter>]: Zum aktuellen Ziel navigieren.
-                /nx move focus [fly] [tol=<Meter>]: Zum Fokusziel navigieren.
-                /nx move stop: Die aktuelle Bewegung stoppen und den Pfad löschen.
-                /nx move pause: Die aktuelle Bewegung pausieren.
-                /nx move resume: Die aktuelle Bewegung fortsetzen.
-                Sowohl fly als auch tol=<Meter> sind optional und in beliebiger Reihenfolge angebbar. Koordinaten in der Reihenfolge X, Y, Z (Y ist Höhe) mit Punkt als Dezimaltrennzeichen eingeben.
-                """,
-        french: """
-                /nx ou /navex : ouvrir ou fermer la fenêtre des paramètres. Les deux noms acceptent toutes les sous-commandes suivantes.
-                /nx debug : ouvrir ou fermer la console développeur.
-                /nx editor : ouvrir ou fermer l’éditeur de zone.
-                /nx help : afficher cette aide dans le chat.
-                /nx mesh reload : recharger les données de navigation de la zone actuelle en utilisant le cache s’il est disponible.
-                /nx mesh rebuild : régénérer les données de navigation de la zone actuelle sans utiliser le cache.
-                /nx move <X> <Y> <Z> [fly] [tol=<mètres>] : naviguer vers les coordonnées du monde indiquées.
-                /nx move flag [fly] [tol=<mètres>] : naviguer vers le drapeau sur la carte.
-                /nx move target [fly] [tol=<mètres>] : naviguer vers la cible actuelle.
-                /nx move focus [fly] [tol=<mètres>] : naviguer vers la cible focalisée.
-                /nx move stop : arrêter le déplacement en cours et effacer le chemin.
-                /nx move pause : mettre en pause le déplacement en cours.
-                /nx move resume : reprendre le déplacement en cours.
-                Les options fly et tol=<mètres> sont facultatives et indépendantes de l’ordre. Saisir les coordonnées dans l’ordre X, Y, Z (Y est la hauteur) avec un point comme séparateur décimal.
-                """,
-        chineseTraditional: """
-                            /nx 或 /navex：開啟或關閉主設定視窗；以下子命令均支援這兩個命令名稱。
-                            /nx debug：開啟或關閉開發者除錯台。
-                            /nx editor：開啟或關閉區域自訂編輯器。
-                            /nx help：在聊天欄顯示此說明資訊。
-                            /nx mesh reload：重新載入目前區域的導航資料，優先使用快取。
-                            /nx mesh rebuild：重新建置目前區域的導航資料，不使用快取。
-                            /nx move <X> <Y> <Z> [fly] [tol=<公尺>]：尋路移動到指定世界座標。
-                            /nx move flag [fly] [tol=<公尺>]：尋路移動到地圖旗標。
-                            /nx move target [fly] [tol=<公尺>]：尋路移動到目前目標。
-                            /nx move focus [fly] [tol=<公尺>]：尋路移動到焦點目標。
-                            /nx move stop：停止目前移動並清除路徑。
-                            /nx move pause：暫停目前移動。
-                            /nx move resume：恢復目前移動。
-                            選項 fly 與 tol=<公尺> 均可省略且順序無關；座標按 X、Y、Z 順序填寫（Y 為高度），小數使用半形句點。
-                            """,
-        korean: """
-                /nx 또는 /navex: 설정 창을 열거나 닫습니다. 아래 하위 명령은 두 명령 이름 모두에서 사용할 수 있습니다.
-                /nx debug: 개발자 디버그 창을 열거나 닫습니다.
-                /nx editor: 지역 에디터 창을 열거나 닫습니다.
-                /nx help: 이 도움말을 채팅창에 표시합니다.
-                /nx mesh reload: 현재 지역의 탐색 데이터를 다시 로드하며, 캐시가 있으면 사용합니다.
-                /nx mesh rebuild: 캐시를 사용하지 않고 현재 지역의 탐색 데이터를 다시 생성합니다.
-                /nx move <X> <Y> <Z> [fly] [tol=<미터>]: 지정한 월드 좌표까지 이동합니다.
-                /nx move flag [fly] [tol=<미터>]: 지도 깃발까지 이동합니다.
-                /nx move target [fly] [tol=<미터>]: 현재 대상까지 이동합니다.
-                /nx move focus [fly] [tol=<미터>]: 주시 대상까지 이동합니다.
-                /nx move stop: 현재 이동을 중지하고 경로를 비웁니다.
-                /nx move pause: 현재 이동을 일시 중지합니다.
-                /nx move resume: 현재 이동을 재개합니다.
-                fly 와 tol=<미터> 는 생략할 수 있으며 순서는 상관없습니다. 좌표는 X, Y, Z 순서(Y는 높이)로 입력하고 소수점은 마침표를 사용합니다.
-                """
+        """
+        /nx 或 /navex：打开或关闭主设置窗口；以下子命令均支持这两个命令名。
+        /nx debug：打开或关闭开发者调试台。
+        /nx editor：打开或关闭区域自定义编辑器。
+        /nx help：在聊天栏显示此帮助信息。
+        /nx mesh reload：重新加载当前区域的导航数据，优先使用缓存。
+        /nx mesh rebuild：重新构建当前区域的导航数据，不使用缓存。
+        /nx move <X> <Y> <Z> [fly] [tol=<米>]：寻路移动到指定世界坐标。
+        /nx move flag [fly] [tol=<米>]：寻路移动到地图标点。
+        /nx move target [fly] [tol=<米>]：寻路移动到当前目标。
+        /nx move focus [fly] [tol=<米>]：寻路移动到焦点目标。
+        /nx move stop：停止当前移动并清空路径。
+        /nx move pause：暂停当前移动。
+        /nx move resume：恢复当前移动。
+        选项 fly 与 tol=<米> 均可省略且顺序无关；坐标按 X、Y、Z 顺序填写（Y 为高度），小数使用英文句点。
+        """,
+        """
+        /nx or /navex: Toggle the settings window. Both command names support all subcommands below.
+        /nx debug: Toggle the developer debug console.
+        /nx editor: Toggle the zone customization editor.
+        /nx help: Print this help message in chat.
+        /nx mesh reload: Reload navigation data for the current zone, using the cache when available.
+        /nx mesh rebuild: Rebuild navigation data for the current zone without using the cache.
+        /nx move <X> <Y> <Z> [fly] [tol=<meters>]: Navigate to the specified world coordinates.
+        /nx move flag [fly] [tol=<meters>]: Navigate to the map flag.
+        /nx move target [fly] [tol=<meters>]: Navigate to the current target.
+        /nx move focus [fly] [tol=<meters>]: Navigate to the focus target.
+        /nx move stop: Stop the current movement and clear the path.
+        /nx move pause: Pause the current movement.
+        /nx move resume: Resume the current movement.
+        Both fly and tol=<meters> are optional and order-independent. Enter coordinates in X, Y, Z order (Y is height) using a period as the decimal separator.
+        """,
+        """
+        /nx または /navex：設定ウィンドウを開閉します。以下のサブコマンドはどちらのコマンド名でも使用できます。
+        /nx debug：開発者デバッグウィンドウを開閉します。
+        /nx editor：エリア編集ウィンドウを開閉します。
+        /nx help：このヘルプをチャット欄に表示します。
+        /nx mesh reload：現在のエリアのナビゲーションデータを、キャッシュがあれば使用して再読み込みします。
+        /nx mesh rebuild：キャッシュを使用せず、現在のエリアのナビゲーションデータを再構築します。
+        /nx move <X> <Y> <Z> [fly] [tol=<m>]：指定したワールド座標まで移動します。
+        /nx move flag [fly] [tol=<m>]：地図のフラッグまで移動します。
+        /nx move target [fly] [tol=<m>]：現在のターゲットまで移動します。
+        /nx move focus [fly] [tol=<m>]：フォーカスターゲットまで移動します。
+        /nx move stop：現在の移動を停止し、経路をクリアします。
+        /nx move pause：現在の移動を一時停止します。
+        /nx move resume：現在の移動を再開します。
+        fly と tol=<m> は省略可能で順序は問いません。座標は X、Y、Z の順（Y は高さ）で入力し、小数点には半角のピリオドを使用します。
+        """,
+        """
+        /nx oder /navex: Einstellungsfenster öffnen oder schließen. Beide Befehlsnamen unterstützen alle folgenden Unterbefehle.
+        /nx debug: Entwicklerkonsole öffnen oder schließen.
+        /nx editor: Gebietseditor öffnen oder schließen.
+        /nx help: Diese Hilfe im Chat anzeigen.
+        /nx mesh reload: Navigationsdaten des aktuellen Gebiets neu laden und dabei den Cache verwenden, sofern vorhanden.
+        /nx mesh rebuild: Navigationsdaten des aktuellen Gebiets ohne Cache neu erstellen.
+        /nx move <X> <Y> <Z> [fly] [tol=<Meter>]: Zu den angegebenen Weltkoordinaten navigieren.
+        /nx move flag [fly] [tol=<Meter>]: Zur Kartenmarkierung navigieren.
+        /nx move target [fly] [tol=<Meter>]: Zum aktuellen Ziel navigieren.
+        /nx move focus [fly] [tol=<Meter>]: Zum Fokusziel navigieren.
+        /nx move stop: Die aktuelle Bewegung stoppen und den Pfad löschen.
+        /nx move pause: Die aktuelle Bewegung pausieren.
+        /nx move resume: Die aktuelle Bewegung fortsetzen.
+        Sowohl fly als auch tol=<Meter> sind optional und in beliebiger Reihenfolge angebbar. Koordinaten in der Reihenfolge X, Y, Z (Y ist Höhe) mit Punkt als Dezimaltrennzeichen eingeben.
+        """,
+        """
+        /nx ou /navex : ouvrir ou fermer la fenêtre des paramètres. Les deux noms acceptent toutes les sous-commandes suivantes.
+        /nx debug : ouvrir ou fermer la console développeur.
+        /nx editor : ouvrir ou fermer l’éditeur de zone.
+        /nx help : afficher cette aide dans le chat.
+        /nx mesh reload : recharger les données de navigation de la zone actuelle en utilisant le cache s’il est disponible.
+        /nx mesh rebuild : régénérer les données de navigation de la zone actuelle sans utiliser le cache.
+        /nx move <X> <Y> <Z> [fly] [tol=<mètres>] : naviguer vers les coordonnées du monde indiquées.
+        /nx move flag [fly] [tol=<mètres>] : naviguer vers le drapeau sur la carte.
+        /nx move target [fly] [tol=<mètres>] : naviguer vers la cible actuelle.
+        /nx move focus [fly] [tol=<mètres>] : naviguer vers la cible focalisée.
+        /nx move stop : arrêter le déplacement en cours et effacer le chemin.
+        /nx move pause : mettre en pause le déplacement en cours.
+        /nx move resume : reprendre le déplacement en cours.
+        Les options fly et tol=<mètres> sont facultatives et indépendantes de l’ordre. Saisir les coordonnées dans l’ordre X, Y, Z (Y est la hauteur) avec un point comme séparateur décimal.
+        """,
+        """
+        /nx 或 /navex：開啟或關閉主設定視窗；以下子命令均支援這兩個命令名稱。
+        /nx debug：開啟或關閉開發者除錯台。
+        /nx editor：開啟或關閉區域自訂編輯器。
+        /nx help：在聊天欄顯示此說明資訊。
+        /nx mesh reload：重新載入目前區域的導航資料，優先使用快取。
+        /nx mesh rebuild：重新建置目前區域的導航資料，不使用快取。
+        /nx move <X> <Y> <Z> [fly] [tol=<公尺>]：尋路移動到指定世界座標。
+        /nx move flag [fly] [tol=<公尺>]：尋路移動到地圖旗標。
+        /nx move target [fly] [tol=<公尺>]：尋路移動到目前目標。
+        /nx move focus [fly] [tol=<公尺>]：尋路移動到焦點目標。
+        /nx move stop：停止目前移動並清除路徑。
+        /nx move pause：暫停目前移動。
+        /nx move resume：恢復目前移動。
+        選項 fly 與 tol=<公尺> 均可省略且順序無關；座標按 X、Y、Z 順序填寫（Y 為高度），小數使用半形句點。
+        """,
+        """
+        /nx 또는 /navex: 설정 창을 열거나 닫습니다. 아래 하위 명령은 두 명령 이름 모두에서 사용할 수 있습니다.
+        /nx debug: 개발자 디버그 창을 열거나 닫습니다.
+        /nx editor: 지역 에디터 창을 열거나 닫습니다.
+        /nx help: 이 도움말을 채팅창에 표시합니다.
+        /nx mesh reload: 현재 지역의 탐색 데이터를 다시 로드하며, 캐시가 있으면 사용합니다.
+        /nx mesh rebuild: 캐시를 사용하지 않고 현재 지역의 탐색 데이터를 다시 생성합니다.
+        /nx move <X> <Y> <Z> [fly] [tol=<미터>]: 지정한 월드 좌표까지 이동합니다.
+        /nx move flag [fly] [tol=<미터>]: 지도 깃발까지 이동합니다.
+        /nx move target [fly] [tol=<미터>]: 현재 대상까지 이동합니다.
+        /nx move focus [fly] [tol=<미터>]: 주시 대상까지 이동합니다.
+        /nx move stop: 현재 이동을 중지하고 경로를 비웁니다.
+        /nx move pause: 현재 이동을 일시 중지합니다.
+        /nx move resume: 현재 이동을 재개합니다.
+        fly 와 tol=<미터> 는 생략할 수 있으며 순서는 상관없습니다. 좌표는 X, Y, Z 순서(Y는 높이)로 입력하고 소수점은 마침표를 사용합니다.
+        """
     );
 
     public string CommandUnknown => Select

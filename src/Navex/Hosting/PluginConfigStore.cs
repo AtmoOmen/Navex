@@ -20,9 +20,7 @@ public sealed class PluginConfigStore
         this.pluginInterface = pluginInterface;
 
         if (pluginInterface.GetPluginConfig() is PluginConfig existing)
-        {
             Current = existing;
-        }
         else
         {
             Current = new()

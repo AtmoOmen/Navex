@@ -146,9 +146,7 @@ public sealed class FlightNavCodec : IFlightNavCodec
         }
 
         foreach (var chunk in chunks)
-        {
             writer.BaseStream.Write(chunk.Data, 0, chunk.CompressedBytes);
-        }
     }
 
     public NavCodecReadResult<FlightNavData>? TryRead
@@ -165,18 +163,14 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var startTimestamp = Stopwatch.GetTimestamp();
 
         if (reader.BaseStream.Length - reader.BaseStream.Position < sizeof(uint) + sizeof(int))
-        {
             return null;
-        }
 
         var magic         = reader.ReadUInt32();
         var formatVersion = reader.ReadInt32();
 
         if (magic         != MAGIC ||
             formatVersion != FORMAT_VERSION)
-        {
             return null;
-        }
 
         var cacheKey             = reader.ReadString();
         var customizationVersion = reader.ReadInt32();
@@ -184,9 +178,7 @@ public sealed class FlightNavCodec : IFlightNavCodec
 
         if (customizationVersion != expectedCustomizationVersion ||
             !string.Equals(buildSignature, expectedBuildSignature, StringComparison.Ordinal))
-        {
             return null;
-        }
 
         var boundsMin      = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         var leafCellSize   = reader.ReadSingle();
@@ -211,9 +203,7 @@ public sealed class FlightNavCodec : IFlightNavCodec
             l0CountY   <= 0 ||
             l0CountZ   <= 0 ||
             chunkCount < 0)
-        {
             return null;
-        }
 
         var entries         = new ChunkEntry[chunkCount];
         var compressedTotal = 0L;
@@ -420,16 +410,12 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var written = decompressor.Unwrap(compressed, destination);
 
         if (written != destination.Length)
-        {
             throw new InvalidOperationException($"飞行缓存块解压字节数不匹配: 期望 {destination.Length}, 实际 {written}");
-        }
     }
 
     private static void EnsureLittleEndian()
     {
         if (!BitConverter.IsLittleEndian)
-        {
             throw new PlatformNotSupportedException("缓存格式仅支持小端架构");
-        }
     }
 }

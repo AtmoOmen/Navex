@@ -381,12 +381,14 @@ internal sealed partial class CustomizationEditorView
         if (ImGui.BeginCombo("##workspace", document?.Workspace.WorkspaceName ?? "选择工作区"))
         {
             foreach (var workspace in store.Workspaces)
+            {
                 if (ImGui.Selectable($"{workspace.WorkspaceName}##{workspace.WorkspaceId}", document?.Workspace == workspace) &&
                     document?.Workspace != workspace)
                 {
                     SelectWorkspace(workspace);
                     Save();
                 }
+            }
 
             ImGui.EndCombo();
         }

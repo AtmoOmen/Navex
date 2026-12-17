@@ -73,29 +73,27 @@ internal static class FlightGraphBuilder
             cancel.ThrowIfCancellationRequested();
 
             for (var l0Z = 0; l0Z < volume.L0CountZ; ++l0Z)
+            for (var l0X = 0; l0X < volume.L0CountX; ++l0X)
             {
-                for (var l0X = 0; l0X < volume.L0CountX; ++l0X)
+                var l0Index = volume.GetL0Index(l0X, l0Y, l0Z);
+                var l0Val   = volume.L0Cells[l0Index];
+
+                switch (l0Val)
                 {
-                    var l0Index = volume.GetL0Index(l0X, l0Y, l0Z);
-                    var l0Val   = volume.L0Cells[l0Index];
+                    case FlightVolume.CELL_SOLID:
+                        continue;
 
-                    switch (l0Val)
+                    case FlightVolume.CELL_EMPTY:
                     {
-                        case FlightVolume.CELL_SOLID:
-                            continue;
-
-                        case FlightVolume.CELL_EMPTY:
-                        {
-                            var nodeIdx = tempNodes.Count;
-                            tempNodes.Add(new(l0Index, volume.L0ToWorldCenter(l0X, l0Y, l0Z)));
-                            l0NodeLookup[l0Index] = nodeIdx;
-                            continue;
-                        }
-
-                        default:
-                            mixedL0Coords.Add(new(l0X, l0Y, l0Z, l0Index, l0Val));
-                            break;
+                        var nodeIdx = tempNodes.Count;
+                        tempNodes.Add(new(l0Index, volume.L0ToWorldCenter(l0X, l0Y, l0Z)));
+                        l0NodeLookup[l0Index] = nodeIdx;
+                        continue;
                     }
+
+                    default:
+                        mixedL0Coords.Add(new(l0X, l0Y, l0Z, l0Index, l0Val));
+                        break;
                 }
             }
         }
@@ -134,16 +132,12 @@ internal static class FlightGraphBuilder
         {
             if (result                    == null ||
                 result.NodeCenters.Length == 0)
-            {
                 continue;
-            }
 
             var nodeBase = tempNodes.Count;
 
             foreach (var center in result.NodeCenters)
-            {
                 tempNodes.Add(new(result.L0Index, center));
-            }
 
             if (result.L1LocalLookup == null)
             {
@@ -158,14 +152,10 @@ internal static class FlightGraphBuilder
                 var seedBase = l2SplitSeeds.Count;
 
                 foreach (var seed in result.L2SplitSeeds)
-                {
                     l2SplitSeeds.Add(seed with { NodeIndex = seed.NodeIndex + nodeBase });
-                }
 
                 foreach (var range in result.L2SplitRanges)
-                {
                     l2SplitRanges.Add(range with { Start = range.Start + seedBase });
-                }
             }
 
             var l1Block = result.L1LocalLookup;
@@ -191,9 +181,7 @@ internal static class FlightGraphBuilder
         var l1NodeLookup = new int[l1NodeBlocks.Count * FlightVolume.BLOCK_CELL_COUNT];
 
         for (var i = 0; i < l1NodeBlocks.Count; ++i)
-        {
             Array.Copy(l1NodeBlocks[i], 0, l1NodeLookup, i * FlightVolume.BLOCK_CELL_COUNT, FlightVolume.BLOCK_CELL_COUNT);
-        }
 
         var splitRangeArray = l2SplitRanges.ToArray();
         var splitSeedArray  = l2SplitSeeds.ToArray();
@@ -205,9 +193,7 @@ internal static class FlightGraphBuilder
         var portalLists = new List<FlightPortal>[nodeCount];
 
         for (var i = 0; i < nodeCount; ++i)
-        {
             portalLists[i] = [];
-        }
 
         foreach (var (pair, candidate) in portalAcc)
         {
@@ -223,9 +209,7 @@ internal static class FlightGraphBuilder
         var totalPortals = 0;
 
         for (var i = 0; i < nodeCount; ++i)
-        {
             totalPortals += portalLists[i].Count;
-        }
 
         var finalNodes   = new FlightNode[nodeCount];
         var finalPortals = new FlightPortal[totalPortals];
@@ -237,9 +221,7 @@ internal static class FlightGraphBuilder
             var start = cursor;
 
             foreach (var portal in list)
-            {
                 finalPortals[cursor++] = portal;
-            }
 
             finalNodes[i] = new
             (
@@ -290,59 +272,41 @@ internal static class FlightGraphBuilder
             CopyOpenLayers(volume, l1Val, open);
 
             for (var y = 0; y < open.Length; ++y)
-            {
                 while (open[y] != 0)
                 {
                     var seed = (y * 64) + BitOperations.TrailingZeroCount(open[y]);
                     FillComponent(open, subIds, seed, nextCompId++);
                 }
-            }
 
             brickSubIds[l1Local] = subIds;
         }
 
         if (nextCompId == 0)
-        {
             return null;
-        }
 
         var ufParent = new int[nextCompId];
 
         for (var i = 0; i < nextCompId; ++i)
-        {
             ufParent[i] = i;
-        }
 
         for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+        for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
         {
-            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
-            {
-                for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
-                {
-                    var idxA = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+            var idxA = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
 
-                    if (l1EmptyCompId[idxA] < 0 &&
-                        brickSubIds[idxA]   == null)
-                    {
-                        continue;
-                    }
+            if (l1EmptyCompId[idxA] < 0 &&
+                brickSubIds[idxA]   == null)
+                continue;
 
-                    if (l1X + 1 < FlightVolume.BLOCK_DIM)
-                    {
-                        UnionL1PairX(ufParent, l1EmptyCompId, brickSubIds, idxA, FlightVolume.GetLocalIndex(l1X + 1, l1Y, l1Z));
-                    }
+            if (l1X + 1 < FlightVolume.BLOCK_DIM)
+                UnionL1PairX(ufParent, l1EmptyCompId, brickSubIds, idxA, FlightVolume.GetLocalIndex(l1X + 1, l1Y, l1Z));
 
-                    if (l1Y + 1 < FlightVolume.BLOCK_DIM)
-                    {
-                        UnionL1PairY(ufParent, l1EmptyCompId, brickSubIds, idxA, FlightVolume.GetLocalIndex(l1X, l1Y + 1, l1Z));
-                    }
+            if (l1Y + 1 < FlightVolume.BLOCK_DIM)
+                UnionL1PairY(ufParent, l1EmptyCompId, brickSubIds, idxA, FlightVolume.GetLocalIndex(l1X, l1Y + 1, l1Z));
 
-                    if (l1Z + 1 < FlightVolume.BLOCK_DIM)
-                    {
-                        UnionL1PairZ(ufParent, l1EmptyCompId, brickSubIds, idxA, FlightVolume.GetLocalIndex(l1X, l1Y, l1Z + 1));
-                    }
-                }
-            }
+            if (l1Z + 1 < FlightVolume.BLOCK_DIM)
+                UnionL1PairZ(ufParent, l1EmptyCompId, brickSubIds, idxA, FlightVolume.GetLocalIndex(l1X, l1Y, l1Z + 1));
         }
 
         var rootToLocalNode = new int[nextCompId];
@@ -354,9 +318,7 @@ internal static class FlightGraphBuilder
             var root = FindRoot(ufParent, i);
 
             if (rootToLocalNode[root] < 0)
-            {
                 rootToLocalNode[root] = localNodeCount++;
-            }
 
             rootToLocalNode[i] = rootToLocalNode[root];
         }
@@ -365,36 +327,30 @@ internal static class FlightGraphBuilder
         var centerCounts = new int[localNodeCount];
 
         for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+        for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
         {
-            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+
+            if (l1EmptyCompId[idx] >= 0)
             {
-                for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
+                var node = rootToLocalNode[l1EmptyCompId[idx]];
+                centerSums[node]   += volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
+                centerCounts[node] += 1;
+            }
+            else if (brickSubIds[idx] is { } subIds)
+            {
+                var blockCenter = volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
+
+                foreach (var subId in subIds)
                 {
-                    var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+                    if (subId < 0)
+                        continue;
 
-                    if (l1EmptyCompId[idx] >= 0)
-                    {
-                        var node = rootToLocalNode[l1EmptyCompId[idx]];
-                        centerSums[node]   += volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
-                        centerCounts[node] += 1;
-                    }
-                    else if (brickSubIds[idx] is { } subIds)
-                    {
-                        var blockCenter = volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
-
-                        foreach (var subId in subIds)
-                        {
-                            if (subId < 0)
-                            {
-                                continue;
-                            }
-
-                            var node = rootToLocalNode[subId];
-                            centerSums[node]   += blockCenter;
-                            centerCounts[node] += 1;
-                            break;
-                        }
-                    }
+                    var node = rootToLocalNode[subId];
+                    centerSums[node]   += blockCenter;
+                    centerCounts[node] += 1;
+                    break;
                 }
             }
         }
@@ -408,17 +364,13 @@ internal static class FlightGraphBuilder
                                 volume.L0ToWorldCenter(l0X, l0Y, l0Z);
 
             if (!IsPointInLocalNode(volume, l0X, l0Y, l0Z, candidate, i, l1EmptyCompId, brickSubIds, rootToLocalNode))
-            {
                 candidate = FindClosestPointInLocalNode(volume, l0X, l0Y, l0Z, candidate, i, l1EmptyCompId, brickSubIds, rootToLocalNode);
-            }
 
             nodeCenters[i] = candidate;
         }
 
         if (localNodeCount == 1)
-        {
             return new(l0Index, nodeCenters, null, null, null);
-        }
 
         var                           l1LocalLookup = new int[FlightVolume.BLOCK_CELL_COUNT];
         List<FlightGraph.SplitRange>? l2SplitRanges = null;
@@ -445,16 +397,12 @@ internal static class FlightGraphBuilder
             foreach (var subId in subIds)
             {
                 if (subId < 0)
-                {
                     continue;
-                }
 
                 var node = rootToLocalNode[subId];
 
                 if (firstNode == FlightGraph.NO_NODE)
-                {
                     firstNode = node;
-                }
                 else if (firstNode != node)
                 {
                     multiNode = true;
@@ -480,9 +428,7 @@ internal static class FlightGraphBuilder
 
                 if (subId < 0 ||
                     !seenSubComp.Add(subId))
-                {
                     continue;
-                }
 
                 l2SplitSeeds.Add(new(k, rootToLocalNode[subId]));
             }
@@ -509,16 +455,12 @@ internal static class FlightGraphBuilder
     )
     {
         if (!volume.TryWorldToVoxel(point, out var vx, out var vy, out var vz))
-        {
             return false;
-        }
 
         if (vx >> FlightVolume.REGION_VOXEL_SHIFT != l0X ||
             vy >> FlightVolume.REGION_VOXEL_SHIFT != l0Y ||
             vz >> FlightVolume.REGION_VOXEL_SHIFT != l0Z)
-        {
             return false;
-        }
 
         var l1Idx = FlightVolume.GetLocalIndex
         (
@@ -528,14 +470,10 @@ internal static class FlightGraphBuilder
         );
 
         if (l1EmptyCompId[l1Idx] >= 0)
-        {
             return rootToLocalNode[l1EmptyCompId[l1Idx]] == targetLocalNode;
-        }
 
         if (brickSubIds[l1Idx] is not { } subIds)
-        {
             return false;
-        }
 
         var l2Idx = FlightVolume.GetLocalIndex
         (
@@ -566,80 +504,64 @@ internal static class FlightGraphBuilder
         var bestPoint  = referencePoint;
 
         for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+        for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
         {
-            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+
+            if (l1EmptyCompId[idx]                  < 0 ||
+                rootToLocalNode[l1EmptyCompId[idx]] != targetLocalNode)
+                continue;
+
+            var candidate = volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
+            var distSq    = Vector3.DistanceSquared(referencePoint, candidate);
+
+            if (distSq < bestDistSq)
             {
-                for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
-                {
-                    var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
-
-                    if (l1EmptyCompId[idx]                  < 0 ||
-                        rootToLocalNode[l1EmptyCompId[idx]] != targetLocalNode)
-                    {
-                        continue;
-                    }
-
-                    var candidate = volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
-                    var distSq    = Vector3.DistanceSquared(referencePoint, candidate);
-
-                    if (distSq < bestDistSq)
-                    {
-                        bestDistSq = distSq;
-                        bestPoint  = candidate;
-                        found      = true;
-                    }
-                }
+                bestDistSq = distSq;
+                bestPoint  = candidate;
+                found      = true;
             }
         }
 
         if (found)
-        {
             return bestPoint;
-        }
 
         var baseVx = l0X * FlightVolume.REGION_VOXEL_DIM;
         var baseVy = l0Y * FlightVolume.REGION_VOXEL_DIM;
         var baseVz = l0Z * FlightVolume.REGION_VOXEL_DIM;
 
         for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+        for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
         {
-            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+
+            if (brickSubIds[idx] is not { } subIds)
+                continue;
+
+            var blockVx = baseVx + (l1X * FlightVolume.BLOCK_DIM);
+            var blockVy = baseVy + (l1Y * FlightVolume.BLOCK_DIM);
+            var blockVz = baseVz + (l1Z * FlightVolume.BLOCK_DIM);
+
+            for (var k = 0; k < subIds.Length; ++k)
             {
-                for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
+                var subId = subIds[k];
+
+                if (subId                  < 0 ||
+                    rootToLocalNode[subId] != targetLocalNode)
+                    continue;
+
+                var lx        = k                               & FlightVolume.BLOCK_MASK;
+                var lz        = (k >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
+                var ly        = k >> (FlightVolume.BLOCK_SHIFT * 2);
+                var candidate = volume.VoxelToWorldCenter(blockVx + lx, blockVy + ly, blockVz + lz);
+                var distSq    = Vector3.DistanceSquared(referencePoint, candidate);
+
+                if (distSq < bestDistSq)
                 {
-                    var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
-
-                    if (brickSubIds[idx] is not { } subIds)
-                    {
-                        continue;
-                    }
-
-                    var blockVx = baseVx + (l1X * FlightVolume.BLOCK_DIM);
-                    var blockVy = baseVy + (l1Y * FlightVolume.BLOCK_DIM);
-                    var blockVz = baseVz + (l1Z * FlightVolume.BLOCK_DIM);
-
-                    for (var k = 0; k < subIds.Length; ++k)
-                    {
-                        var subId = subIds[k];
-
-                        if (subId                  < 0 ||
-                            rootToLocalNode[subId] != targetLocalNode)
-                        {
-                            continue;
-                        }
-
-                        var lx        = k                               & FlightVolume.BLOCK_MASK;
-                        var lz        = (k >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
-                        var ly        = k >> (FlightVolume.BLOCK_SHIFT * 2);
-                        var candidate = volume.VoxelToWorldCenter(blockVx + lx, blockVy + ly, blockVz + lz);
-                        var distSq    = Vector3.DistanceSquared(referencePoint, candidate);
-
-                        if (distSq < bestDistSq)
-                        {
-                            bestDistSq = distSq;
-                            bestPoint  = candidate;
-                        }
-                    }
+                    bestDistSq = distSq;
+                    bestPoint  = candidate;
                 }
             }
         }
@@ -671,27 +593,21 @@ internal static class FlightGraphBuilder
 
         if ((emptyA < 0 && subA == null) ||
             (emptyB < 0 && subB == null))
-        {
             return;
-        }
 
         for (var vy = 0; vy < FlightVolume.BLOCK_DIM; ++vy)
+        for (var vz = 0; vz < FlightVolume.BLOCK_DIM; ++vz)
         {
-            for (var vz = 0; vz < FlightVolume.BLOCK_DIM; ++vz)
-            {
-                var compA = emptyA >= 0 ?
-                                emptyA :
-                                subA![FlightVolume.GetLocalIndex(FlightVolume.BLOCK_DIM - 1, vy, vz)];
-                var compB = emptyB >= 0 ?
-                                emptyB :
-                                subB![FlightVolume.GetLocalIndex(0, vy, vz)];
+            var compA = emptyA >= 0 ?
+                            emptyA :
+                            subA![FlightVolume.GetLocalIndex(FlightVolume.BLOCK_DIM - 1, vy, vz)];
+            var compB = emptyB >= 0 ?
+                            emptyB :
+                            subB![FlightVolume.GetLocalIndex(0, vy, vz)];
 
-                if (compA >= 0 &&
-                    compB >= 0)
-                {
-                    Union(ufParent, compA, compB);
-                }
-            }
+            if (compA >= 0 &&
+                compB >= 0)
+                Union(ufParent, compA, compB);
         }
     }
 
@@ -719,27 +635,21 @@ internal static class FlightGraphBuilder
 
         if ((emptyA < 0 && subA == null) ||
             (emptyB < 0 && subB == null))
-        {
             return;
-        }
 
         for (var vx = 0; vx < FlightVolume.BLOCK_DIM; ++vx)
+        for (var vz = 0; vz < FlightVolume.BLOCK_DIM; ++vz)
         {
-            for (var vz = 0; vz < FlightVolume.BLOCK_DIM; ++vz)
-            {
-                var compA = emptyA >= 0 ?
-                                emptyA :
-                                subA![FlightVolume.GetLocalIndex(vx, FlightVolume.BLOCK_DIM - 1, vz)];
-                var compB = emptyB >= 0 ?
-                                emptyB :
-                                subB![FlightVolume.GetLocalIndex(vx, 0, vz)];
+            var compA = emptyA >= 0 ?
+                            emptyA :
+                            subA![FlightVolume.GetLocalIndex(vx, FlightVolume.BLOCK_DIM - 1, vz)];
+            var compB = emptyB >= 0 ?
+                            emptyB :
+                            subB![FlightVolume.GetLocalIndex(vx, 0, vz)];
 
-                if (compA >= 0 &&
-                    compB >= 0)
-                {
-                    Union(ufParent, compA, compB);
-                }
-            }
+            if (compA >= 0 &&
+                compB >= 0)
+                Union(ufParent, compA, compB);
         }
     }
 
@@ -767,27 +677,21 @@ internal static class FlightGraphBuilder
 
         if ((emptyA < 0 && subA == null) ||
             (emptyB < 0 && subB == null))
-        {
             return;
-        }
 
         for (var vy = 0; vy < FlightVolume.BLOCK_DIM; ++vy)
+        for (var vx = 0; vx < FlightVolume.BLOCK_DIM; ++vx)
         {
-            for (var vx = 0; vx < FlightVolume.BLOCK_DIM; ++vx)
-            {
-                var compA = emptyA >= 0 ?
-                                emptyA :
-                                subA![FlightVolume.GetLocalIndex(vx, vy, FlightVolume.BLOCK_DIM - 1)];
-                var compB = emptyB >= 0 ?
-                                emptyB :
-                                subB![FlightVolume.GetLocalIndex(vx, vy, 0)];
+            var compA = emptyA >= 0 ?
+                            emptyA :
+                            subA![FlightVolume.GetLocalIndex(vx, vy, FlightVolume.BLOCK_DIM - 1)];
+            var compB = emptyB >= 0 ?
+                            emptyB :
+                            subB![FlightVolume.GetLocalIndex(vx, vy, 0)];
 
-                if (compA >= 0 &&
-                    compB >= 0)
-                {
-                    Union(ufParent, compA, compB);
-                }
-            }
+            if (compA >= 0 &&
+                compB >= 0)
+                Union(ufParent, compA, compB);
         }
     }
 
@@ -810,73 +714,69 @@ internal static class FlightGraphBuilder
             cancel.ThrowIfCancellationRequested();
 
             for (var z = 0; z < volume.L0CountZ; ++z)
+            for (var x = 0; x < volume.L0CountX; ++x)
             {
-                for (var x = 0; x < volume.L0CountX; ++x)
+                var idxA   = volume.GetL0Index(x, y, z);
+                var entryA = l0NodeLookup[idxA];
+
+                if (entryA == FlightGraph.NO_NODE)
+                    continue;
+
+                if (x + 1 < volume.L0CountX)
                 {
-                    var idxA   = volume.GetL0Index(x, y, z);
-                    var entryA = l0NodeLookup[idxA];
+                    ConnectFaceX
+                    (
+                        volume,
+                        x,
+                        y,
+                        z,
+                        entryA,
+                        l0NodeLookup[volume.GetL0Index(x + 1, y, z)],
+                        l1NodeLookup,
+                        l2SplitRanges,
+                        l2SplitSeeds,
+                        decodedA,
+                        decodedB,
+                        portals
+                    );
+                }
 
-                    if (entryA == FlightGraph.NO_NODE)
-                    {
-                        continue;
-                    }
+                if (y + 1 < volume.L0CountY)
+                {
+                    ConnectFaceY
+                    (
+                        volume,
+                        x,
+                        y,
+                        z,
+                        entryA,
+                        l0NodeLookup[volume.GetL0Index(x, y + 1, z)],
+                        l1NodeLookup,
+                        l2SplitRanges,
+                        l2SplitSeeds,
+                        decodedA,
+                        decodedB,
+                        portals
+                    );
+                }
 
-                    if (x + 1 < volume.L0CountX)
-                    {
-                        ConnectFaceX
-                        (
-                            volume,
-                            x,
-                            y,
-                            z,
-                            entryA,
-                            l0NodeLookup[volume.GetL0Index(x + 1, y, z)],
-                            l1NodeLookup,
-                            l2SplitRanges,
-                            l2SplitSeeds,
-                            decodedA,
-                            decodedB,
-                            portals
-                        );
-                    }
-
-                    if (y + 1 < volume.L0CountY)
-                    {
-                        ConnectFaceY
-                        (
-                            volume,
-                            x,
-                            y,
-                            z,
-                            entryA,
-                            l0NodeLookup[volume.GetL0Index(x, y + 1, z)],
-                            l1NodeLookup,
-                            l2SplitRanges,
-                            l2SplitSeeds,
-                            decodedA,
-                            decodedB,
-                            portals
-                        );
-                    }
-
-                    if (z + 1 < volume.L0CountZ)
-                    {
-                        ConnectFaceZ
-                        (
-                            volume,
-                            x,
-                            y,
-                            z,
-                            entryA,
-                            l0NodeLookup[volume.GetL0Index(x, y, z + 1)],
-                            l1NodeLookup,
-                            l2SplitRanges,
-                            l2SplitSeeds,
-                            decodedA,
-                            decodedB,
-                            portals
-                        );
-                    }
+                if (z + 1 < volume.L0CountZ)
+                {
+                    ConnectFaceZ
+                    (
+                        volume,
+                        x,
+                        y,
+                        z,
+                        entryA,
+                        l0NodeLookup[volume.GetL0Index(x, y, z + 1)],
+                        l1NodeLookup,
+                        l2SplitRanges,
+                        l2SplitSeeds,
+                        decodedA,
+                        decodedB,
+                        portals
+                    );
                 }
             }
         }
@@ -901,9 +801,7 @@ internal static class FlightGraphBuilder
     )
     {
         if (entryB == FlightGraph.NO_NODE)
-        {
             return;
-        }
 
         var l0ValA = volume.L0Cells[volume.GetL0Index(l0X,     l0Y, l0Z)];
         var l0ValB = volume.L0Cells[volume.GetL0Index(l0X + 1, l0Y, l0Z)];
@@ -922,80 +820,68 @@ internal static class FlightGraphBuilder
         var baseVz = l0Z       * FlightVolume.REGION_VOXEL_DIM;
 
         for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
         {
-            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            var l1ValA = GetL1Value(volume, l0ValA, FlightVolume.BLOCK_DIM - 1, l1Y, l1Z);
+            var l1ValB = GetL1Value(volume, l0ValB, 0,                          l1Y, l1Z);
+
+            if (l1ValA == FlightVolume.CELL_SOLID ||
+                l1ValB == FlightVolume.CELL_SOLID)
+                continue;
+
+            var l1EntryA = ResolveL1Entry(entryA, l1NodeLookup, FlightVolume.BLOCK_DIM - 1, l1Y, l1Z);
+            var l1EntryB = ResolveL1Entry(entryB, l1NodeLookup, 0,                          l1Y, l1Z);
+
+            if (l1EntryA == FlightGraph.NO_NODE ||
+                l1EntryB == FlightGraph.NO_NODE)
+                continue;
+
+            if (l1ValA   == FlightVolume.CELL_EMPTY &&
+                l1ValB   == FlightVolume.CELL_EMPTY &&
+                l1EntryA >= 0                       &&
+                l1EntryB >= 0)
             {
-                var l1ValA = GetL1Value(volume, l0ValA, FlightVolume.BLOCK_DIM - 1, l1Y, l1Z);
-                var l1ValB = GetL1Value(volume, l0ValB, 0,                          l1Y, l1Z);
+                var midY = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
+                var midZ = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
+                var pt   = (volume.VoxelToWorldCenter(vxA, midY, midZ) + volume.VoxelToWorldCenter(vxB, midY, midZ)) * 0.5f;
+                AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
+                continue;
+            }
 
-                if (l1ValA == FlightVolume.CELL_SOLID ||
-                    l1ValB == FlightVolume.CELL_SOLID)
+            var splitA = l1EntryA <= -2;
+            var splitB = l1EntryB <= -2;
+
+            if (splitA)
+                DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
+
+            if (splitB)
+                DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
+
+            for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
+            {
+                var vy = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + dy;
+
+                for (var dz = 0; dz < FlightVolume.BLOCK_DIM; ++dz)
                 {
-                    continue;
-                }
+                    var vz = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + dz;
 
-                var l1EntryA = ResolveL1Entry(entryA, l1NodeLookup, FlightVolume.BLOCK_DIM - 1, l1Y, l1Z);
-                var l1EntryB = ResolveL1Entry(entryB, l1NodeLookup, 0,                          l1Y, l1Z);
+                    if (volume.IsSolidVoxel(vxA, vy, vz) ||
+                        volume.IsSolidVoxel(vxB, vy, vz))
+                        continue;
 
-                if (l1EntryA == FlightGraph.NO_NODE ||
-                    l1EntryB == FlightGraph.NO_NODE)
-                {
-                    continue;
-                }
+                    var nodeA = splitA ?
+                                    decodedA[FlightVolume.GetLocalIndex(FlightVolume.BLOCK_DIM - 1, dy, dz)] :
+                                    l1EntryA;
+                    var nodeB = splitB ?
+                                    decodedB[FlightVolume.GetLocalIndex(0, dy, dz)] :
+                                    l1EntryB;
 
-                if (l1ValA   == FlightVolume.CELL_EMPTY &&
-                    l1ValB   == FlightVolume.CELL_EMPTY &&
-                    l1EntryA >= 0                       &&
-                    l1EntryB >= 0)
-                {
-                    var midY = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
-                    var midZ = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
-                    var pt   = (volume.VoxelToWorldCenter(vxA, midY, midZ) + volume.VoxelToWorldCenter(vxB, midY, midZ)) * 0.5f;
-                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
-                    continue;
-                }
-
-                var splitA = l1EntryA <= -2;
-                var splitB = l1EntryB <= -2;
-
-                if (splitA)
-                {
-                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
-                }
-
-                if (splitB)
-                {
-                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
-                }
-
-                for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
-                {
-                    var vy = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + dy;
-
-                    for (var dz = 0; dz < FlightVolume.BLOCK_DIM; ++dz)
+                    if (nodeA >= 0 &&
+                        nodeB >= 0)
                     {
-                        var vz = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + dz;
-
-                        if (volume.IsSolidVoxel(vxA, vy, vz) ||
-                            volume.IsSolidVoxel(vxB, vy, vz))
-                        {
-                            continue;
-                        }
-
-                        var nodeA = splitA ?
-                                        decodedA[FlightVolume.GetLocalIndex(FlightVolume.BLOCK_DIM - 1, dy, dz)] :
-                                        l1EntryA;
-                        var nodeB = splitB ?
-                                        decodedB[FlightVolume.GetLocalIndex(0, dy, dz)] :
-                                        l1EntryB;
-
-                        if (nodeA >= 0 &&
-                            nodeB >= 0)
-                        {
-                            var pt        = (volume.VoxelToWorldCenter(vxA, vy, vz) + volume.VoxelToWorldCenter(vxB, vy, vz)) * 0.5f;
-                            var clearance = ScoreFaceClearanceX(volume, vxA, vxB, vy, vz);
-                            AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
-                        }
+                        var pt        = (volume.VoxelToWorldCenter(vxA, vy, vz) + volume.VoxelToWorldCenter(vxB, vy, vz)) * 0.5f;
+                        var clearance = ScoreFaceClearanceX(volume, vxA, vxB, vy, vz);
+                        AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
                     }
                 }
             }
@@ -1019,9 +905,7 @@ internal static class FlightGraphBuilder
     )
     {
         if (entryB == FlightGraph.NO_NODE)
-        {
             return;
-        }
 
         var l0ValA = volume.L0Cells[volume.GetL0Index(l0X, l0Y,     l0Z)];
         var l0ValB = volume.L0Cells[volume.GetL0Index(l0X, l0Y + 1, l0Z)];
@@ -1040,80 +924,68 @@ internal static class FlightGraphBuilder
         var baseVz = l0Z       * FlightVolume.REGION_VOXEL_DIM;
 
         for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
+        for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
         {
-            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            var l1ValA = GetL1Value(volume, l0ValA, l1X, FlightVolume.BLOCK_DIM - 1, l1Z);
+            var l1ValB = GetL1Value(volume, l0ValB, l1X, 0,                          l1Z);
+
+            if (l1ValA == FlightVolume.CELL_SOLID ||
+                l1ValB == FlightVolume.CELL_SOLID)
+                continue;
+
+            var l1EntryA = ResolveL1Entry(entryA, l1NodeLookup, l1X, FlightVolume.BLOCK_DIM - 1, l1Z);
+            var l1EntryB = ResolveL1Entry(entryB, l1NodeLookup, l1X, 0,                          l1Z);
+
+            if (l1EntryA == FlightGraph.NO_NODE ||
+                l1EntryB == FlightGraph.NO_NODE)
+                continue;
+
+            if (l1ValA   == FlightVolume.CELL_EMPTY &&
+                l1ValB   == FlightVolume.CELL_EMPTY &&
+                l1EntryA >= 0                       &&
+                l1EntryB >= 0)
             {
-                var l1ValA = GetL1Value(volume, l0ValA, l1X, FlightVolume.BLOCK_DIM - 1, l1Z);
-                var l1ValB = GetL1Value(volume, l0ValB, l1X, 0,                          l1Z);
+                var midX = baseVx + (l1X * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
+                var midZ = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
+                var pt   = (volume.VoxelToWorldCenter(midX, vyA, midZ) + volume.VoxelToWorldCenter(midX, vyB, midZ)) * 0.5f;
+                AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
+                continue;
+            }
 
-                if (l1ValA == FlightVolume.CELL_SOLID ||
-                    l1ValB == FlightVolume.CELL_SOLID)
+            var splitA = l1EntryA <= -2;
+            var splitB = l1EntryB <= -2;
+
+            if (splitA)
+                DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
+
+            if (splitB)
+                DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
+
+            for (var dz = 0; dz < FlightVolume.BLOCK_DIM; ++dz)
+            {
+                var vz = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + dz;
+
+                for (var dx = 0; dx < FlightVolume.BLOCK_DIM; ++dx)
                 {
-                    continue;
-                }
+                    var vx = baseVx + (l1X * FlightVolume.BLOCK_DIM) + dx;
 
-                var l1EntryA = ResolveL1Entry(entryA, l1NodeLookup, l1X, FlightVolume.BLOCK_DIM - 1, l1Z);
-                var l1EntryB = ResolveL1Entry(entryB, l1NodeLookup, l1X, 0,                          l1Z);
+                    if (volume.IsSolidVoxel(vx, vyA, vz) ||
+                        volume.IsSolidVoxel(vx, vyB, vz))
+                        continue;
 
-                if (l1EntryA == FlightGraph.NO_NODE ||
-                    l1EntryB == FlightGraph.NO_NODE)
-                {
-                    continue;
-                }
+                    var nodeA = splitA ?
+                                    decodedA[FlightVolume.GetLocalIndex(dx, FlightVolume.BLOCK_DIM - 1, dz)] :
+                                    l1EntryA;
+                    var nodeB = splitB ?
+                                    decodedB[FlightVolume.GetLocalIndex(dx, 0, dz)] :
+                                    l1EntryB;
 
-                if (l1ValA   == FlightVolume.CELL_EMPTY &&
-                    l1ValB   == FlightVolume.CELL_EMPTY &&
-                    l1EntryA >= 0                       &&
-                    l1EntryB >= 0)
-                {
-                    var midX = baseVx + (l1X * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
-                    var midZ = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
-                    var pt   = (volume.VoxelToWorldCenter(midX, vyA, midZ) + volume.VoxelToWorldCenter(midX, vyB, midZ)) * 0.5f;
-                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
-                    continue;
-                }
-
-                var splitA = l1EntryA <= -2;
-                var splitB = l1EntryB <= -2;
-
-                if (splitA)
-                {
-                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
-                }
-
-                if (splitB)
-                {
-                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
-                }
-
-                for (var dz = 0; dz < FlightVolume.BLOCK_DIM; ++dz)
-                {
-                    var vz = baseVz + (l1Z * FlightVolume.BLOCK_DIM) + dz;
-
-                    for (var dx = 0; dx < FlightVolume.BLOCK_DIM; ++dx)
+                    if (nodeA >= 0 &&
+                        nodeB >= 0)
                     {
-                        var vx = baseVx + (l1X * FlightVolume.BLOCK_DIM) + dx;
-
-                        if (volume.IsSolidVoxel(vx, vyA, vz) ||
-                            volume.IsSolidVoxel(vx, vyB, vz))
-                        {
-                            continue;
-                        }
-
-                        var nodeA = splitA ?
-                                        decodedA[FlightVolume.GetLocalIndex(dx, FlightVolume.BLOCK_DIM - 1, dz)] :
-                                        l1EntryA;
-                        var nodeB = splitB ?
-                                        decodedB[FlightVolume.GetLocalIndex(dx, 0, dz)] :
-                                        l1EntryB;
-
-                        if (nodeA >= 0 &&
-                            nodeB >= 0)
-                        {
-                            var pt        = (volume.VoxelToWorldCenter(vx, vyA, vz) + volume.VoxelToWorldCenter(vx, vyB, vz)) * 0.5f;
-                            var clearance = ScoreFaceClearanceY(volume, vx, vyA, vyB, vz);
-                            AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
-                        }
+                        var pt        = (volume.VoxelToWorldCenter(vx, vyA, vz) + volume.VoxelToWorldCenter(vx, vyB, vz)) * 0.5f;
+                        var clearance = ScoreFaceClearanceY(volume, vx, vyA, vyB, vz);
+                        AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
                     }
                 }
             }
@@ -1137,9 +1009,7 @@ internal static class FlightGraphBuilder
     )
     {
         if (entryB == FlightGraph.NO_NODE)
-        {
             return;
-        }
 
         var l0ValA = volume.L0Cells[volume.GetL0Index(l0X, l0Y, l0Z)];
         var l0ValB = volume.L0Cells[volume.GetL0Index(l0X, l0Y, l0Z + 1)];
@@ -1158,80 +1028,68 @@ internal static class FlightGraphBuilder
         var vzB    = (l0Z + 1) * FlightVolume.REGION_VOXEL_DIM;
 
         for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
         {
-            for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
+            var l1ValA = GetL1Value(volume, l0ValA, l1X, l1Y, FlightVolume.BLOCK_DIM - 1);
+            var l1ValB = GetL1Value(volume, l0ValB, l1X, l1Y, 0);
+
+            if (l1ValA == FlightVolume.CELL_SOLID ||
+                l1ValB == FlightVolume.CELL_SOLID)
+                continue;
+
+            var l1EntryA = ResolveL1Entry(entryA, l1NodeLookup, l1X, l1Y, FlightVolume.BLOCK_DIM - 1);
+            var l1EntryB = ResolveL1Entry(entryB, l1NodeLookup, l1X, l1Y, 0);
+
+            if (l1EntryA == FlightGraph.NO_NODE ||
+                l1EntryB == FlightGraph.NO_NODE)
+                continue;
+
+            if (l1ValA   == FlightVolume.CELL_EMPTY &&
+                l1ValB   == FlightVolume.CELL_EMPTY &&
+                l1EntryA >= 0                       &&
+                l1EntryB >= 0)
             {
-                var l1ValA = GetL1Value(volume, l0ValA, l1X, l1Y, FlightVolume.BLOCK_DIM - 1);
-                var l1ValB = GetL1Value(volume, l0ValB, l1X, l1Y, 0);
+                var midX = baseVx + (l1X * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
+                var midY = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
+                var pt   = (volume.VoxelToWorldCenter(midX, midY, vzA) + volume.VoxelToWorldCenter(midX, midY, vzB)) * 0.5f;
+                AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
+                continue;
+            }
 
-                if (l1ValA == FlightVolume.CELL_SOLID ||
-                    l1ValB == FlightVolume.CELL_SOLID)
+            var splitA = l1EntryA <= -2;
+            var splitB = l1EntryB <= -2;
+
+            if (splitA)
+                DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
+
+            if (splitB)
+                DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
+
+            for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
+            {
+                var vy = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + dy;
+
+                for (var dx = 0; dx < FlightVolume.BLOCK_DIM; ++dx)
                 {
-                    continue;
-                }
+                    var vx = baseVx + (l1X * FlightVolume.BLOCK_DIM) + dx;
 
-                var l1EntryA = ResolveL1Entry(entryA, l1NodeLookup, l1X, l1Y, FlightVolume.BLOCK_DIM - 1);
-                var l1EntryB = ResolveL1Entry(entryB, l1NodeLookup, l1X, l1Y, 0);
+                    if (volume.IsSolidVoxel(vx, vy, vzA) ||
+                        volume.IsSolidVoxel(vx, vy, vzB))
+                        continue;
 
-                if (l1EntryA == FlightGraph.NO_NODE ||
-                    l1EntryB == FlightGraph.NO_NODE)
-                {
-                    continue;
-                }
+                    var nodeA = splitA ?
+                                    decodedA[FlightVolume.GetLocalIndex(dx, dy, FlightVolume.BLOCK_DIM - 1)] :
+                                    l1EntryA;
+                    var nodeB = splitB ?
+                                    decodedB[FlightVolume.GetLocalIndex(dx, dy, 0)] :
+                                    l1EntryB;
 
-                if (l1ValA   == FlightVolume.CELL_EMPTY &&
-                    l1ValB   == FlightVolume.CELL_EMPTY &&
-                    l1EntryA >= 0                       &&
-                    l1EntryB >= 0)
-                {
-                    var midX = baseVx + (l1X * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
-                    var midY = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + (FlightVolume.BLOCK_DIM / 2);
-                    var pt   = (volume.VoxelToWorldCenter(midX, midY, vzA) + volume.VoxelToWorldCenter(midX, midY, vzB)) * 0.5f;
-                    AccumulatePortal(portals, l1EntryA, l1EntryB, pt, true, 16);
-                    continue;
-                }
-
-                var splitA = l1EntryA <= -2;
-                var splitB = l1EntryB <= -2;
-
-                if (splitA)
-                {
-                    DecodeSplitBrick(volume, l1ValA, l2SplitRanges[-l1EntryA - 2], l2SplitSeeds, decodedA);
-                }
-
-                if (splitB)
-                {
-                    DecodeSplitBrick(volume, l1ValB, l2SplitRanges[-l1EntryB - 2], l2SplitSeeds, decodedB);
-                }
-
-                for (var dy = 0; dy < FlightVolume.BLOCK_DIM; ++dy)
-                {
-                    var vy = baseVy + (l1Y * FlightVolume.BLOCK_DIM) + dy;
-
-                    for (var dx = 0; dx < FlightVolume.BLOCK_DIM; ++dx)
+                    if (nodeA >= 0 &&
+                        nodeB >= 0)
                     {
-                        var vx = baseVx + (l1X * FlightVolume.BLOCK_DIM) + dx;
-
-                        if (volume.IsSolidVoxel(vx, vy, vzA) ||
-                            volume.IsSolidVoxel(vx, vy, vzB))
-                        {
-                            continue;
-                        }
-
-                        var nodeA = splitA ?
-                                        decodedA[FlightVolume.GetLocalIndex(dx, dy, FlightVolume.BLOCK_DIM - 1)] :
-                                        l1EntryA;
-                        var nodeB = splitB ?
-                                        decodedB[FlightVolume.GetLocalIndex(dx, dy, 0)] :
-                                        l1EntryB;
-
-                        if (nodeA >= 0 &&
-                            nodeB >= 0)
-                        {
-                            var pt        = (volume.VoxelToWorldCenter(vx, vy, vzA) + volume.VoxelToWorldCenter(vx, vy, vzB)) * 0.5f;
-                            var clearance = ScoreFaceClearanceZ(volume, vx, vy, vzA, vzB);
-                            AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
-                        }
+                        var pt        = (volume.VoxelToWorldCenter(vx, vy, vzA) + volume.VoxelToWorldCenter(vx, vy, vzB)) * 0.5f;
+                        var clearance = ScoreFaceClearanceZ(volume, vx, vy, vzA, vzB);
+                        AccumulatePortal(portals, nodeA, nodeB, pt, false, clearance);
                     }
                 }
             }
@@ -1250,17 +1108,13 @@ internal static class FlightGraphBuilder
         Array.Fill(decoded, FlightGraph.NO_NODE);
 
         if (l1Val <= 0)
-        {
             return;
-        }
 
         Span<ulong> open = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
         CopyOpenLayers(volume, l1Val, open);
 
         foreach (ref readonly var seed in allSeeds.AsSpan(range.Start, range.Count))
-        {
             FillComponent(open, decoded, seed.LocalVoxelIndex, seed.NodeIndex);
-        }
     }
 
     private static void CopyOpenLayers(FlightVolume volume, int l1Val, Span<ulong> open)
@@ -1268,9 +1122,7 @@ internal static class FlightGraphBuilder
         var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
 
         for (var y = 0; y < open.Length; ++y)
-        {
             open[y] = ~volume.L2Bits[wordBase + y];
-        }
     }
 
     private static void FillComponent(Span<ulong> open, int[] labels, int seed, int label)
@@ -1299,9 +1151,7 @@ internal static class FlightGraphBuilder
                 var expanded = reached | (neighbors & open[y]);
 
                 if (expanded == reached)
-                {
                     break;
-                }
 
                 reached = expanded;
             }
@@ -1380,14 +1230,10 @@ internal static class FlightGraphBuilder
                          (isOpenBlock == existing.IsOpenBlock && clearance > existing.Clearance);
 
             if (better)
-            {
                 portals[key] = new(point, isOpenBlock, clearance);
-            }
         }
         else
-        {
             portals[key] = new(point, isOpenBlock, clearance);
-        }
     }
 
     private static int ScoreFaceClearanceX
@@ -1402,29 +1248,19 @@ internal static class FlightGraphBuilder
         var score = 0;
 
         if (IsOpenPair(volume, vxA, vxB, vy + 1, vz))
-        {
             score += 2;
-        }
 
         if (IsOpenPair(volume, vxA, vxB, vy + 2, vz))
-        {
             score += 2;
-        }
 
         if (IsOpenPair(volume, vxA, vxB, vy - 1, vz))
-        {
             score += 2;
-        }
 
         if (IsOpenPair(volume, vxA, vxB, vy, vz + 1))
-        {
             score += 1;
-        }
 
         if (IsOpenPair(volume, vxA, vxB, vy, vz - 1))
-        {
             score += 1;
-        }
 
         return score;
     }
@@ -1441,24 +1277,16 @@ internal static class FlightGraphBuilder
         var score = 0;
 
         if (IsOpenPairY(volume, vx + 1, vyA, vyB, vz))
-        {
             score += 1;
-        }
 
         if (IsOpenPairY(volume, vx - 1, vyA, vyB, vz))
-        {
             score += 1;
-        }
 
         if (IsOpenPairY(volume, vx, vyA, vyB, vz + 1))
-        {
             score += 1;
-        }
 
         if (IsOpenPairY(volume, vx, vyA, vyB, vz - 1))
-        {
             score += 1;
-        }
 
         return score;
     }
@@ -1475,29 +1303,19 @@ internal static class FlightGraphBuilder
         var score = 0;
 
         if (IsOpenPairZ(volume, vx, vy + 1, vzA, vzB))
-        {
             score += 2;
-        }
 
         if (IsOpenPairZ(volume, vx, vy + 2, vzA, vzB))
-        {
             score += 2;
-        }
 
         if (IsOpenPairZ(volume, vx, vy - 1, vzA, vzB))
-        {
             score += 2;
-        }
 
         if (IsOpenPairZ(volume, vx + 1, vy, vzA, vzB))
-        {
             score += 1;
-        }
 
         if (IsOpenPairZ(volume, vx - 1, vy, vzA, vzB))
-        {
             score += 1;
-        }
 
         return score;
     }
@@ -1568,9 +1386,7 @@ internal static class FlightGraphBuilder
         var rb = FindRoot(parent, b);
 
         if (ra != rb)
-        {
             parent[rb] = ra;
-        }
     }
 
     private static int ComputeConnectedComponents
@@ -1586,9 +1402,7 @@ internal static class FlightGraphBuilder
         for (var seed = 0; seed < portalLists.Length; ++seed)
         {
             if (componentIds[seed] >= 0)
-            {
                 continue;
-            }
 
             componentIds[seed] = componentId;
             queue.Enqueue(seed);
@@ -1603,9 +1417,7 @@ internal static class FlightGraphBuilder
                     var next = edge.TargetNodeIndex;
 
                     if (componentIds[next] >= 0)
-                    {
                         continue;
-                    }
 
                     componentIds[next] = componentId;
                     queue.Enqueue(next);

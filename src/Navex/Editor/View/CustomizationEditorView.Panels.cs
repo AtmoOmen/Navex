@@ -275,6 +275,7 @@ internal sealed partial class CustomizationEditorView
         if (ImGui.BeginCombo("##group", $"{active.Current.Title}  ·  {active.Items.Count}"))
         {
             foreach (var section in DraftDocument.Sections)
+            {
                 if (ImGui.Selectable($"{section.Title}  ·  {section.Items(active.Draft).Count}", active.Current == section))
                 {
                     world.Cancel();
@@ -288,6 +289,7 @@ internal sealed partial class CustomizationEditorView
                     search       = "";
                     listRevision = -1;
                 }
+            }
 
             ImGui.EndCombo();
         }
@@ -482,19 +484,13 @@ internal sealed partial class CustomizationEditorView
             ))
         {
             if (ImGui.Selectable("区域默认", current == null))
-            {
                 current = null;
-            }
 
             if (ImGui.Selectable("启用", current == true))
-            {
                 current = true;
-            }
 
             if (ImGui.Selectable("禁用", current == false))
-            {
                 current = false;
-            }
 
             ImGui.EndCombo();
         }

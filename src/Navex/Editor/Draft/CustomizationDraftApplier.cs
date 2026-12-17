@@ -13,8 +13,10 @@ internal static class CustomizationDraftApplier
     public static void ApplyScene(SceneExtractor scene, CustomizationDraft draft)
     {
         foreach (var removal in draft.MeshRemovals)
+        {
             if (removal.Enabled)
                 scene.Meshes.Remove(removal.MeshKey);
+        }
 
         foreach (var group in draft.PartPatches.Where(patch => patch.Enabled).GroupBy(patch => patch.MeshKey))
         {
@@ -148,8 +150,10 @@ internal static class CustomizationDraftApplier
         }
 
         foreach (var insertion in draft.ColliderInsertions)
+        {
             if (insertion.Enabled)
                 ApplyCollider(scene, insertion);
+        }
     }
 
     public static int ResolveInstanceIndex(Mesh mesh, DraftSceneInstancePatch patch)
@@ -175,9 +179,13 @@ internal static class CustomizationDraftApplier
     public static void ApplyOffMeshConnections(OffMeshConnectionBuilder builder, CustomizationDraft draft)
     {
         foreach (var link in draft.OffMeshConnections)
+        {
             if (link.Enabled)
+            {
                 builder.AddOffMeshConnection
                     (link.Start, link.End, link.Radius, link.Bidirectional, link.UserId, link.Area, link.Flags, link.Kind, link.TraversalProfile);
+            }
+        }
     }
 
     public static void ApplyCollider(SceneExtractor scene, DraftSceneColliderInsertion item)

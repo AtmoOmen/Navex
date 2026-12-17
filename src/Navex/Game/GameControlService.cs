@@ -69,16 +69,12 @@ public sealed unsafe class GameControlService
         var uiModule = UIModule.Instance();
 
         if (uiModule == null)
-        {
             return;
-        }
 
         var module = uiModule->GetInputTimerModule();
 
         if (module == null)
-        {
             return;
-        }
 
         module->AfkTimer          = 0;
         module->ContentInputTimer = 0;
@@ -93,23 +89,17 @@ public sealed unsafe class GameControlService
         var status = GetFlightAllowedStatus();
 
         if (status == Control.FlightAllowedStatus.CanFly)
-        {
             return true;
-        }
 
         if (status != Control.FlightAllowedStatus.NotMounted)
-        {
             return false;
-        }
 
         var uiState = UIState.Instance();
 
         if (uiState == null                ||
             !uiState->PlayerState.IsLoaded ||
             !uiState->PlayerState.CanFly)
-        {
             return false;
-        }
 
         var territoryInfo = TerritoryInfo.Instance();
         return territoryInfo == null ||
@@ -126,9 +116,7 @@ public sealed unsafe class GameControlService
         var control = Control.Instance();
 
         if (control == null)
-        {
             return false;
-        }
 
         var controlMode = *(byte*)((nint)control + PLAYER_CONTROLLER_OFFSET + CONTROL_MODE_OFFSET);
         return controlMode != 0;
@@ -139,16 +127,12 @@ public sealed unsafe class GameControlService
         var control = Control.Instance();
 
         if (control == null)
-        {
             return;
-        }
 
         var playerController = (nint)control + PLAYER_CONTROLLER_OFFSET;
 
         if (*(byte*)(playerController + CONTROL_MODE_OFFSET) == 0)
-        {
             return;
-        }
 
         cancelAutoControl(playerController);
     }
@@ -158,9 +142,7 @@ public sealed unsafe class GameControlService
         var control = Control.Instance();
 
         if (control == null)
-        {
             return false;
-        }
 
         var controlPtr = (nint)control;
         return isControlMovementBlocked(controlPtr)                 == 0 &&
@@ -172,9 +154,7 @@ public sealed unsafe class GameControlService
         var localPlayer = Control.GetLocalPlayer();
 
         if (localPlayer == null)
-        {
             return 0;
-        }
 
         return *(byte*)((nint)localPlayer + MOVE_CONTROLLER_OFFSET + MOVEMENT_STATE_OFFSET);
     }
@@ -184,9 +164,7 @@ public sealed unsafe class GameControlService
         var localPlayer = Control.GetLocalPlayer();
 
         if (localPlayer == null)
-        {
             return 0;
-        }
 
         return *(int*)((nint)localPlayer + MOVE_CONTROLLER_OFFSET + JUMP_STATE_OFFSET);
     }
@@ -209,9 +187,7 @@ public sealed unsafe class GameControlService
         var control = Control.Instance();
 
         if (control == null)
-        {
             return 0f;
-        }
 
         var speed = *(float*)((nint)control + PLAYER_CONTROLLER_OFFSET + MOVE_CONTROLLER_WALK_OFFSET + WALK_CURRENT_SPEED_OFFSET);
         return float.IsFinite(speed) &&
@@ -225,9 +201,7 @@ public sealed unsafe class GameControlService
         var control = Control.Instance();
 
         if (control == null)
-        {
             return WorldCharacterPhysics.MOVE_SPEED;
-        }
 
         var speed = *(float*)((nint)control + PLAYER_CONTROLLER_OFFSET + MOVE_CONTROLLER_WALK_OFFSET + WALK_BASE_MOVE_SPEED_OFFSET);
         return float.IsFinite(speed) &&
@@ -241,9 +215,7 @@ public sealed unsafe class GameControlService
         var actionManager = ActionManager.Instance();
 
         if (actionManager == null)
-        {
             return;
-        }
 
         actionManager->UseAction(ActionType.GeneralAction, 2);
     }

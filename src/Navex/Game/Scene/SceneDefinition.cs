@@ -38,8 +38,8 @@ public class SceneDefinition
         GameWorldState    worldState
     )
     {
-        if (layout == null ||
-            layout->InitState != 7 ||
+        if (layout            == null ||
+            layout->InitState != 7    ||
             layout->FestivalStatus is > 0 and < 5)
             return;
 
@@ -55,7 +55,7 @@ public class SceneDefinition
         var territoryRow = worldState.GetLuminaRow<TerritoryType>(TerritoryID);
         TerritoryIntendedUse              = territoryRow?.TerritoryIntendedUse.RowId   ?? 0;
         TerritoryContentFinderConditionID = territoryRow?.ContentFinderCondition.RowId ?? 0;
-        var isDeepDungeon                 = TerritoryIntendedUse == 31;
+        var isDeepDungeon     = TerritoryIntendedUse == 31;
         var passableInstances = CollectPassableInstances(layout);
 
         foreach (var (_, v) in layout->Layers)

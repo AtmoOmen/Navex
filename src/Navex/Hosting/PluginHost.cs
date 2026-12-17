@@ -21,16 +21,12 @@ internal sealed class PluginHost
     public void Start()
     {
         if (started)
-        {
             return;
-        }
 
         started = true;
 
         foreach (var lifecycle in lifecycleList)
-        {
             lifecycle.Start();
-        }
 
         framework.Update += OnUpdate;
     }
@@ -38,17 +34,13 @@ internal sealed class PluginHost
     public void Dispose()
     {
         if (!started)
-        {
             return;
-        }
 
         started          =  false;
         framework.Update -= OnUpdate;
 
         for (var i = lifecycleList.Length - 1; i >= 0; --i)
-        {
             lifecycleList[i].Stop();
-        }
     }
 
     private void OnUpdate

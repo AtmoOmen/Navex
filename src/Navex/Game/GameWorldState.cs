@@ -63,9 +63,7 @@ public sealed class GameWorldState
 
         if (map                  == null ||
             map->FlagMarkerCount == 0)
-        {
             return false;
-        }
 
         var raw = map->FlagMapMarkers[0];
         marker = new(raw.TerritoryId, raw.MapId, new(raw.XFloat, raw.YFloat));

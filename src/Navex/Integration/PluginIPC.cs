@@ -118,9 +118,7 @@ internal sealed class PluginIPC
     public void Stop()
     {
         foreach (var action in unregisterActions)
-        {
             action();
-        }
 
         unregisterActions.Clear();
     }
@@ -179,9 +177,7 @@ internal sealed class PluginIPC
         var waypoints = new List<Vector3>(path.Steps.Count);
 
         foreach (var step in path.Steps)
-        {
             waypoints.Add(step.End);
-        }
 
         AppendEvent
         (
@@ -203,9 +199,7 @@ internal sealed class PluginIPC
         Interlocked.Increment(ref totalCallCount);
 
         if (!CapturePollingQueries)
-        {
             return action();
-        }
 
         var startTicks = Stopwatch.GetTimestamp();
         var result     = action();
@@ -278,9 +272,7 @@ internal sealed class PluginIPC
         lock (eventLock)
         {
             if (recentEvents.Count >= MAX_EVENT_COUNT)
-            {
                 recentEvents.Dequeue();
-            }
 
             recentEvents.Enqueue(record);
         }

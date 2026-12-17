@@ -55,9 +55,7 @@ internal sealed partial class DebugWindow
         var result = Volatile.Read(ref sandboxPreview);
 
         if (result == null)
-        {
             return;
-        }
 
         var steps = result.Path.Steps;
 
@@ -102,9 +100,7 @@ internal sealed partial class DebugWindow
                     ImGui.SameLine();
 
                     if (ImGui.SmallButton("填入当前位置##StartHere"))
-                    {
                         sandboxStart = worldState.ReferencePosition;
-                    }
                 }
 
                 ImGui.SetNextItemWidth(260f * scale);
@@ -128,9 +124,7 @@ internal sealed partial class DebugWindow
                         sandboxNotice = $"已填入地图标点：{flagPos:f2}";
                     }
                     else
-                    {
                         sandboxNotice = $"解析地图标点失败：{flagStatus}";
-                    }
                 }
 
                 ImGui.SameLine();
@@ -143,9 +137,7 @@ internal sealed partial class DebugWindow
                         sandboxNotice = $"已填入当前目标：{target.Name}";
                     }
                     else
-                    {
                         sandboxNotice = "当前没有选中目标。";
-                    }
                 }
 
                 ImGui.SameLine();
@@ -158,9 +150,7 @@ internal sealed partial class DebugWindow
                         sandboxNotice = $"已填入焦点目标：{focus.Name}";
                     }
                     else
-                    {
                         sandboxNotice = "当前没有设置焦点目标。";
-                    }
                 }
 
                 ImGui.Spacing();
@@ -169,9 +159,7 @@ internal sealed partial class DebugWindow
                 ImGui.SetNextItemWidth(180f * scale);
 
                 if (ImGui.Combo("算路模式", ref modeIdx, SandboxModeNames, SandboxModeNames.Length))
-                {
                     sandboxMode = (SandboxPlanMode)modeIdx;
-                }
 
                 if (sandboxMode == SandboxPlanMode.Hybrid)
                 {
@@ -187,17 +175,13 @@ internal sealed partial class DebugWindow
                 using (ImRaii.Disabled(sandboxRunning || dataStore.Current == null))
                 {
                     if (NavexTheme.DrawAccentButton("预览算路"))
-                    {
                         RunSandboxPlan();
-                    }
                 }
 
                 ImGui.SameLine();
 
                 if (ImGui.Button("移动到目标"))
-                {
                     moveExecutor.MoveTo(sandboxTarget, sandboxPreferFlight, sandboxTolerance);
-                }
 
                 ImGui.SameLine();
 
@@ -248,9 +232,7 @@ internal sealed partial class DebugWindow
                     ImGui.SameLine();
 
                     if (ImGui.SmallButton("直接执行此预览路径"))
-                    {
                         moveExecutor.ExecutePath(path);
-                    }
                 }
 
                 ImGui.Spacing();
@@ -293,9 +275,7 @@ internal sealed partial class DebugWindow
                     Volatile.Write(ref sandboxPreview, new(completed.Result, elapsedMs));
                 }
                 else
-                {
                     sandboxNotice = completed.Exception?.GetBaseException().Message ?? "算路异常或已取消。";
-                }
             },
             TaskScheduler.Default
         );
@@ -345,16 +325,12 @@ internal sealed partial class DebugWindow
                             "暂停移动" :
                             "恢复移动"
                     ))
-                {
                     moveExecutor.MovementAllowed = !moveExecutor.MovementAllowed;
-                }
 
                 ImGui.SameLine();
 
                 if (NavexTheme.DrawDangerButton("停止并清空路径"))
-                {
                     moveExecutor.Stop();
-                }
             }
         );
 
@@ -396,9 +372,7 @@ internal sealed partial class DebugWindow
         );
 
         if (!table)
-        {
             return;
-        }
 
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("#",  ImGuiTableColumnFlags.WidthFixed, 38f * scale);

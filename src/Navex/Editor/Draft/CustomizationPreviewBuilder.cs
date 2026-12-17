@@ -93,9 +93,7 @@ internal sealed class CustomizationPreviewBuilder
                 customization.CustomizeScene(extractor);
 
                 if (mode is Operation.Extract or Operation.Original)
-                {
                     return new Result(mode, extractor, null, null);
-                }
 
                 var links = NavDataLoader.BuildLogicalLinks(customization);
 
@@ -144,18 +142,14 @@ internal sealed class CustomizationPreviewBuilder
     public Result? Poll()
     {
         if (pending is not { IsCompleted: true } completed)
-        {
             return null;
-        }
 
         pending = null;
         cancellation?.Dispose();
         cancellation = null;
 
         if (completed.Exception is { } failure)
-        {
             throw failure.GetBaseException();
-        }
 
         return completed.IsCompletedSuccessfully ?
                    completed.Result :
@@ -168,9 +162,7 @@ internal sealed class CustomizationPreviewBuilder
     public void Cancel()
     {
         if (pending == null)
-        {
             return;
-        }
 
         cancellation!.Cancel();
         _            = DiscardAsync(pending, cancellation);

@@ -104,9 +104,7 @@ public unsafe partial class DebugGameCollision : IDisposable
                 _raycastHook?.Enable();
             }
             else
-            {
                 _raycastHook?.Disable();
-            }
         }
 
         ImGui.SameLine();
@@ -161,9 +159,7 @@ public unsafe partial class DebugGameCollision : IDisposable
     private void EnsureRaycastHook()
     {
         if (_raycastHook != null)
-        {
             return;
-        }
 
         foreach (var s in Framework.Instance()->BGCollisionModule->SceneManager->Scenes)
         {
@@ -671,14 +667,20 @@ public unsafe partial class DebugGameCollision : IDisposable
             return MathF.Round(f).ToString(CultureInfo.InvariantCulture);
 
         var abs = MathF.Abs(f);
+
         if (MathF.Abs(MathF.PI - abs) < 0.1f)
+        {
             return f < 0 ?
                        "-pi" :
                        "pi";
+        }
+
         if (MathF.Abs((MathF.PI * 0.5f) - abs) < 0.1f)
+        {
             return f < 0 ?
                        "-hpi" :
                        "hpi";
+        }
 
         return f.ToString("0.###f", CultureInfo.InvariantCulture);
     }

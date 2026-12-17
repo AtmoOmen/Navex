@@ -166,9 +166,7 @@ public sealed class WorkerBuildClient
                 {
                     case "progress":
                         if (message.Progress != null)
-                        {
                             onProgress?.Invoke(message.Progress.Progress);
-                        }
 
                         break;
 
@@ -182,16 +180,12 @@ public sealed class WorkerBuildClient
             }
 
             if (!response.Success)
-            {
                 throw new InvalidOperationException($"外置构建失败: {response.Error}");
-            }
 
             await exitTask;
 
             if (process.ExitCode != 0)
-            {
                 throw new InvalidOperationException($"外置构建进程退出码异常: {process.ExitCode}");
-            }
 
             log.Debug($"[WorkerBuildClient] {target} 外置构建完成，耗时 {response.DurationMs:f1} ms");
             return response;
@@ -225,9 +219,7 @@ public sealed class WorkerBuildClient
         var workerPath = Path.Combine(paths.PluginDirectory.FullName, "Navex.Worker.exe");
 
         if (!File.Exists(workerPath))
-        {
             throw new FileNotFoundException("找不到 Navex.Worker.exe", workerPath);
-        }
 
         var startInfo = new ProcessStartInfo
         {
@@ -287,9 +279,7 @@ public sealed class WorkerBuildClient
         var len = BinaryPrimitives.ReadInt32LittleEndian(lenBuf);
 
         if (len is <= 0 or > 16 * 1024 * 1024)
-        {
             throw new InvalidOperationException($"外置构建消息长度异常: {len}");
-        }
 
         var payload = new byte[len];
         await ReadExactlyAsync(stream, payload, cancel);
@@ -312,9 +302,7 @@ public sealed class WorkerBuildClient
             var read = await stream.ReadAsync(buffer.AsMemory(offset), cancel);
 
             if (read == 0)
-            {
                 throw new InvalidOperationException("外置构建管道提前断开");
-            }
 
             offset += read;
         }
@@ -328,9 +316,7 @@ public sealed class WorkerBuildClient
         try
         {
             if (File.Exists(path))
-            {
                 File.Delete(path);
-            }
         }
         catch
         {

@@ -42,9 +42,7 @@ internal static class UpwardJumpLinkGenerator
         var results = new List<UpwardJumpLink>();
 
         if (chf.spanCount == 0)
-        {
             return results;
-        }
 
         var cs                     = chf.cs;
         var ch                     = chf.ch;
@@ -56,9 +54,7 @@ internal static class UpwardJumpLinkGenerator
         var bodyBottomOffsetVoxels = (int)MathF.Floor(BODY_BOTTOM_CLEARANCE                      / ch);
 
         if (maxJumpVoxels < minJumpVoxels)
-        {
             return results;
-        }
 
         var         maxStepCells  = Math.Clamp((int)MathF.Ceiling(1.0f / cs), 1, 4);
         const float CLUSTER_SCALE = 1.0f;
@@ -67,160 +63,140 @@ internal static class UpwardJumpLinkGenerator
         var         maxZ          = chf.height - border;
 
         for (var z = border; z < maxZ; ++z)
+        for (var x = border; x < maxX; ++x)
         {
-            for (var x = border; x < maxX; ++x)
+            ref readonly var cell = ref chf.cells[(z * chf.width) + x];
+
+            for (int i = cell.index, end = cell.index + cell.count; i < end; ++i)
             {
-                ref readonly var cell = ref chf.cells[(z * chf.width) + x];
+                if (chf.areas[i] == RcRecast.RC_NULL_AREA)
+                    continue;
 
-                for (int i = cell.index, end = cell.index + cell.count; i < end; ++i)
+                ref readonly var span = ref chf.spans[i];
+
+                for (var dir = 0; dir < 4; ++dir)
                 {
-                    if (chf.areas[i] == RcRecast.RC_NULL_AREA)
-                    {
+                    if (RcRecast.GetCon(in chf.spans[i], dir) != RcRecast.RC_NOT_CONNECTED)
                         continue;
-                    }
 
-                    ref readonly var span = ref chf.spans[i];
+                    var dx = DirOffsetX[dir];
+                    var dz = DirOffsetZ[dir];
 
-                    for (var dir = 0; dir < 4; ++dir)
-                    {
-                        if (RcRecast.GetCon(in chf.spans[i], dir) != RcRecast.RC_NOT_CONNECTED)
-                        {
-                            continue;
-                        }
-
-                        var dx = DirOffsetX[dir];
-                        var dz = DirOffsetZ[dir];
-
-                        if (!TryFindLandingSpan
-                            (
-                                chf,
-                                x,
-                                z,
-                                span.y,
-                                span.h,
-                                dx,
-                                dz,
-                                maxStepCells,
-                                minJumpVoxels,
-                                maxJumpVoxels,
-                                clearanceVoxels,
-                                out var landX,
-                                out var landZ,
-                                out var landY
-                            ))
-                        {
-                            continue;
-                        }
-
-                        var edgeDeltaY = (landY - span.y) * ch;
-
-                        if (!WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow
-                            (
-                                edgeDeltaY,
-                                WorldCharacterPhysics.MOVE_SPEED,
-                                out var minDist,
-                                out var maxDist
-                            ))
-                        {
-                            continue;
-                        }
-
-                        var edgeToLandCells = Math.Abs(landX - x) + Math.Abs(landZ - z);
-                        var edgeToLandDist  = edgeToLandCells * cs;
-                        var idealTotalDist  = Math.Clamp(minDist        + TAKEOFF_SAFETY_MARGIN, minDist,               MathF.Max(minDist, maxDist - 0.2f));
-                        var desiredBackDist = Math.Clamp(idealTotalDist - edgeToLandDist,        MIN_TAKEOFF_BACK_DIST, MAX_TAKEOFF_BACK_DIST);
-                        var backSteps       = Math.Clamp((int)MathF.Round(desiredBackDist / cs), 2,                     10);
-
-                        if (!TryFindRunUpTakeoffSpan
-                            (
-                                chf,
-                                x,
-                                z,
-                                span.y,
-                                -dx,
-                                -dz,
-                                backSteps,
-                                walkableClimbVoxels,
-                                clearanceVoxels,
-                                out var takeoffX,
-                                out var takeoffZ,
-                                out var takeoffY
-                            ))
-                        {
-                            continue;
-                        }
-
-                        var totalDeltaY = (landY - takeoffY) * ch;
-
-                        if (totalDeltaY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT    ||
-                            totalDeltaY > WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT ||
-                            !WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow
-                            (
-                                totalDeltaY,
-                                WorldCharacterPhysics.MOVE_SPEED,
-                                out var actualMinDist,
-                                out var actualMaxDist
-                            ))
-                        {
-                            continue;
-                        }
-
-                        var totalSteps = Math.Abs(landX - takeoffX) + Math.Abs(landZ - takeoffZ);
-                        var totalDist  = totalSteps * cs;
-
-                        if (totalDist < actualMinDist ||
-                            totalDist > actualMaxDist)
-                        {
-                            continue;
-                        }
-
-                        if (!HasClearParabolicTrajectory
-                            (
-                                chf,
-                                takeoffX,
-                                takeoffZ,
-                                takeoffY,
-                                dx,
-                                dz,
-                                totalSteps,
-                                clearanceVoxels,
-                                bodyBottomOffsetVoxels
-                            ))
-                        {
-                            continue;
-                        }
-
-                        var start = new Vector3
+                    if (!TryFindLandingSpan
                         (
-                            chf.bmin.X + ((takeoffX + 0.5f) * cs),
-                            chf.bmin.Y + (takeoffY          * ch),
-                            chf.bmin.Z + ((takeoffZ + 0.5f) * cs)
-                        );
-                        var target = new Vector3
+                            chf,
+                            x,
+                            z,
+                            span.y,
+                            span.h,
+                            dx,
+                            dz,
+                            maxStepCells,
+                            minJumpVoxels,
+                            maxJumpVoxels,
+                            clearanceVoxels,
+                            out var landX,
+                            out var landZ,
+                            out var landY
+                        ))
+                        continue;
+
+                    var edgeDeltaY = (landY - span.y) * ch;
+
+                    if (!WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow
                         (
-                            chf.bmin.X + ((landX + 0.5f) * cs),
-                            chf.bmin.Y + (landY          * ch),
-                            chf.bmin.Z + ((landZ + 0.5f) * cs)
-                        );
+                            edgeDeltaY,
+                            WorldCharacterPhysics.MOVE_SPEED,
+                            out var minDist,
+                            out var maxDist
+                        ))
+                        continue;
 
-                        var key = new EdgeClusterKey
+                    var edgeToLandCells = Math.Abs(landX - x) + Math.Abs(landZ - z);
+                    var edgeToLandDist  = edgeToLandCells * cs;
+                    var idealTotalDist  = Math.Clamp(minDist        + TAKEOFF_SAFETY_MARGIN, minDist,               MathF.Max(minDist, maxDist - 0.2f));
+                    var desiredBackDist = Math.Clamp(idealTotalDist - edgeToLandDist,        MIN_TAKEOFF_BACK_DIST, MAX_TAKEOFF_BACK_DIST);
+                    var backSteps       = Math.Clamp((int)MathF.Round(desiredBackDist / cs), 2,                     10);
+
+                    if (!TryFindRunUpTakeoffSpan
                         (
-                            dir,
-                            Quantize(start.X,  CLUSTER_SCALE),
-                            Quantize(start.Y,  CLUSTER_SCALE),
-                            Quantize(start.Z,  CLUSTER_SCALE),
-                            Quantize(target.X, CLUSTER_SCALE),
-                            Quantize(target.Y, CLUSTER_SCALE),
-                            Quantize(target.Z, CLUSTER_SCALE)
-                        );
+                            chf,
+                            x,
+                            z,
+                            span.y,
+                            -dx,
+                            -dz,
+                            backSteps,
+                            walkableClimbVoxels,
+                            clearanceVoxels,
+                            out var takeoffX,
+                            out var takeoffZ,
+                            out var takeoffY
+                        ))
+                        continue;
 
-                        if (!visited.Add(key))
-                        {
-                            continue;
-                        }
+                    var totalDeltaY = (landY - takeoffY) * ch;
 
-                        results.Add(new(start, target));
-                    }
+                    if (totalDeltaY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT    ||
+                        totalDeltaY > WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT ||
+                        !WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow
+                        (
+                            totalDeltaY,
+                            WorldCharacterPhysics.MOVE_SPEED,
+                            out var actualMinDist,
+                            out var actualMaxDist
+                        ))
+                        continue;
+
+                    var totalSteps = Math.Abs(landX - takeoffX) + Math.Abs(landZ - takeoffZ);
+                    var totalDist  = totalSteps * cs;
+
+                    if (totalDist < actualMinDist ||
+                        totalDist > actualMaxDist)
+                        continue;
+
+                    if (!HasClearParabolicTrajectory
+                        (
+                            chf,
+                            takeoffX,
+                            takeoffZ,
+                            takeoffY,
+                            dx,
+                            dz,
+                            totalSteps,
+                            clearanceVoxels,
+                            bodyBottomOffsetVoxels
+                        ))
+                        continue;
+
+                    var start = new Vector3
+                    (
+                        chf.bmin.X + ((takeoffX + 0.5f) * cs),
+                        chf.bmin.Y + (takeoffY          * ch),
+                        chf.bmin.Z + ((takeoffZ + 0.5f) * cs)
+                    );
+                    var target = new Vector3
+                    (
+                        chf.bmin.X + ((landX + 0.5f) * cs),
+                        chf.bmin.Y + (landY          * ch),
+                        chf.bmin.Z + ((landZ + 0.5f) * cs)
+                    );
+
+                    var key = new EdgeClusterKey
+                    (
+                        dir,
+                        Quantize(start.X,  CLUSTER_SCALE),
+                        Quantize(start.Y,  CLUSTER_SCALE),
+                        Quantize(start.Z,  CLUSTER_SCALE),
+                        Quantize(target.X, CLUSTER_SCALE),
+                        Quantize(target.Y, CLUSTER_SCALE),
+                        Quantize(target.Z, CLUSTER_SCALE)
+                    );
+
+                    if (!visited.Add(key))
+                        continue;
+
+                    results.Add(new(start, target));
                 }
             }
         }
@@ -259,9 +235,7 @@ internal static class UpwardJumpLinkGenerator
                 cx >= chf.width - chf.borderSize ||
                 cz < chf.borderSize              ||
                 cz >= chf.height - chf.borderSize)
-            {
                 return false;
-            }
 
             ref readonly var cell      = ref chf.cells[(cz * chf.width) + cx];
             var              found     = false;
@@ -271,16 +245,12 @@ internal static class UpwardJumpLinkGenerator
             for (int i = cell.index, end = cell.index + cell.count; i < end; ++i)
             {
                 if (chf.areas[i] == RcRecast.RC_NULL_AREA)
-                {
                     continue;
-                }
 
                 ref readonly var s = ref chf.spans[i];
 
                 if (s.h < clearanceVoxels)
-                {
                     continue;
-                }
 
                 var delta = Math.Abs(s.y - prevY);
 
@@ -294,9 +264,7 @@ internal static class UpwardJumpLinkGenerator
             }
 
             if (!found)
-            {
                 return false;
-            }
 
             prevY    = bestY;
             takeoffX = cx;
@@ -332,9 +300,7 @@ internal static class UpwardJumpLinkGenerator
                 cx >= chf.width - chf.borderSize ||
                 cz < chf.borderSize              ||
                 cz >= chf.height - chf.borderSize)
-            {
                 return false;
-            }
 
             var elapsedTime = step * cs / WorldCharacterPhysics.MOVE_SPEED;
             var arcDeltaY   = WorldCharacterPhysics.EvaluateJumpHeight(elapsedTime);
@@ -345,9 +311,7 @@ internal static class UpwardJumpLinkGenerator
             ref readonly var cell = ref chf.cells[(cz * chf.width) + cx];
 
             if (cell.count == 0)
-            {
                 continue;
-            }
 
             var hasClearSpan = false;
 
@@ -364,9 +328,7 @@ internal static class UpwardJumpLinkGenerator
             }
 
             if (!hasClearSpan)
-            {
                 return false;
-            }
         }
 
         return true;
@@ -405,9 +367,7 @@ internal static class UpwardJumpLinkGenerator
                 nx >= chf.width - chf.borderSize ||
                 nz < chf.borderSize              ||
                 nz >= chf.height - chf.borderSize)
-            {
                 return false;
-            }
 
             ref readonly var neighborCell = ref chf.cells[(nz * chf.width) + nx];
             var              bestY        = int.MaxValue;
@@ -415,29 +375,21 @@ internal static class UpwardJumpLinkGenerator
             for (int ni = neighborCell.index, nEnd = neighborCell.index + neighborCell.count; ni < nEnd; ++ni)
             {
                 if (chf.areas[ni] == RcRecast.RC_NULL_AREA)
-                {
                     continue;
-                }
 
                 ref readonly var nSpan = ref chf.spans[ni];
                 var              dy    = nSpan.y - startY;
 
                 if (dy < minJumpVoxels ||
                     dy > maxJumpVoxels)
-                {
                     continue;
-                }
 
                 if (nSpan.h      < clearanceVoxels ||
                     startCeiling < nSpan.y + clearanceVoxels)
-                {
                     continue;
-                }
 
                 if (nSpan.y < bestY)
-                {
                     bestY = nSpan.y;
-                }
             }
 
             if (bestY != int.MaxValue)

@@ -15,8 +15,8 @@ public sealed class GeometryTests
             bounds.Write(writer);
 
         stream.Position = 0;
-        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
-        var restored = AABB.Read(reader);
+        using var reader   = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
+        var       restored = AABB.Read(reader);
 
         Assert.Equal(bounds.Min, restored.Min);
         Assert.Equal(bounds.Max, restored.Max);

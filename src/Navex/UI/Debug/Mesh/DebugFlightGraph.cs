@@ -31,9 +31,7 @@ internal sealed class DebugFlightGraph
     {
         if (!showNodes &&
             !showPortals)
-        {
             return;
-        }
 
         var graph     = flightData.Graph;
         var volume    = flightData.Volume;
@@ -51,9 +49,7 @@ internal sealed class DebugFlightGraph
 
             if ((dx * dx) + (dz * dz) > maxDistSq ||
                 dy                    > verticalDistance)
-            {
                 continue;
-            }
 
             var isPlayerNode = hasPlayerNode &&
                                i == playerNodeIndex;
@@ -80,15 +76,11 @@ internal sealed class DebugFlightGraph
                 foreach (ref readonly var portal in portals)
                 {
                     if ((uint)portal.TargetNodeIndex >= (uint)graph.Nodes.Length)
-                    {
                         continue;
-                    }
 
                     if (portal.TargetNodeIndex < i &&
                         !isPlayerNode)
-                    {
                         continue;
-                    }
 
                     var targetCenter = graph.Nodes[portal.TargetNodeIndex].Center;
                     var lineColor = isPlayerNode ?

@@ -13,9 +13,7 @@ public sealed class OfflineNavmeshBaselineTests
 
         if (string.IsNullOrWhiteSpace(path) ||
             !File.Exists(path))
-        {
             return;
-        }
 
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var reader = new BinaryReader(stream, Encoding.UTF8, true);

@@ -109,7 +109,9 @@ internal sealed class DraftInspector
                 name is "Start" or "End" or "Min" or "Max")
             {
                 ImGui.SameLine();
+
                 if (ImGui.SmallButton("拾取"))
+                {
                     world.Pick
                     (
                         title,
@@ -119,6 +121,7 @@ internal sealed class DraftInspector
                             field.SetValue(target, point);
                         }
                     );
+                }
 
                 ImGui.SameLine();
 

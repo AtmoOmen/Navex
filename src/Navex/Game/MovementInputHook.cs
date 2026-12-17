@@ -65,9 +65,7 @@ public sealed unsafe class MovementInputHook : IDisposable
         set
         {
             if (value == rmiWalkHook.IsEnabled)
-            {
                 return;
-            }
 
             if (value)
             {
@@ -158,9 +156,7 @@ public sealed unsafe class MovementInputHook : IDisposable
             (IgnoreUserInput ||
              *sumTurnLeft == 0f) &&
             ResolveFacingTurnInput() is { } turnInput)
-        {
             *sumTurnLeft = turnInput;
-        }
     }
 
     private void RMIFlyDetour
@@ -184,17 +180,13 @@ public sealed unsafe class MovementInputHook : IDisposable
         if (movementAllowed                 &&
             (IgnoreUserInput || !UserInput) &&
             TryComputeFlightDirection(out var localDir))
-        {
             WriteFlightInput(result, localDir);
-        }
 
         if (movementAllowed &&
             (IgnoreUserInput ||
              result->Turn == 0f) &&
             ResolveFacingTurnInput() is { } turnInput)
-        {
             result->Turn = turnInput;
-        }
     }
 
     private Angle? DirectionToDestination
@@ -205,18 +197,14 @@ public sealed unsafe class MovementInputHook : IDisposable
         var player = objectTable.LocalPlayer;
 
         if (player == null)
-        {
             return null;
-        }
 
         var currentPos = worldState.ReferencePosition;
         var dx         = DesiredPosition.X - currentPos.X;
         var dz         = DesiredPosition.Z - currentPos.Z;
 
         if ((dx * dx) + (dz * dz) <= Precision * Precision)
-        {
             return null;
-        }
 
         var dirH   = Angle.FromDirectionXZ(new(dx, 0f, dz));
         var refDir = ResolveWalkReferenceDirection(walkController, currentPos, player.Rotation);
@@ -231,9 +219,7 @@ public sealed unsafe class MovementInputHook : IDisposable
     )
     {
         if (TryGetLockedTargetPosition(out var lockedTargetPos))
-        {
             return Angle.FromDirectionXZ(lockedTargetPos - currentPos);
-        }
 
         var cameraManager = CameraManager.Instance();
         var activeCamera = cameraManager != null ?
@@ -246,9 +232,7 @@ public sealed unsafe class MovementInputHook : IDisposable
             (isCameraOrientationActive ||
              (legacyMode &&
               activeCamera->Mode != 0)))
-        {
             return activeCamera->DirH.Radians() + 180.Degrees();
-        }
 
         return playerRotation.Radians();
     }
@@ -263,9 +247,7 @@ public sealed unsafe class MovementInputHook : IDisposable
         var targetSystem = TargetSystem.Instance();
 
         if (targetSystem == null)
-        {
             return false;
-        }
 
         var         lockFlags = *(byte*)((nint)targetSystem + TARGET_SYSTEM_LOCK_FLAGS_OFFSET);
         GameObject* lockedObj = null;
@@ -273,20 +255,14 @@ public sealed unsafe class MovementInputHook : IDisposable
         if (targetSystem->SoftTarget != null)
         {
             if ((lockFlags & 0x80) != 0)
-            {
                 lockedObj = targetSystem->SoftTarget;
-            }
         }
         else if (targetSystem->Target != null &&
                  (lockFlags & 0x40)   != 0)
-        {
             lockedObj = targetSystem->Target;
-        }
 
         if (lockedObj == null)
-        {
             return false;
-        }
 
         targetPosition = lockedObj->Position;
         return true;
@@ -302,23 +278,17 @@ public sealed unsafe class MovementInputHook : IDisposable
         var player = objectTable.LocalPlayer;
 
         if (player == null)
-        {
             return false;
-        }
 
         var dist = DesiredPosition - worldState.ReferencePosition;
 
         if (!AllowVerticalControl)
-        {
             dist.Y = 0f;
-        }
 
         var distSq = dist.LengthSquared();
 
         if (distSq <= Precision * Precision)
-        {
             return false;
-        }
 
         var invLen = 1f     / MathF.Sqrt(distSq);
         var worldX = dist.X * invLen;
@@ -377,9 +347,7 @@ public sealed unsafe class MovementInputHook : IDisposable
                         MathF.Atan2(localDir.Y,  -localDir.Z);
 
         if (MathF.Abs(pitch) < 1e-5f)
-        {
             pitch = 1e-5f;
-        }
 
         result->Forward       = forward;
         result->Left          = localDir.X;

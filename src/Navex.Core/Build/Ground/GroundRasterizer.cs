@@ -41,18 +41,14 @@ internal static class GroundRasterizer
                 job.WorldBounds.Min.Z > tileMaxZ ||
                 job.WorldBounds.Max.Y < tileMinY ||
                 job.WorldBounds.Min.Y > tileMaxY)
-            {
                 continue;
-            }
 
             var vertices   = job.Part.VertexSpan;
             var primitives = job.Part.PrimitiveSpan;
 
             if (vertices.IsEmpty ||
                 primitives.IsEmpty)
-            {
                 continue;
-            }
 
             var neededFloats = vertices.Length * 3;
             var vertexBuffer = ArrayPool<float>.Shared.Rent(neededFloats);
@@ -75,9 +71,7 @@ internal static class GroundRasterizer
                     var flags = job.Instance.GetPrimitiveFlags(prim);
 
                     if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.VolumeOnly)) != 0)
-                    {
                         continue;
-                    }
 
                     var o1  = prim.V1 * 3;
                     var o2  = prim.V2 * 3;
@@ -101,9 +95,7 @@ internal static class GroundRasterizer
                         minX > tileMaxX ||
                         maxZ < tileMinZ ||
                         minZ > tileMaxZ)
-                    {
                         continue;
-                    }
 
                     var e1X    = v2X               - v1X;
                     var e1Y    = v2Y               - v1Y;
@@ -117,9 +109,7 @@ internal static class GroundRasterizer
                     var lenSq  = (crossX * crossX) + (crossY * crossY) + (crossZ * crossZ);
 
                     if (lenSq <= 0f)
-                    {
                         continue;
-                    }
 
                     var areaId = ResolveAreaId(flags, crossY, lenSq, walkableNormalThresholdSq);
                     RcRasterizations.RasterizeTriangle
@@ -151,20 +141,14 @@ internal static class GroundRasterizer
     )
     {
         if (flags.HasFlag(PrimitiveFlags.ForceUnwalkable))
-        {
             return RcRecast.RC_NULL_AREA;
-        }
 
         if (flags.HasFlag(PrimitiveFlags.ForceWalkable))
-        {
             return RcRecast.RC_WALKABLE_AREA;
-        }
 
         if (crossY          <= 0f ||
             crossY * crossY < walkableNormalThresholdSq * lenSq)
-        {
             return RcRecast.RC_NULL_AREA;
-        }
 
         return RcRecast.RC_WALKABLE_AREA;
     }

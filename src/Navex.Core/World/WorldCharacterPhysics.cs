@@ -55,16 +55,12 @@ public static class WorldCharacterPhysics
         maxTime = 0f;
 
         if (deltaY <= 0f)
-        {
             return false;
-        }
 
         var discriminant = (JUMP_SPEED * JUMP_SPEED) - (2f * GRAVITY * deltaY);
 
         if (discriminant < 0f)
-        {
             return false;
-        }
 
         var sqrtDiscriminant = MathF.Sqrt(discriminant);
         minTime = (JUMP_SPEED - sqrtDiscriminant) / GRAVITY;
@@ -85,9 +81,7 @@ public static class WorldCharacterPhysics
 
         if (horizontalSpeed <= 0.1f ||
             !TryComputeJumpClearanceTimeWindow(deltaY, out var minTime, out var maxTime))
-        {
             return false;
-        }
 
         minDistance = (horizontalSpeed * minTime) + COLLISION_SPHERE_RADIUS;
         maxDistance = horizontalSpeed * maxTime;

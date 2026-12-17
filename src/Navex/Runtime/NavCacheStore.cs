@@ -47,9 +47,7 @@ public sealed class NavCacheStore
         try
         {
             if (!CacheDirectory.Exists)
-            {
                 return new(0, 0L);
-            }
 
             var count = 0;
             var bytes = 0L;
@@ -77,9 +75,7 @@ public sealed class NavCacheStore
         try
         {
             if (!CacheDirectory.Exists)
-            {
                 return 0;
-            }
 
             foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
             {
@@ -117,9 +113,7 @@ public sealed class NavCacheStore
     )
     {
         if (!File.Exists(file.FullName))
-        {
             return null;
-        }
 
         try
         {
@@ -128,9 +122,7 @@ public sealed class NavCacheStore
             var       result = groundCodec.TryRead(reader, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
-            {
                 RecordAccess(file);
-            }
 
             return result;
         }
@@ -154,9 +146,7 @@ public sealed class NavCacheStore
     )
     {
         if (!File.Exists(file.FullName))
-        {
             return null;
-        }
 
         try
         {
@@ -165,9 +155,7 @@ public sealed class NavCacheStore
             var       result = flightCodec.TryRead(reader, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
-            {
                 RecordAccess(file);
-            }
 
             return result;
         }
@@ -209,9 +197,7 @@ public sealed class NavCacheStore
         var retentionDays = configStore.Current.CacheRetentionDays;
 
         if (retentionDays <= 0)
-        {
             return 0;
-        }
 
         var removed = 0;
 
@@ -222,9 +208,7 @@ public sealed class NavCacheStore
             foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
             {
                 if (ReadAccessTime(file) > cutoff)
-                {
                     continue;
-                }
 
                 TryDelete(file.FullName);
                 TryDelete(file.FullName + ACCESS_SUFFIX);
@@ -232,9 +216,7 @@ public sealed class NavCacheStore
             }
 
             if (removed > 0)
-            {
                 log.Debug($"[NavCacheStore] 已清理 {removed} 个超过 {retentionDays} 天未访问的导航缓存");
-            }
         }
         catch (Exception ex)
         {
@@ -277,9 +259,7 @@ public sealed class NavCacheStore
         try
         {
             if (File.Exists(accessPath))
-            {
                 return DateTime.Parse(File.ReadAllText(accessPath), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
-            }
         }
         catch
         {
@@ -297,9 +277,7 @@ public sealed class NavCacheStore
         try
         {
             if (File.Exists(path))
-            {
                 File.Delete(path);
-            }
         }
         catch
         {

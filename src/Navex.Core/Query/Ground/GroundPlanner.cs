@@ -89,9 +89,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
         if (!TrySnapGround(query, request.Start,       out var startRef, out var startPos) ||
             !TrySnapGround(query, request.Destination, out var endRef,   out var endPos))
-        {
             return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
-        }
 
         var startSys = startPos.ToSystem();
         var endSys   = endPos.ToSystem();
@@ -131,9 +129,7 @@ public sealed class GroundPlanner : IGroundPlanner
                iterations    < MAX_SEARCH_ITERATIONS)
         {
             if ((iterations & 255) == 0)
-            {
                 cancel.ThrowIfCancellationRequested();
-            }
 
             iterations++;
 
@@ -141,9 +137,7 @@ public sealed class GroundPlanner : IGroundPlanner
             var current    = nodes[currentRef];
 
             if (current.Closed)
-            {
                 continue;
-            }
 
             current.Closed = true;
 
@@ -195,9 +189,7 @@ public sealed class GroundPlanner : IGroundPlanner
         var steps = BuildSteps(mesh, query, startSys, targetPos, trace, request.DestinationTolerance);
 
         if (steps.Count == 0)
-        {
             return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
-        }
 
         var finalDest = steps[^1].End;
         var status = ResolveStatus
@@ -239,27 +231,19 @@ public sealed class GroundPlanner : IGroundPlanner
 
             if (neighborRef == 0 ||
                 neighborRef == current.ParentPolyRef)
-            {
                 continue;
-            }
 
             mesh.GetTileAndPolyByRefUnsafe(neighborRef, out var nextTile, out var nextPoly);
 
             if (!TraversableFilter.PassFilter(neighborRef, nextTile, nextPoly))
-            {
                 continue;
-            }
 
             if (nodes.TryGetValue(neighborRef, out var existing) &&
                 existing.Closed)
-            {
                 continue;
-            }
 
             if (!TryGetTransitionPosition(query, current.PolyRef, neighborRef, out var nextPos))
-            {
                 continue;
-            }
 
             var nextArea   = (NavmeshArea)nextPoly.GetArea();
             var areaWeight = GetAreaCostWeight(nextArea);
@@ -269,9 +253,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
             if (existing   != null &&
                 tentativeG >= existing.G)
-            {
                 continue;
-            }
 
             var f = tentativeG + (heuristicWeight * Vector3.Distance(nextPos, endPos));
 
@@ -307,18 +289,14 @@ public sealed class GroundPlanner : IGroundPlanner
         {
             if (nodes.TryGetValue(edge.TargetPolyRef, out var existing) &&
                 existing.Closed)
-            {
                 continue;
-            }
 
             var approachCost = Vector3.Distance(current.Position, edge.EntryPoint);
             var tentativeG   = current.G + approachCost + edge.Cost;
 
             if (existing   != null &&
                 tentativeG >= existing.G)
-            {
                 continue;
-            }
 
             var f = tentativeG + (heuristicWeight * Vector3.Distance(edge.ExitPoint, endPos));
 
@@ -350,22 +328,16 @@ public sealed class GroundPlanner : IGroundPlanner
         var map = new Dictionary<long, List<OverlayEdge>>();
 
         if (links.Count == 0)
-        {
             return map;
-        }
 
         foreach (var link in links.Links)
         {
             if ((link.ConditionMask & ~activeConditionMask) != 0)
-            {
                 continue;
-            }
 
             if (!TrySnapGround(query, link.Start, out var startRef, out var startPt) ||
                 !TrySnapGround(query, link.End,   out var endRef,   out var endPt))
-            {
                 continue;
-            }
 
             var startSys = startPt.ToSystem();
             var endSys   = endPt.ToSystem();
@@ -374,9 +346,7 @@ public sealed class GroundPlanner : IGroundPlanner
             AddEdge(map, startRef, new(endRef, startSys, endSys, link, cost));
 
             if (link.Bidirectional)
-            {
                 AddEdge(map, endRef, new(startRef, endSys, startSys, link, cost));
-            }
         }
 
         return map;
@@ -413,9 +383,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
             if (curr.ParentPolyRef == 0 ||
                 !nodes.TryGetValue(curr.ParentPolyRef, out var parent))
-            {
                 break;
-            }
 
             curr = parent;
         }
@@ -467,9 +435,7 @@ public sealed class GroundPlanner : IGroundPlanner
         }
 
         if (corridor.Count > 0)
-        {
             AppendCorridorSteps(mesh, query, segmentStart, endPos, corridor, destinationTolerance, steps);
-        }
 
         return steps;
     }
@@ -503,9 +469,7 @@ public sealed class GroundPlanner : IGroundPlanner
             count <= 0)
         {
             if (Vector3.DistanceSquared(startPos, endPos) > 1e-4f)
-            {
                 steps.Add(new(NavigationActionKind.Walk, startPos, endPos, finalTolerance));
-            }
 
             return;
         }
@@ -548,9 +512,7 @@ public sealed class GroundPlanner : IGroundPlanner
     )
     {
         if (polyRef == 0)
-        {
             return NavigationActionKind.Walk;
-        }
 
         mesh.GetTileAndPolyByRefUnsafe(polyRef, out _, out var poly);
         return (NavmeshArea)poly.GetArea() switch
@@ -608,9 +570,7 @@ public sealed class GroundPlanner : IGroundPlanner
     )
     {
         if (avoidance is not { IsActive: true } avoid)
-        {
             return 0f;
-        }
 
         var ab    = b - a;
         var lenSq = ab.LengthSquared();
@@ -621,9 +581,7 @@ public sealed class GroundPlanner : IGroundPlanner
         var dist    = Vector3.Distance(closest, avoid.Center);
 
         if (dist >= avoid.Radius)
-        {
             return 0f;
-        }
 
         var depth = avoid.Radius - dist;
         return depth * AVOIDANCE_PENALTY_SCALE;
@@ -640,9 +598,7 @@ public sealed class GroundPlanner : IGroundPlanner
         position = Vector3.Zero;
 
         if (query.GetPortalPoints(fromRef, toRef, out var left, out var right, out _, out _).Failed())
-        {
             return false;
-        }
 
         var mid = new RcVec3f
         (
@@ -676,9 +632,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
         if (nearStatus.Succeeded() &&
             polyRef != 0)
-        {
             return true;
-        }
 
         var wideStatus = query.FindNearestPoly
         (
@@ -702,15 +656,11 @@ public sealed class GroundPlanner : IGroundPlanner
     )
     {
         if (reachedGoal)
-        {
             return PathfindStatus.Complete;
-        }
 
         if (tolerance                                                > 0f &&
             Vector3.Distance(finalDestination, requestedDestination) <= tolerance)
-        {
             return PathfindStatus.ReachedWithinRange;
-        }
 
         return PathfindStatus.Partial;
     }

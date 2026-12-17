@@ -176,14 +176,10 @@ public sealed class NavigationMoveExecutor
     public NavigationMoveState GetState()
     {
         if (!IsBusy)
-        {
             return NavigationMoveState.Idle;
-        }
 
         if (!MovementAllowed)
-        {
             return NavigationMoveState.Paused;
-        }
 
         return pendingPlanTask != null ?
                    NavigationMoveState.Planning :
@@ -239,9 +235,7 @@ public sealed class NavigationMoveExecutor
     {
         if (!planStore.TryConsume(planID, out var path) ||
             path is not { Succeeded: true })
-        {
             return false;
-        }
 
         CancelPendingPlan();
         BeginPath(path);
@@ -254,9 +248,7 @@ public sealed class NavigationMoveExecutor
     )
     {
         if (!path.Succeeded)
-        {
             return;
-        }
 
         CancelPendingPlan();
         BeginPath(path);
@@ -350,9 +342,7 @@ public sealed class NavigationMoveExecutor
     private void PollPendingPlan()
     {
         if (pendingPlanTask is not { IsCompleted: true } completedTask)
-        {
             return;
-        }
 
         var cancelSource = pendingCancelSource;
         pendingPlanTask     = null;
@@ -381,9 +371,7 @@ public sealed class NavigationMoveExecutor
                 }
             }
             else if (completedTask.IsFaulted)
-            {
                 log.Warning($"[NavigationMoveExecutor] 算路任务失败: {completedTask.Exception?.GetBaseException().Message}");
-            }
         }
         finally
         {
@@ -423,9 +411,7 @@ public sealed class NavigationMoveExecutor
             var isFinalStep = activeStepIndex == activePath.Steps.Count - 1;
 
             if (!IsStepReached(step, currentPos, prevPos, isFinalStep))
-            {
                 break;
-            }
 
             activeStepIndex++;
             takeoffGroundY       = null;
@@ -467,9 +453,7 @@ public sealed class NavigationMoveExecutor
     )
     {
         if (isFinalStep)
-        {
             return MathF.Max(MIN_FINAL_TOLERANCE, step.Tolerance);
-        }
 
         var intermediateDefault = step.Action == NavigationActionKind.Fly ?
                                       INTERMEDIATE_FLIGHT_TOLERANCE :
@@ -488,30 +472,22 @@ public sealed class NavigationMoveExecutor
     {
         if (!IsAirborne &&
             !isFinalStep)
-        {
             return false;
-        }
 
         var distSq = Vector3.DistanceSquared(currentPos, step.End);
 
         if (distSq <= tolerance * tolerance)
-        {
             return true;
-        }
 
         var sweepCaptureRadius = isFinalStep ?
                                      MathF.Max(tolerance, 0.2f) :
                                      tolerance;
 
         if (WaypointProgressionMath.DistanceToLineSegment(step.End, prevPos, currentPos) <= sweepCaptureRadius)
-        {
             return true;
-        }
 
         if (isFinalStep)
-        {
             return false;
-        }
 
         var segDir = step.End - step.Start;
         return segDir.LengthSquared()                                                          > 0.01f &&
@@ -527,16 +503,12 @@ public sealed class NavigationMoveExecutor
     )
     {
         if (!IsAirborne)
-        {
             return false;
-        }
 
         var radius = MathF.Max(1.0f, tolerance);
 
         if (Vector3.DistanceSquared(currentPos, step.End) <= radius * radius)
-        {
             return true;
-        }
 
         var dx = step.End.X - currentPos.X;
         var dz = step.End.Z - currentPos.Z;
@@ -590,26 +562,18 @@ public sealed class NavigationMoveExecutor
     {
         if (IsAirborne ||
             gameControl.IsJumping())
-        {
             return false;
-        }
 
         if (currentPos.Y < step.End.Y - JUMP_LAND_MAX_DY_BELOW)
-        {
             return false;
-        }
 
         var landTolerance = MathF.Max(tolerance, 0.35f);
 
         if (IsHorizontalReached(currentPos, prevPos, step.End, landTolerance, 1.0f))
-        {
             return true;
-        }
 
         if (isFinalStep)
-        {
             return false;
-        }
 
         var flatStart = step.Start with { Y = 0f };
         var flatEnd   = step.End with { Y = 0f };
@@ -631,21 +595,15 @@ public sealed class NavigationMoveExecutor
     )
     {
         if (IsHorizontalReached(currentPos, prevPos, step.End, tolerance, 1.2f))
-        {
             return true;
-        }
 
         if (isFinalStep)
-        {
             return false;
-        }
 
         var dy = MathF.Abs(step.End.Y - currentPos.Y);
 
         if (dy > 1.5f)
-        {
             return false;
-        }
 
         var flatStart = step.Start with { Y = 0f };
         var flatEnd   = step.End with { Y = 0f };
@@ -669,17 +627,13 @@ public sealed class NavigationMoveExecutor
         var dy = MathF.Abs(target.Y - current.Y);
 
         if (dy > maxDy)
-        {
             return false;
-        }
 
         var dx = target.X - current.X;
         var dz = target.Z - current.Z;
 
         if ((dx * dx) + (dz * dz) <= tolerance * tolerance)
-        {
             return true;
-        }
 
         var flatTarget = target with { Y = 0f };
         var flatPrev   = previous with { Y = 0f };
@@ -796,9 +750,7 @@ public sealed class NavigationMoveExecutor
         var linkDirXZ = new Vector3(step.End.X - step.Start.X, 0f, step.End.Z - step.Start.Z);
 
         if (linkDirXZ.LengthSquared() < 0.01f)
-        {
             linkDirXZ = toEndXZ;
-        }
 
         if (linkDirXZ.LengthSquared() < 1e-4f)
         {
@@ -882,9 +834,7 @@ public sealed class NavigationMoveExecutor
 
         if (player                      == null ||
             directionXZ.LengthSquared() < 1e-4f)
-        {
             return true;
-        }
 
         var desired = Angle.FromDirectionXZ(directionXZ);
         var delta   = (desired - player.Rotation.Radians()).Normalized().Rad;
@@ -899,33 +849,25 @@ public sealed class NavigationMoveExecutor
     {
         if (IsAirborne ||
             gameControl.IsJumping())
-        {
             return;
-        }
 
         var dxStart = step.Start.X - currentPos.X;
         var dzStart = step.Start.Z - currentPos.Z;
 
         if ((dxStart * dxStart) + (dzStart * dzStart) > 1.0f * 1.0f)
-        {
             return;
-        }
 
         var dxEnd = step.End.X - currentPos.X;
         var dzEnd = step.End.Z - currentPos.Z;
 
         if ((dxEnd * dxEnd) + (dzEnd * dzEnd) <= 0.75f * 0.75f)
-        {
             return;
-        }
 
         var now = Stopwatch.GetTimestamp();
 
         if (now < nextJumpAllowedTimestamp ||
             !gameControl.CanJump())
-        {
             return;
-        }
 
         gameControl.ExecuteJump();
         nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
@@ -1001,9 +943,7 @@ public sealed class NavigationMoveExecutor
                 takeoffGroundY   = null;
 
                 if (step.Action == NavigationActionKind.Fly)
-                {
                     recoveryClimbTargetY = currentPos.Y + RECOVERY_CLIMB_HEIGHT;
-                }
             }
             else
             {
@@ -1060,13 +1000,9 @@ public sealed class NavigationMoveExecutor
             recoveryClimbTargetY is { } climbY)
         {
             if (currentPos.Y >= climbY - 0.35f)
-            {
                 recoveryClimbTargetY = null;
-            }
             else
-            {
                 return currentPos with { Y = climbY };
-            }
         }
 
         var target = step.End;
@@ -1078,13 +1014,9 @@ public sealed class NavigationMoveExecutor
             var dz = target.Z - currentPos.Z;
 
             if ((dx * dx) + (dz * dz) > 1f)
-            {
                 target.Y = MathF.Max(currentPos.Y, target.Y + LAND_APPROACH_ALTITUDE);
-            }
             else
-            {
                 target.Y -= LAND_DESCEND_OFFSET;
-            }
         }
 
         return target;
@@ -1099,9 +1031,7 @@ public sealed class NavigationMoveExecutor
         if (!configStore.Current.HandlePlayerStuck ||
             activePath      == null                ||
             pendingPlanTask != null)
-        {
             return;
-        }
 
         var stepDistSq = Vector3.DistanceSquared(currentPos, step.End);
         var improvedGoal = bestStepDistanceSq is not { } bestDistSq ||
@@ -1126,9 +1056,7 @@ public sealed class NavigationMoveExecutor
         var elapsedSec   = Stopwatch.GetElapsedTime(lastProgressTimestamp).TotalSeconds;
 
         if (elapsedSec < stuckSeconds)
-        {
             return;
-        }
 
         stuckRetryCount++;
 
@@ -1151,9 +1079,7 @@ public sealed class NavigationMoveExecutor
     {
         if (activePath      == null ||
             pendingPlanTask != null)
-        {
             return;
-        }
 
         var target = activePath.RequestedDestination;
         var tol    = activePath.DestinationTolerance;
@@ -1201,16 +1127,12 @@ public sealed class NavigationMoveExecutor
     {
         if (activePath      == null ||
             activeStepIndex >= activePath.Steps.Count)
-        {
             return [];
-        }
 
         var result = new List<Vector3>(activePath.Steps.Count - activeStepIndex);
 
         for (var i = activeStepIndex; i < activePath.Steps.Count; ++i)
-        {
             result.Add(activePath.Steps[i].End);
-        }
 
         return result;
     }

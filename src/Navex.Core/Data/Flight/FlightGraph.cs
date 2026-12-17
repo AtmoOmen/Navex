@@ -70,9 +70,7 @@ public sealed class FlightGraph
 
         if (!volume.TryWorldToVoxel(point, out var vx, out var vy, out var vz) ||
             volume.IsSolidVoxel(vx, vy, vz))
-        {
             return false;
-        }
 
         return TryFindNodeAtVoxel(volume, vx, vy, vz, out nodeIndex);
     }
@@ -143,9 +141,7 @@ public sealed class FlightGraph
         foreach (ref readonly var seed in seeds)
         {
             if (seed.LocalVoxelIndex == startLocal)
-            {
                 return seed.NodeIndex;
-            }
         }
 
         var l0Val = volume.L0Cells[volume.GetL0Index
@@ -198,9 +194,7 @@ public sealed class FlightGraph
                 if ((uint)nx >= FlightVolume.BLOCK_DIM ||
                     (uint)ny >= FlightVolume.BLOCK_DIM ||
                     (uint)nz >= FlightVolume.BLOCK_DIM)
-                {
                     continue;
-                }
 
                 var next    = FlightVolume.GetLocalIndex(nx, ny, nz);
                 var wordIdx = next >> 6;
@@ -208,16 +202,12 @@ public sealed class FlightGraph
 
                 if ((visited[wordIdx]                  & bitMask) != 0UL ||
                     (volume.L2Bits[wordBase + wordIdx] & bitMask) != 0UL)
-                {
                     continue;
-                }
 
                 foreach (ref readonly var seed in seeds)
                 {
                     if (seed.LocalVoxelIndex == next)
-                    {
                         return seed.NodeIndex;
-                    }
                 }
 
                 visited[wordIdx] |= bitMask;

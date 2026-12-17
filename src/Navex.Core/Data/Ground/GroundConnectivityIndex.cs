@@ -46,9 +46,7 @@ public sealed class GroundConnectivityIndex
             var tile = mesh.GetTile(tileIdx);
 
             if (tile?.data?.header == null)
-            {
                 continue;
-            }
 
             var polyCount = tile.data.header.polyCount;
             var polyBase  = mesh.GetPolyRefBase(tile);
@@ -58,16 +56,12 @@ public sealed class GroundConnectivityIndex
                 var poly = tile.data.polys[polyIdx];
 
                 if (!IsTraversable(poly))
-                {
                     continue;
-                }
 
                 var startRef = polyBase | (uint)polyIdx;
 
                 if (polyComponents.ContainsKey(startRef))
-                {
                     continue;
-                }
 
                 var componentID = areas.Count;
                 var totalArea   = 0f;
@@ -84,9 +78,7 @@ public sealed class GroundConnectivityIndex
                     count++;
 
                     if (currPoly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION)
-                    {
                         totalArea += ComputePolyAreaXZ(currTile.data.verts, currPoly);
-                    }
 
                     for (var linkIdx = currPoly.firstLink; linkIdx != DT_NULL_LINK; linkIdx = currTile.links[linkIdx].next)
                     {
@@ -94,16 +86,12 @@ public sealed class GroundConnectivityIndex
 
                         if (neighborRef == 0 ||
                             polyComponents.ContainsKey(neighborRef))
-                        {
                             continue;
-                        }
 
                         mesh.GetTileAndPolyByRefUnsafe(neighborRef, out _, out var neighborPoly);
 
                         if (!IsTraversable(neighborPoly))
-                        {
                             continue;
-                        }
 
                         polyComponents[neighborRef] = componentID;
                         queue.Enqueue(neighborRef);
@@ -166,9 +154,7 @@ public sealed class GroundConnectivityIndex
         var count = poly.vertCount;
 
         if (count < 3)
-        {
             return 0f;
-        }
 
         var sum = 0f;
 

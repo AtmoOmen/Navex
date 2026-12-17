@@ -35,9 +35,7 @@ public sealed class DebugLinks
             };
 
             if (visible)
-            {
                 DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
-            }
         }
     }
 
@@ -48,9 +46,7 @@ public sealed class DebugLinks
         if (n.SelectedOrHovered)
         {
             foreach (var link in linkSet.Links)
-            {
                 DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
-            }
         }
 
         if (n.Opened)
@@ -61,9 +57,7 @@ public sealed class DebugLinks
                 using var nt   = tree.Node($"{DescribeLink(link)}###link{i}", true);
 
                 if (nt.SelectedOrHovered)
-                {
                     DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
-                }
             }
         }
     }
@@ -82,9 +76,7 @@ public sealed class DebugLinks
         dd.DrawWorldArrowPoint(to, from, 40, color, 2);
 
         if (bidirectional)
-        {
             dd.DrawWorldArrowPoint(from, to, 40, color, 2);
-        }
     }
 
     private static string DescribeLink

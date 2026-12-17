@@ -101,9 +101,7 @@ public unsafe class DebugDrawer : IDisposable
         if (!prepareMeshSurface  ||
             ViewportSize.X <= 0f ||
             ViewportSize.Y <= 0f)
-        {
             return;
-        }
 
         EffectMesh?.UpdateConstants(RenderContext, new() { ViewProj = ViewProj, CameraPos = Origin, LightingWorldYThreshold = 55.Degrees().Cos() });
 
@@ -126,9 +124,7 @@ public unsafe class DebugDrawer : IDisposable
                          _viewportTexts.Count   > 0;
 
         if (!hasOverlay)
-        {
             return;
-        }
 
         var dl          = ImGui.GetForegroundDrawList();
         var viewportPos = ImGuiHelpers.MainViewport.Pos;
@@ -138,27 +134,19 @@ public unsafe class DebugDrawer : IDisposable
             RenderContext.Execute();
 
             if (RenderTarget != null)
-            {
                 dl.AddImage(RenderTarget.ImguiHandle, viewportPos, viewportPos + new Vector2(RenderTarget.Size.X, RenderTarget.Size.Y));
-            }
 
             _meshSurfaceActive = false;
         }
 
         foreach (var l in _viewportLines)
-        {
             dl.AddLine(l.from, l.to, l.col, l.thickness);
-        }
 
         foreach (var c in _viewportCircles)
-        {
             dl.AddCircleFilled(c.center, c.radius, c.color);
-        }
 
         foreach (var t in _viewportTexts)
-        {
             dl.AddText(t.pos, t.color, t.text);
-        }
 
         _viewportLines.Clear();
         _viewportCircles.Clear();

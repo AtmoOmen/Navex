@@ -44,9 +44,7 @@ public sealed class HybridPlanner
         }
 
         if (ground == null)
-        {
             return flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
-        }
 
         var delta  = request.Destination - request.Start;
         var distSq = delta.LengthSquared();
@@ -57,9 +55,7 @@ public sealed class HybridPlanner
             var shortGround = groundPlanner.Plan(ground, data.Links, ToGroundRequest(request), cancel);
 
             if (shortGround.Status is PathfindStatus.Complete or PathfindStatus.ReachedWithinRange)
-            {
                 return shortGround;
-            }
         }
 
         var flightPath = TryPlanFlightWithTransitions(ground, flight, request, cancel);
@@ -86,25 +82,17 @@ public sealed class HybridPlanner
         if (needTakeoff)
         {
             if (FindCeilingAwareAirPoint(flight, request.Start, TAKEOFF_CLEARANCE_Y) is { } openTakeoff)
-            {
                 airStart = openTakeoff;
-            }
             else
-            {
                 needTakeoff = false;
-            }
         }
 
         if (needLand)
         {
             if (FindCeilingAwareAirPoint(flight, request.Destination, LAND_APPROACH_Y) is { } openApproach)
-            {
                 airEnd = openApproach;
-            }
             else
-            {
                 needLand = false;
-            }
         }
 
         var airTolerance = needLand ?
@@ -118,17 +106,13 @@ public sealed class HybridPlanner
         );
 
         if (!airResult.Succeeded)
-        {
             return airResult;
-        }
 
         var combinedSteps = new List<NavigationStep>(airResult.Steps.Count + 2);
 
         if (needTakeoff &&
             Vector3.DistanceSquared(request.Start, airStart) > 0.04f)
-        {
             combinedSteps.Add(new(NavigationActionKind.Takeoff, request.Start, airStart, 0f));
-        }
 
         combinedSteps.AddRange(airResult.Steps);
 
@@ -175,15 +159,11 @@ public sealed class HybridPlanner
                 foundOpen = true;
             }
             else if (foundOpen)
-            {
                 break;
-            }
         }
 
         if (foundOpen)
-        {
             return bestPoint;
-        }
 
         var fallbackProbe = groundPoint + new Vector3(0f, MathF.Min(1.5f, desiredClearanceY), 0f);
         return flightQuery.FindNearestOpenPoint(flight, fallbackProbe, OpenProbeHalfExtents);

@@ -69,16 +69,12 @@ public sealed class NavDataLoader
         var currentKey = layoutService.GetCurrentLayoutKey();
 
         if (string.Equals(currentKey, ActiveLayoutKey, StringComparison.Ordinal))
-        {
             return;
-        }
 
         if (!configStore.Current.AutoLoadNavmesh)
         {
             if (ActiveLayoutKey.Length == 0)
-            {
                 return;
-            }
 
             currentKey = string.Empty;
         }
@@ -95,9 +91,7 @@ public sealed class NavDataLoader
         CancelAndClear();
 
         if (ActiveLayoutKey.Length == 0)
-        {
             return true;
-        }
 
         var cts = new CancellationTokenSource();
 
@@ -123,9 +117,7 @@ public sealed class NavDataLoader
         {
             while (worldState.IsInCutscene ||
                    !worldState.IsTerritoryFullyLoaded)
-            {
                 await Task.Delay(100, cancel);
-            }
 
             var (cacheKey, scene) = await framework.Run
                                     (
@@ -258,9 +250,7 @@ public sealed class NavDataLoader
         var built = builder.Build();
 
         if (built.Count == 0)
-        {
             return LogicalLinkSet.Empty;
-        }
 
         var links = new List<LogicalLink>(built.Count);
 

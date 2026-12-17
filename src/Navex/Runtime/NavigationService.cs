@@ -120,19 +120,13 @@ public sealed class NavigationService
         position = default;
 
         if (!worldState.TryGetFlagMarker(out var marker))
-        {
             return FlagResolveStatus.NoFlag;
-        }
 
         if (marker.TerritoryID != worldState.CurrentTerritoryID)
-        {
             return FlagResolveStatus.DifferentTerritory;
-        }
 
         if (store.Current is not { } navData)
-        {
             return FlagResolveStatus.NavDataNotReady;
-        }
 
         var useFlight = preferFlight                      &&
                         gameControl.IsFlightZoneAllowed() &&
@@ -140,9 +134,7 @@ public sealed class NavigationService
 
         if (navData.Ground == null &&
             !useFlight)
-        {
             return FlagResolveStatus.NavDataNotReady;
-        }
 
         var resolved = hybridQuery.ResolveMapPoint
         (
@@ -151,9 +143,7 @@ public sealed class NavigationService
         );
 
         if (resolved is not { } validPosition)
-        {
             return FlagResolveStatus.Unresolvable;
-        }
 
         position = validPosition;
         return FlagResolveStatus.Success;

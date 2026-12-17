@@ -72,9 +72,7 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
 
         if (status.Failed() ||
             polyCount == 0)
-        {
             return null;
-        }
 
         var probeY        = Math.Clamp(point.Y, WorldBounds.MIN, WorldBounds.MAX);
         var probe         = new RcVec3f(point.X, probeY, point.Z);
@@ -92,19 +90,13 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
             var polyRef = polys[i];
 
             if (query.ClosestPointOnPoly(polyRef, probe, out var closest, out var posOverPoly).Failed())
-            {
                 continue;
-            }
 
             if (query.GetPolyHeight(polyRef, closest, out var exactY).Succeeded())
-            {
                 closest.Y = exactY;
-            }
 
             if (closest.Y > clampedMaxY)
-            {
                 continue;
-            }
 
             var candidate = closest.ToSystem();
 
@@ -137,9 +129,7 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
         }
 
         if (foundOver)
-        {
             return bestOverPoint;
-        }
 
         return foundNear ?
                    bestNearPoint :
@@ -168,9 +158,7 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
 
         if (findCenter.Failed() ||
             startRef == 0)
-        {
             return null;
-        }
 
         var rand = new RcRand();
         var status = query.FindRandomPointAroundCircle
@@ -211,9 +199,7 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
 
         if (status.Failed() ||
             polyRef == 0)
-        {
             return false;
-        }
 
         var nearest = nearestPt.ToSystem();
         var dx      = nearest.X - point.X;

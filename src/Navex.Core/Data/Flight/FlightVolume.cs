@@ -182,9 +182,7 @@ public sealed class FlightVolume
         if ((uint)vx >= (uint)TotalVoxelsX ||
             (uint)vy >= (uint)TotalVoxelsY ||
             (uint)vz >= (uint)TotalVoxelsZ)
-        {
             return true;
-        }
 
         var l0Val = L0Cells[GetL0Index(vx >> REGION_VOXEL_SHIFT, vy >> REGION_VOXEL_SHIFT, vz >> REGION_VOXEL_SHIFT)];
         return l0Val switch
@@ -247,12 +245,8 @@ public sealed class FlightVolume
         var wordBase = (l1Val - 1) * LEAF_WORDS_PER_BRICK;
 
         for (var i = 0; i < LEAF_WORDS_PER_BRICK; ++i)
-        {
             if (L2Bits[wordBase + i] != ulong.MaxValue)
-            {
                 return true;
-            }
-        }
 
         return false;
     }

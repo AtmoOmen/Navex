@@ -114,12 +114,19 @@ internal sealed partial class WorldEditor
             if (ImGui.BeginPopup("placement"))
             {
                 foreach (var kind in Enum.GetValues<Shape>())
+                {
                     if (ImGui.Selectable(DraftInspector.Label(kind)))
                         tool = kind;
+                }
+
                 ImGui.Separator();
+
                 foreach (var kind in Enum.GetValues<DraftMeshLinkKind>())
+                {
                     if (ImGui.Selectable(DraftInspector.Label(kind)))
                         tool = kind;
+                }
+
                 if (ImGui.Selectable("离网连接"))
                     tool = "离网连接";
 
@@ -253,6 +260,7 @@ internal sealed partial class WorldEditor
                         if (clicked)
                         {
                             if (tool is DraftMeshLinkKind kind)
+                            {
                                 document.Add
                                 (
                                     new DraftMeshLinkPatch
@@ -262,7 +270,9 @@ internal sealed partial class WorldEditor
                                         End   = point
                                     }
                                 );
+                            }
                             else
+                            {
                                 document.Add
                                 (
                                     new DraftOffMeshConnectionPatch
@@ -271,6 +281,7 @@ internal sealed partial class WorldEditor
                                         End   = point
                                     }
                                 );
+                            }
                         }
                     }
 
@@ -535,9 +546,11 @@ internal sealed partial class WorldEditor
             var triangle = patch.Kind == DraftScenePartPatchKind.PrimitiveEdit ?
                                new Primitive(patch.V1, patch.V2, patch.V3, patch.Flags) :
                                part.Primitives[patch.PrimitiveIndex];
+
             if ((uint)triangle.V1 < part.Vertices.Count &&
                 (uint)triangle.V2 < part.Vertices.Count &&
                 (uint)triangle.V3 < part.Vertices.Count)
+            {
                 drawer.DrawWorldTriangle
                 (
                     transform.TransformCoordinate(part.Vertices[triangle.V1]),
@@ -546,6 +559,7 @@ internal sealed partial class WorldEditor
                     color,
                     3
                 );
+            }
         }
     }
 

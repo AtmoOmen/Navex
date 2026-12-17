@@ -38,9 +38,7 @@ internal sealed class CompositeNavmeshCustomization
         var current = options;
 
         foreach (var customization in customizations)
-        {
             current = customization.CustomizeGroundOptions(definition, current);
-        }
 
         return current;
     }

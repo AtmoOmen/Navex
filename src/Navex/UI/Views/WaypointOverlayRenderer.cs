@@ -30,24 +30,18 @@ internal sealed class WaypointOverlayRenderer
         var config = configStore.Current;
 
         if (!config.ShowWaypoints)
-        {
             return;
-        }
 
         var path = moveExecutor.GetActivePath();
 
         if (path             == null ||
             path.Steps.Count == 0)
-        {
             return;
-        }
 
         var startIndex = Math.Clamp(moveExecutor.GetActiveStepIndex(), 0, path.Steps.Count);
 
         if (startIndex >= path.Steps.Count)
-        {
             return;
-        }
 
         var from      = worldState.ReferencePosition;
         var thickness = Math.Clamp((int)MathF.Round(config.WaypointLineThickness), 1, 8);
@@ -60,25 +54,17 @@ internal sealed class WaypointOverlayRenderer
             uint color;
 
             if (byAction)
-            {
                 color = GetActionColor(action);
-            }
             else if (i == startIndex)
-            {
                 color = ACTIVE_SEGMENT_COLOR;
-            }
             else
-            {
                 color = UNIFORM_ACCENT_COLOR;
-            }
 
             debugDrawer.DrawWorldLine(from, to, color, thickness);
 
             if (showNodes &&
                 i < path.Steps.Count - 1)
-            {
                 debugDrawer.DrawWorldPointFilled(to, MathF.Max(2.5f, thickness * 1.15f), color);
-            }
 
             from = to;
         }

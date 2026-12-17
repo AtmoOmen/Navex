@@ -88,9 +88,7 @@ internal sealed class WorkerPipeChannel
     {
         var current = Volatile.Read(ref progressPermille);
         if (current == progressSentValue)
-        {
             return;
-        }
 
         progressSentValue = current;
         await WriteMessageAsync(new("progress", new(current / 1000d), null));
