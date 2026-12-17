@@ -177,7 +177,11 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                         MathF.Abs(volume.LeafCellSize / delta.Z) :
                         float.PositiveInfinity;
 
-        var t = 0f;
+        var t              = 0f;
+        var ddaInitialized = false;
+        var nextTx         = 0f;
+        var nextTy         = 0f;
+        var nextTz         = 0f;
 
         while (t < 1f)
         {
@@ -214,6 +218,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                         return false;
                     }
 
+                    ddaInitialized = false;
                     continue;
                 }
             }
@@ -256,6 +261,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                         return false;
                     }
 
+                    ddaInitialized = false;
                     continue;
                 }
             }
@@ -275,25 +281,32 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 return true;
             }
 
-            var nextTx = ComputeNextAxisT(from.X, delta.X, volume.BoundsMin.X, volume.LeafCellSize,   vx, sx, invDx);
-            var nextTy = ComputeNextAxisT(from.Y, delta.Y, volume.BoundsMin.Y, volume.LeafCellHeight, vy, sy, invDy);
-            var nextTz = ComputeNextAxisT(from.Z, delta.Z, volume.BoundsMin.Z, volume.LeafCellSize,   vz, sz, invDz);
+            if (!ddaInitialized)
+            {
+                nextTx         = ComputeNextAxisT(from.X, delta.X, volume.BoundsMin.X, volume.LeafCellSize,   vx, sx, invDx);
+                nextTy         = ComputeNextAxisT(from.Y, delta.Y, volume.BoundsMin.Y, volume.LeafCellHeight, vy, sy, invDy);
+                nextTz         = ComputeNextAxisT(from.Z, delta.Z, volume.BoundsMin.Z, volume.LeafCellSize,   vz, sz, invDz);
+                ddaInitialized = true;
+            }
 
             if (nextTx <= nextTy &&
                 nextTx <= nextTz)
             {
-                vx += sx;
-                t  =  nextTx;
+                vx     += sx;
+                t      =  nextTx;
+                nextTx += invDx;
             }
             else if (nextTy <= nextTz)
             {
-                vy += sy;
-                t  =  nextTy;
+                vy     += sy;
+                t      =  nextTy;
+                nextTy += invDy;
             }
             else
             {
-                vz += sz;
-                t  =  nextTz;
+                vz     += sz;
+                t      =  nextTz;
+                nextTz += invDz;
             }
 
             if ((uint)vx >= (uint)volume.TotalVoxelsX ||
