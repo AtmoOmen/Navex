@@ -135,7 +135,7 @@ internal static class NavexTheme
         }
 
         var textSize     = ImGui.CalcTextSize(label);
-        var textPos      = new Vector2(pos.X + (34f * scale), pos.Y + ((height - textSize.Y) * 0.5f));
+        var textPos      = new Vector2(pos.X + (40f * scale), pos.Y + ((height - textSize.Y) * 0.5f));
         var textClipMaxX = max.X - (8f * scale);
 
         draw.PushClipRect(pos, max with { X = textClipMaxX }, true);
