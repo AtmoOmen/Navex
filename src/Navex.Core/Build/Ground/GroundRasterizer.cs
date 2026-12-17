@@ -3,6 +3,7 @@ using System.Numerics;
 using DotRecast.Core;
 using DotRecast.Recast;
 using Navex.Core.Build.Enums;
+using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Models;
 using Navex.Core.Geometry;
 
@@ -142,6 +143,11 @@ internal static class GroundRasterizer
     {
         if (flags.HasFlag(PrimitiveFlags.ForceUnwalkable))
             return RcRecast.RC_NULL_AREA;
+
+        if (flags.HasFlag(PrimitiveFlags.WaterSurface))
+            return crossY > 0f ?
+                       (int)NavmeshArea.Water :
+                       RcRecast.RC_NULL_AREA;
 
         if (flags.HasFlag(PrimitiveFlags.ForceWalkable))
             return RcRecast.RC_WALKABLE_AREA;

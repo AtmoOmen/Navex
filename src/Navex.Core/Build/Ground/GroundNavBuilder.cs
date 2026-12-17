@@ -189,6 +189,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 navMesh.AddTile(built.MeshData, 0, 0, out _);
         }
 
+        var diveLayer = DiveLayerBuilder.Build(scene, cancel);
         var metadata = new NavDataMetadata
         (
             cacheKey,
@@ -197,7 +198,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             options.ComputeBuildSignature()
         );
 
-        return new(metadata, navMesh, totalDropDown, totalUpwardJump);
+        return new(metadata, navMesh, totalDropDown, totalUpwardJump, diveLayer);
     }
 
     private static TileGridSpec CreateGridSpec()
@@ -391,13 +392,14 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         for (var i = 0; i < pmesh.npolys; ++i)
         {
-            var area = pmesh.areas[i] == 0 ?
-                           NavmeshArea.Null :
-                           NavmeshArea.Ground;
+            var (area, flags) = pmesh.areas[i] switch
+            {
+                0                      => (NavmeshArea.Null, NavmeshPolyFlags.None),
+                (int)NavmeshArea.Water => (NavmeshArea.Water, NavmeshPolyFlags.Water),
+                _                      => (NavmeshArea.Ground, NavmeshPolyFlags.Ground)
+            };
             pmesh.areas[i] = (int)area;
-            pmesh.flags[i] = area == NavmeshArea.Null ?
-                                 (int)NavmeshPolyFlags.None :
-                                 (int)NavmeshPolyFlags.Ground;
+            pmesh.flags[i] = (int)flags;
         }
 
         var dmesh = RcMeshDetails.BuildPolyMeshDetail

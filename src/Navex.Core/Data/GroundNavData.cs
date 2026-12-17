@@ -8,7 +8,8 @@ public sealed class GroundNavData
     NavDataMetadata metadata,
     DtNavMesh       mesh,
     int             generatedDropDownLinkCount   = 0,
-    int             generatedUpwardJumpLinkCount = 0
+    int             generatedUpwardJumpLinkCount = 0,
+    DiveLayerData?  diveLayer                    = null
 )
 {
     private readonly Lazy<GroundConnectivityIndex> connectivity = new
@@ -20,6 +21,8 @@ public sealed class GroundNavData
     public NavDataMetadata Metadata { get; } = metadata;
 
     public DtNavMesh Mesh { get; } = mesh;
+
+    public DiveLayerData DiveLayer { get; } = diveLayer ?? DiveLayerData.Empty;
 
     public GroundConnectivityIndex Connectivity =>
         connectivity.Value;

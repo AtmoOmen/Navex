@@ -73,6 +73,11 @@ internal sealed class PluginIPC
         );
         RegisterFunc
         (
+            "Query.IsUnderWater",
+            (Vector3 p) => TraceCall("Query.IsUnderWater", $"{p:f1}", () => navigationService.IsUnderWater(p))
+        );
+        RegisterFunc
+        (
             "Query.FlagPoint",
             () => TraceCall
             (

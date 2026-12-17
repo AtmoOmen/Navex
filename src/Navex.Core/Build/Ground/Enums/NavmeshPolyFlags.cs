@@ -37,6 +37,9 @@ public enum NavmeshPolyFlags
     /// <summary>不可达区域，路径搜索时直接跳过。</summary>
     Unreachable = 1 << 7,
 
+    /// <summary>可游泳水面区域。</summary>
+    Water = 1 << 8,
+
     /// <summary>所有可穿越方式的组合，用于允许任意移动类型的查询。</summary>
-    AllTraversable = Ground | GeneratedDropDown | GeneratedUpwardJump | ManualOffMesh | Shortcut | Teleport | ClientPath
+    AllTraversable = Ground | Water | GeneratedDropDown | GeneratedUpwardJump | ManualOffMesh | Shortcut | Teleport | ClientPath
 }

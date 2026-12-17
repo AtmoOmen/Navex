@@ -1,5 +1,6 @@
 using System.Numerics;
 using Navex.Core.Data;
+using Navex.Core.Data.Ground;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
 
@@ -21,6 +22,12 @@ public sealed class HybridPlanner
 
     private const float LAND_APPROACH_Y = 2.0f;
 
+    private const float DIVE_ENTRY_CLEARANCE_Y = 1.0f;
+
+    private const float DIVE_EXIT_APPROACH_OFFSET_Y = 1.5f;
+
+    private const float DIVE_TRANSITION_SEARCH_RADIUS = 160f;
+
     private static readonly Vector3 OpenProbeHalfExtents = new(4f, 6f, 4f);
 
     public NavigationPath Plan
@@ -32,14 +39,37 @@ public sealed class HybridPlanner
     {
         ArgumentNullException.ThrowIfNull(data);
 
-        var ground = data.Ground;
-        var flight = data.Flight;
+        var ground    = data.Ground;
+        var flight    = data.Flight;
+        var diveLayer = ground?.DiveLayer ?? DiveLayerData.Empty;
 
+        var startUnderwater = request.StartInDive ||
+                              diveLayer.IsUnderwater(request.Start);
+        var endUnderwater = diveLayer.IsUnderwater(request.Destination);
+
+        return (startUnderwater, endUnderwater) switch
+        {
+            (true, true)   => PlanUnderwaterToUnderwater(flight, request, cancel),
+            (false, true)  => PlanSurfaceToUnderwater(ground, flight, data.Links, diveLayer, request, cancel),
+            (true, false)  => PlanUnderwaterToSurface(ground, flight, data.Links, diveLayer, request, cancel),
+            (false, false) => PlanSurfaceToSurface(ground, flight, data.Links, request, cancel)
+        };
+    }
+
+    private NavigationPath PlanSurfaceToSurface
+    (
+        GroundNavData?     ground,
+        FlightNavData?     flight,
+        LogicalLinkSet     links,
+        HybridQueryRequest request,
+        CancellationToken  cancel
+    )
+    {
         if (!request.PreferFlight ||
             flight == null)
         {
             return ground != null ?
-                       groundPlanner.Plan(ground, data.Links, ToGroundRequest(request), cancel) :
+                       groundPlanner.Plan(ground, links, ToGroundRequest(request), cancel) :
                        NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
         }
 
@@ -52,17 +82,248 @@ public sealed class HybridPlanner
         if (distSq             <= SHORT_GROUND_DISTANCE_SQ &&
             MathF.Abs(delta.Y) <= SHORT_GROUND_MAX_DY)
         {
-            var shortGround = groundPlanner.Plan(ground, data.Links, ToGroundRequest(request), cancel);
+            var shortGround = groundPlanner.Plan(ground, links, ToGroundRequest(request), cancel);
 
             if (shortGround.Status is PathfindStatus.Complete or PathfindStatus.ReachedWithinRange)
                 return shortGround;
         }
 
-        var flightPath = TryPlanFlightWithTransitions(ground, flight, request, cancel);
+        var flightPath = TryPlanFlightWithTransitions(ground, flight, request, null, true, cancel);
 
         return flightPath.Succeeded ?
                    flightPath :
-                   groundPlanner.Plan(ground, data.Links, ToGroundRequest(request), cancel);
+                   groundPlanner.Plan(ground, links, ToGroundRequest(request), cancel);
+    }
+
+    private NavigationPath PlanUnderwaterToUnderwater
+    (
+        FlightNavData?     flight,
+        HybridQueryRequest request,
+        CancellationToken  cancel
+    )
+    {
+        if (!request.AllowDive ||
+            flight == null)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        var rawPath = flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
+        return rawPath.Succeeded ?
+                   ConvertFlightStepsToDive(rawPath) :
+                   rawPath;
+    }
+
+    private NavigationPath PlanSurfaceToUnderwater
+    (
+        GroundNavData?     ground,
+        FlightNavData?     flight,
+        LogicalLinkSet     links,
+        DiveLayerData      diveLayer,
+        HybridQueryRequest request,
+        CancellationToken  cancel
+    )
+    {
+        if (!request.AllowDive ||
+            flight == null     ||
+            !diveLayer.HasDiveZones)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        if (!TryResolveDiveTransition(diveLayer, request.Destination, request.Start, out var entryPoint, out var exitPoint))
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        var underwaterStart = ResolveUnderwaterTransitionPoint(flight, exitPoint);
+        var underwaterPath = flightPlanner.Plan
+        (
+            flight,
+            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance),
+            cancel
+        );
+
+        if (!underwaterPath.Succeeded)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        NavigationPath surfacePath;
+
+        if (request.PreferFlight)
+        {
+            var approachTarget = entryPoint + new Vector3(0f, DIVE_ENTRY_CLEARANCE_Y, 0f);
+            var surfaceRequest = request with
+            {
+                Destination = approachTarget,
+                DestinationTolerance = 1.0f
+            };
+            surfacePath = ground != null ?
+                              TryPlanFlightWithTransitions(ground, flight, surfaceRequest, null, false, cancel) :
+                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+        }
+        else if (ground != null)
+        {
+            surfacePath = groundPlanner.Plan
+            (
+                ground,
+                links,
+                new(request.Start, entryPoint, 1.5f, request.Avoidance, request.ActiveConditionMask),
+                cancel
+            );
+        }
+        else
+            return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
+
+        if (!surfacePath.Succeeded)
+            return NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance);
+
+        var combinedSteps = new List<NavigationStep>(surfacePath.Steps.Count + underwaterPath.Steps.Count + 1);
+        combinedSteps.AddRange(surfacePath.Steps);
+        combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart, 0f));
+
+        foreach (var step in underwaterPath.Steps)
+            combinedSteps.Add(step with { Action = NavigationActionKind.DiveMove });
+
+        return new
+        (
+            underwaterPath.Status,
+            request.PreferFlight ?
+                NavigationMode.Flight :
+                NavigationMode.Ground,
+            request.Destination,
+            underwaterPath.FinalDestination,
+            request.DestinationTolerance,
+            combinedSteps
+        );
+    }
+
+    private NavigationPath PlanUnderwaterToSurface
+    (
+        GroundNavData?     ground,
+        FlightNavData?     flight,
+        LogicalLinkSet     links,
+        DiveLayerData      diveLayer,
+        HybridQueryRequest request,
+        CancellationToken  cancel
+    )
+    {
+        if (!request.AllowDive ||
+            flight == null     ||
+            !diveLayer.HasDiveZones)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        var primaryRef = request.PreferFlight ?
+                             request.Start :
+                             request.Destination;
+        var secondaryRef = request.PreferFlight ?
+                               request.Destination :
+                               request.Start;
+
+        if (!TryResolveDiveTransition(diveLayer, primaryRef, secondaryRef, out var entryPoint, out var exitPoint))
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        var underwaterExit = ResolveUnderwaterTransitionPoint(flight, exitPoint);
+        var underwaterPath = flightPlanner.Plan
+        (
+            flight,
+            new(request.Start, underwaterExit, 0.75f, request.Avoidance),
+            cancel
+        );
+
+        if (!underwaterPath.Succeeded)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        var            surfaceStart = entryPoint + new Vector3(0f, 0.5f, 0f);
+        NavigationPath surfacePath;
+
+        if (request.PreferFlight)
+        {
+            var surfaceRequest = request with { Start = surfaceStart };
+            surfacePath = ground != null ?
+                              TryPlanFlightWithTransitions(ground, flight, surfaceRequest, false, true, cancel) :
+                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+        }
+        else if (ground != null)
+        {
+            surfacePath = groundPlanner.Plan
+            (
+                ground,
+                links,
+                new(surfaceStart, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
+                cancel
+            );
+        }
+        else
+            return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
+
+        if (!surfacePath.Succeeded)
+            return NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance);
+
+        var combinedSteps = new List<NavigationStep>(underwaterPath.Steps.Count + surfacePath.Steps.Count + 1);
+
+        foreach (var step in underwaterPath.Steps)
+            combinedSteps.Add(step with { Action = NavigationActionKind.DiveMove });
+
+        combinedSteps.Add(new(NavigationActionKind.ExitDive, underwaterExit, surfaceStart, 0f));
+        combinedSteps.AddRange(surfacePath.Steps);
+
+        return new
+        (
+            surfacePath.Status,
+            request.PreferFlight ?
+                NavigationMode.Flight :
+                NavigationMode.Ground,
+            request.Destination,
+            surfacePath.FinalDestination,
+            request.DestinationTolerance,
+            combinedSteps
+        );
+    }
+
+    private static bool TryResolveDiveTransition
+    (
+        DiveLayerData diveLayer,
+        Vector3       primaryRef,
+        Vector3       secondaryRef,
+        out Vector3   entryPoint,
+        out Vector3   exitPoint
+    )
+    {
+        if (diveLayer.TryFindNearestTransition(primaryRef, DIVE_TRANSITION_SEARCH_RADIUS, out entryPoint, out exitPoint))
+            return true;
+
+        var midpoint = (primaryRef + secondaryRef) * 0.5f;
+        return diveLayer.TryFindNearestTransition(midpoint,     DIVE_TRANSITION_SEARCH_RADIUS, out entryPoint, out exitPoint) ||
+               diveLayer.TryFindNearestTransition(secondaryRef, DIVE_TRANSITION_SEARCH_RADIUS, out entryPoint, out exitPoint);
+    }
+
+    private Vector3 ResolveUnderwaterTransitionPoint
+    (
+        FlightNavData flight,
+        Vector3       exitPoint
+    )
+    {
+        var candidate = exitPoint - new Vector3(0f, DIVE_EXIT_APPROACH_OFFSET_Y, 0f);
+
+        if (!flight.Volume.IsSolidWorld(candidate))
+            return candidate;
+
+        return flightQuery.FindNearestOpenPoint(flight, candidate, OpenProbeHalfExtents) ?? candidate;
+    }
+
+    private static NavigationPath ConvertFlightStepsToDive
+    (
+        NavigationPath rawPath
+    )
+    {
+        var steps = new List<NavigationStep>(rawPath.Steps.Count);
+
+        foreach (var step in rawPath.Steps)
+            steps.Add(step with { Action = NavigationActionKind.DiveMove });
+
+        return new
+        (
+            rawPath.Status,
+            rawPath.RequestedMode,
+            rawPath.RequestedDestination,
+            rawPath.FinalDestination,
+            rawPath.DestinationTolerance,
+            steps
+        );
     }
 
     private NavigationPath TryPlanFlightWithTransitions
@@ -70,11 +331,14 @@ public sealed class HybridPlanner
         GroundNavData      ground,
         FlightNavData      flight,
         HybridQueryRequest request,
+        bool?              needTakeoffOverride,
+        bool               allowLand,
         CancellationToken  cancel
     )
     {
-        var needTakeoff = groundQuery.IsPointOnMesh(ground, request.Start,       2f);
-        var needLand    = groundQuery.IsPointOnMesh(ground, request.Destination, 2f);
+        var needTakeoff = needTakeoffOverride ?? groundQuery.IsPointOnMesh(ground, request.Start, 2f);
+        var needLand = allowLand &&
+                       groundQuery.IsPointOnMesh(ground, request.Destination, 2f);
 
         var airStart = request.Start;
         var airEnd   = request.Destination;

@@ -9,13 +9,14 @@ public static class CollisionMaterial
         ulong material
     )
     {
-        if (!MatchesFilter
-            (
-                material,
-                CollisionMaterialFlags.CharacterCollision |
-                CollisionMaterialFlags.WaterSurface,
-                CollisionMaterialFlags.CharacterCollision
-            ))
+        var mat             = (CollisionMaterialFlags)material;
+        var isWaterSurface  = (mat & CollisionMaterialFlags.WaterSurface)       != 0;
+        var isCharCollision = (mat & CollisionMaterialFlags.CharacterCollision) != 0;
+
+        if (isWaterSurface)
+            return PrimitiveFlags.WaterSurface | PrimitiveFlags.FlyThrough;
+
+        if (!isCharCollision)
             return PrimitiveFlags.Ignore;
 
         var flags = PrimitiveFlags.None;
@@ -32,7 +33,7 @@ public static class CollisionMaterial
             ))
             flags |= PrimitiveFlags.FlyThrough;
 
-        if (((CollisionMaterialFlags)material & CollisionMaterialFlags.Unlandable) != 0)
+        if ((mat & CollisionMaterialFlags.Unlandable) != 0)
             flags |= PrimitiveFlags.Unlandable;
 
         return flags;

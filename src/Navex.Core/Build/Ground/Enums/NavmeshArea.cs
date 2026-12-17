@@ -31,5 +31,8 @@ public enum NavmeshArea
     ClientPath = 6,
 
     /// <summary>普通移动捷径，作为可用但不应过度偏好的人工连接。</summary>
-    Shortcut = 7
+    Shortcut = 7,
+
+    /// <summary>可游泳水面区域。</summary>
+    Water = 8
 }

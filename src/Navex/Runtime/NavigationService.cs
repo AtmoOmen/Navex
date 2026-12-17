@@ -102,6 +102,12 @@ public sealed class NavigationService
             flightQuery.FindNearestOpenPoint(flight, point, halfExtents) :
             null;
 
+    public bool IsUnderWater
+    (
+        Vector3 position
+    ) =>
+        store.Current?.Ground?.DiveLayer.IsUnderwater(position) == true;
+
     public bool IsFlightReachable
     (
         Vector3 from,
@@ -128,8 +134,8 @@ public sealed class NavigationService
         if (store.Current is not { } navData)
             return FlagResolveStatus.NavDataNotReady;
 
-        var useFlight = preferFlight                      &&
-                        gameControl.IsFlightZoneAllowed() &&
+        var isRefUnderwater = navData.Ground?.DiveLayer.IsUnderwater(worldState.ReferencePosition) == true;
+        var useFlight = (isRefUnderwater || (preferFlight && gameControl.IsFlightZoneAllowed())) &&
                         navData.Flight != null;
 
         if (navData.Ground == null &&

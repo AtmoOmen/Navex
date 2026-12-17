@@ -8,6 +8,9 @@ public enum NavigationActionKind
     Takeoff,
     Fly,
     Land,
+    DiveMove,
+    EnterDive,
+    ExitDive,
     Teleport,
     ClientPath
 }

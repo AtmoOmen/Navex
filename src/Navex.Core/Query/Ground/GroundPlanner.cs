@@ -21,7 +21,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
     private static readonly DtQueryDefaultFilter GroundSnapFilter = new
     (
-        (int)NavmeshPolyFlags.Ground,
+        (int)(NavmeshPolyFlags.Ground | NavmeshPolyFlags.Water),
         (int)NavmeshPolyFlags.Unreachable,
         []
     );
@@ -545,6 +545,7 @@ public sealed class GroundPlanner : IGroundPlanner
         area switch
         {
             NavmeshArea.Ground              => 1.0f,
+            NavmeshArea.Water               => 3.5f,
             NavmeshArea.GeneratedDropDown   => 1.25f,
             NavmeshArea.GeneratedUpwardJump => 1.50f,
             NavmeshArea.Shortcut            => 1.15f,
@@ -557,6 +558,7 @@ public sealed class GroundPlanner : IGroundPlanner
     ) =>
         area switch
         {
+            NavmeshArea.Water               => 4.0f,
             NavmeshArea.GeneratedDropDown   => 2.0f,
             NavmeshArea.GeneratedUpwardJump => 12.0f,
             _                               => 0f

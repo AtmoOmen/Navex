@@ -26,7 +26,19 @@ public sealed unsafe class GameControlService
 
     private const int MOVEMENT_STATE_OFFSET = 0x410;
 
+    private const uint DIVE_UNLOCK_LINK_ID = 340;
+
     private delegate byte TryStartFlightDelegate();
+
+    private delegate byte TryStartDiveDelegate
+    (
+        nint playerController
+    );
+
+    private delegate byte TrySurfaceDelegate
+    (
+        nint playerController
+    );
 
     private delegate void CancelAutoControlDelegate
     (
@@ -45,6 +57,12 @@ public sealed unsafe class GameControlService
 
     [Signature("48 83 EC ?? E8 ?? ?? ?? ?? 85 C0 74 ?? 32 C0")]
     private readonly TryStartFlightDelegate tryStartFlight = null!;
+
+    [Signature("48 89 5C 24 ?? 57 48 81 EC ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 8B 1D ?? ?? ?? ?? 48 8D 54 24")]
+    private readonly TryStartDiveDelegate tryStartDive = null!;
+
+    [Signature("48 89 5C 24 ?? 48 89 7C 24 ?? 4C 89 74 24 ?? 55 48 8D AC 24")]
+    private readonly TrySurfaceDelegate trySurface = null!;
 
     [Signature("48 89 5C 24 ?? 57 48 83 EC ?? 48 8B D9 BF ?? ?? ?? ?? 0F B6 89")]
     private readonly CancelAutoControlDelegate cancelAutoControl = null!;
@@ -111,6 +129,34 @@ public sealed unsafe class GameControlService
     public bool TryStartFlight() =>
         tryStartFlight() != 0;
 
+    public bool IsDiveUnlocked()
+    {
+        var uiState = UIState.Instance();
+        return uiState != null               &&
+               uiState->PlayerState.IsLoaded &&
+               uiState->IsUnlockLinkUnlocked(DIVE_UNLOCK_LINK_ID);
+    }
+
+    public bool TryStartDive()
+    {
+        var control = Control.Instance();
+
+        if (control == null)
+            return false;
+
+        return tryStartDive((nint)control + PLAYER_CONTROLLER_OFFSET) != 0;
+    }
+
+    public bool TrySurface()
+    {
+        var control = Control.Instance();
+
+        if (control == null)
+            return false;
+
+        return trySurface((nint)control + PLAYER_CONTROLLER_OFFSET) != 0;
+    }
+
     public bool IsAutoControlActive()
     {
         var control = Control.Instance();
@@ -149,15 +195,24 @@ public sealed unsafe class GameControlService
                canPlayerMove(controlPtr + PLAYER_CONTROLLER_OFFSET) != 0;
     }
 
-    public byte GetMovementState()
+    public PlayerMovementState GetMovementState()
     {
         var localPlayer = Control.GetLocalPlayer();
 
         if (localPlayer == null)
-            return 0;
+            return PlayerMovementState.Ground;
 
-        return *(byte*)((nint)localPlayer + MOVE_CONTROLLER_OFFSET + MOVEMENT_STATE_OFFSET);
+        return (PlayerMovementState)(*(byte*)((nint)localPlayer + MOVE_CONTROLLER_OFFSET + MOVEMENT_STATE_OFFSET));
     }
+
+    public bool IsFlying() =>
+        GetMovementState() == PlayerMovementState.Flying;
+
+    public bool IsDiving() =>
+        GetMovementState() == PlayerMovementState.Diving;
+
+    public bool IsSwimming() =>
+        GetMovementState() == PlayerMovementState.Swimming;
 
     public int GetJumpState()
     {

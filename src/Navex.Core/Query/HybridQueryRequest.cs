@@ -9,5 +9,7 @@ public readonly record struct HybridQueryRequest
     bool                 PreferFlight,
     float                DestinationTolerance = 0f,
     AvoidanceConstraint? Avoidance            = null,
-    uint                 ActiveConditionMask  = 0
+    uint                 ActiveConditionMask  = 0,
+    bool                 AllowDive            = true,
+    bool                 StartInDive          = false
 );

@@ -66,6 +66,12 @@ public sealed class NavigationMoveExecutor
 
     private const float LAND_GROUND_WALK_MAX_DY = 2.5f;
 
+    private const float DIVE_TRANSITION_COOLDOWN_SECONDS = 0.5f;
+
+    private const float DIVE_ENTRY_TRIGGER_RADIUS_SQ = 2.0f * 2.0f;
+
+    private const float DIVE_EXIT_TRIGGER_RADIUS_SQ = 2.5f * 2.5f;
+
     private enum JumpExecutionPhase
     {
         None,
@@ -95,6 +101,8 @@ public sealed class NavigationMoveExecutor
     private long nextJumpAllowedTimestamp;
 
     private long nextTakeoffAllowedTimestamp;
+
+    private long nextDiveTransitionTimestamp;
 
     private int takeoffFailCount;
 
@@ -162,10 +170,13 @@ public sealed class NavigationMoveExecutor
         );
     }
 
-    private bool IsAirborne =>
+    private bool IsFlying =>
         condition[ConditionFlag.InFlight] ||
-        condition[ConditionFlag.Diving]   ||
-        gameControl.GetMovementState() is 1 or 2;
+        gameControl.IsFlying();
+
+    private bool IsDiving =>
+        condition[ConditionFlag.Diving] ||
+        gameControl.IsDiving();
 
     public void Dispose()
     {
@@ -193,7 +204,28 @@ public sealed class NavigationMoveExecutor
         float   tolerance = 0f
     )
     {
-        if (preferFlight &&
+        var start     = worldState.ReferencePosition;
+        var current   = dataStore.Current;
+        var diveLayer = current?.Ground?.DiveLayer;
+        var startUnderwater = IsDiving ||
+                              diveLayer?.IsUnderwater(start) == true;
+        var endUnderwater = diveLayer?.IsUnderwater(destination) == true;
+        var involvesDive = startUnderwater ||
+                           endUnderwater;
+        var allowDive = gameControl.IsDiveUnlocked();
+
+        if (involvesDive &&
+            !allowDive)
+        {
+            log.Warning("[NavigationMoveExecutor] 尚未解锁潜水，拒绝水下或跨水面寻路请求");
+            return false;
+        }
+
+        var pureUnderwater = startUnderwater &&
+                             endUnderwater;
+
+        if (preferFlight    &&
+            !pureUnderwater &&
             !gameControl.IsFlightZoneAllowed())
         {
             log.Warning($"[NavigationMoveExecutor] 当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
@@ -207,13 +239,11 @@ public sealed class NavigationMoveExecutor
         CancelPendingPlan();
         pendingCancelSource = new();
 
-        var start     = worldState.ReferencePosition;
-        var current   = dataStore.Current;
         var hasFlight = current?.Flight != null;
         var dist      = Vector3.Distance(start, destination);
         log.Debug
         (
-            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={dist:f1}, PreferFlight={preferFlight}, HasFlight={hasFlight}, Tol={resolvedTolerance:f2}"
+            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={dist:f1}, PreferFlight={preferFlight}, HasFlight={hasFlight}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
         );
 
         var request = new HybridQueryRequest
@@ -221,7 +251,11 @@ public sealed class NavigationMoveExecutor
             start,
             destination,
             preferFlight,
-            resolvedTolerance
+            resolvedTolerance,
+            null,
+            0,
+            allowDive,
+            IsDiving
         );
 
         pendingPlanTask = navigationService.PlanHybridAsync(request, pendingCancelSource.Token);
@@ -312,7 +346,7 @@ public sealed class NavigationMoveExecutor
         var step = activePath.Steps[activeStepIndex];
 
         if (step.Action == NavigationActionKind.Land &&
-            !IsAirborne                              &&
+            !IsFlying                                &&
             !CanWalkToLandTarget(step, currentPos))
         {
             TriggerRepath(currentPos, "降落阶段提前触地且偏离目标过远", false);
@@ -439,6 +473,9 @@ public sealed class NavigationMoveExecutor
             NavigationActionKind.Fly        => IsFlightStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.Takeoff    => IsTakeoffStepReached(step, currentPos, tolerance),
             NavigationActionKind.Land       => IsLandStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
+            NavigationActionKind.DiveMove   => IsDiveMoveStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
+            NavigationActionKind.EnterDive  => IsDiving,
+            NavigationActionKind.ExitDive   => !IsDiving,
             NavigationActionKind.Jump       => IsJumpStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos, tolerance),
             NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos, tolerance),
@@ -455,7 +492,7 @@ public sealed class NavigationMoveExecutor
         if (isFinalStep)
             return MathF.Max(MIN_FINAL_TOLERANCE, step.Tolerance);
 
-        var intermediateDefault = step.Action == NavigationActionKind.Fly ?
+        var intermediateDefault = step.Action is NavigationActionKind.Fly or NavigationActionKind.DiveMove ?
                                       INTERMEDIATE_FLIGHT_TOLERANCE :
                                       INTERMEDIATE_GROUND_TOLERANCE;
         return MathF.Max(intermediateDefault, step.Tolerance);
@@ -470,10 +507,38 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (!IsAirborne &&
+        if (!IsFlying &&
             !isFinalStep)
             return false;
 
+        return Is3DStepReached(step, currentPos, prevPos, tolerance, isFinalStep);
+    }
+
+    private bool IsDiveMoveStepReached
+    (
+        NavigationStep step,
+        Vector3        currentPos,
+        Vector3        prevPos,
+        float          tolerance,
+        bool           isFinalStep
+    )
+    {
+        if (!IsDiving &&
+            !isFinalStep)
+            return false;
+
+        return Is3DStepReached(step, currentPos, prevPos, tolerance, isFinalStep);
+    }
+
+    private static bool Is3DStepReached
+    (
+        NavigationStep step,
+        Vector3        currentPos,
+        Vector3        prevPos,
+        float          tolerance,
+        bool           isFinalStep
+    )
+    {
         var distSq = Vector3.DistanceSquared(currentPos, step.End);
 
         if (distSq <= tolerance * tolerance)
@@ -502,7 +567,7 @@ public sealed class NavigationMoveExecutor
         float          tolerance
     )
     {
-        if (!IsAirborne)
+        if (!IsFlying)
             return false;
 
         var radius = MathF.Max(1.0f, tolerance);
@@ -525,7 +590,7 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (!IsAirborne)
+        if (!IsFlying)
         {
             var landTol = MathF.Max(tolerance, 0.35f);
             return IsHorizontalReached(currentPos, prevPos, step.End, landTol, 1.5f);
@@ -560,7 +625,8 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (IsAirborne ||
+        if (IsFlying ||
+            IsDiving ||
             gameControl.IsJumping())
             return false;
 
@@ -665,10 +731,12 @@ public sealed class NavigationMoveExecutor
 
         return step.Action switch
         {
-            NavigationActionKind.Takeoff or NavigationActionKind.Fly when !IsAirborne => DriveTakeoff(step, currentPos),
-            NavigationActionKind.Jump                                                 => DriveJumpStep(step, currentPos),
-            NavigationActionKind.Teleport or NavigationActionKind.ClientPath          => DriveTransferStep(step, currentPos),
-            _                                                                         => DriveMovementStep(step, currentPos)
+            NavigationActionKind.Takeoff or NavigationActionKind.Fly when !IsFlying => DriveTakeoff(step, currentPos),
+            NavigationActionKind.EnterDive                                          => DriveEnterDive(step, currentPos),
+            NavigationActionKind.ExitDive                                           => DriveExitDive(step, currentPos),
+            NavigationActionKind.Jump                                               => DriveJumpStep(step, currentPos),
+            NavigationActionKind.Teleport or NavigationActionKind.ClientPath        => DriveTransferStep(step, currentPos),
+            _                                                                       => DriveMovementStep(step, currentPos)
         };
     }
 
@@ -678,9 +746,9 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
-        var verticalControl = step.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff ||
+        var verticalControl = step.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff or NavigationActionKind.DiveMove ||
                               (step.Action == NavigationActionKind.Land &&
-                               IsAirborne);
+                               IsFlying);
 
         var target = ResolveDriveTarget(step, currentPos);
 
@@ -693,13 +761,108 @@ public sealed class NavigationMoveExecutor
         return false;
     }
 
+    private bool DriveEnterDive
+    (
+        NavigationStep step,
+        Vector3        currentPos
+    )
+    {
+        if (IsDiving)
+        {
+            ResetHooks();
+            return false;
+        }
+
+        var entryPoint = step.Start;
+        var dx         = entryPoint.X - currentPos.X;
+        var dz         = entryPoint.Z - currentPos.Z;
+        var horizSq    = (dx * dx)    + (dz * dz);
+        var isFlying   = IsFlying;
+
+        if (horizSq > DIVE_ENTRY_TRIGGER_RADIUS_SQ ||
+            (isFlying && currentPos.Y > entryPoint.Y + 1.5f))
+        {
+            var approach = isFlying ?
+                               entryPoint with { Y = entryPoint.Y + 0.5f } :
+                               entryPoint;
+            movement.Enabled              = true;
+            movement.DesiredPosition      = approach;
+            movement.AllowVerticalControl = isFlying;
+            movement.Precision            = MIN_FINAL_TOLERANCE;
+            gameControl.ResetAFKTime();
+            return false;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+
+        if (now >= nextDiveTransitionTimestamp)
+        {
+            nextDiveTransitionTimestamp = now + (long)(DIVE_TRANSITION_COOLDOWN_SECONDS * Stopwatch.Frequency);
+            gameControl.TryStartDive();
+        }
+
+        if (isFlying)
+        {
+            movement.Enabled              = true;
+            movement.DesiredPosition      = entryPoint with { Y = entryPoint.Y - 1.5f };
+            movement.AllowVerticalControl = true;
+            movement.Precision            = MIN_FINAL_TOLERANCE;
+        }
+        else
+            ResetHooks();
+
+        gameControl.ResetAFKTime();
+        return false;
+    }
+
+    private bool DriveExitDive
+    (
+        NavigationStep step,
+        Vector3        currentPos
+    )
+    {
+        if (!IsDiving)
+        {
+            ResetHooks();
+            return false;
+        }
+
+        var exitAnchor = step.Start;
+        var dx         = exitAnchor.X - currentPos.X;
+        var dz         = exitAnchor.Z - currentPos.Z;
+        var horizSq    = (dx * dx)    + (dz * dz);
+
+        if (horizSq <= DIVE_EXIT_TRIGGER_RADIUS_SQ)
+        {
+            var now = Stopwatch.GetTimestamp();
+
+            if (now >= nextDiveTransitionTimestamp)
+            {
+                nextDiveTransitionTimestamp = now + (long)(DIVE_TRANSITION_COOLDOWN_SECONDS * Stopwatch.Frequency);
+                gameControl.TrySurface();
+            }
+        }
+
+        var climbTarget = horizSq > DIVE_EXIT_TRIGGER_RADIUS_SQ ?
+                              exitAnchor :
+                              step.End with { Y = step.End.Y + 2.0f };
+
+        movement.Enabled              = true;
+        movement.DesiredPosition      = climbTarget;
+        movement.AllowVerticalControl = true;
+        movement.Precision            = MIN_FINAL_TOLERANCE;
+        gameControl.ResetAFKTime();
+        return false;
+    }
+
     private bool DriveJumpStep
     (
         NavigationStep step,
         Vector3        currentPos
     )
     {
-        if (!IsAirborne &&
+        if (!IsFlying &&
+            !IsDiving &&
             gameControl.IsJumping())
         {
             jumpPhase       = JumpExecutionPhase.Airborne;
@@ -847,7 +1010,8 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
-        if (IsAirborne ||
+        if (IsFlying ||
+            IsDiving ||
             gameControl.IsJumping())
             return;
 
@@ -906,10 +1070,9 @@ public sealed class NavigationMoveExecutor
             return true;
         }
 
-        var now           = Stopwatch.GetTimestamp();
-        var movementState = gameControl.GetMovementState();
-        var isSwimming    = movementState == 3;
-        var isMidAirJump  = gameControl.IsMidAirJump();
+        var now          = Stopwatch.GetTimestamp();
+        var isSwimming   = gameControl.IsSwimming();
+        var isMidAirJump = gameControl.IsMidAirJump();
 
         if (!isSwimming &&
             !isMidAirJump)
@@ -1008,7 +1171,7 @@ public sealed class NavigationMoveExecutor
         var target = step.End;
 
         if (step.Action == NavigationActionKind.Land &&
-            IsAirborne)
+            IsFlying)
         {
             var dx = target.X - currentPos.X;
             var dz = target.Z - currentPos.Z;
@@ -1081,11 +1244,27 @@ public sealed class NavigationMoveExecutor
             pendingPlanTask != null)
             return;
 
-        var target = activePath.RequestedDestination;
-        var tol    = activePath.DestinationTolerance;
-        var fly    = activePath.RequestedMode == NavigationMode.Flight;
+        var target    = activePath.RequestedDestination;
+        var tol       = activePath.DestinationTolerance;
+        var fly       = activePath.RequestedMode == NavigationMode.Flight;
+        var diveLayer = dataStore.Current?.Ground?.DiveLayer;
+        var startUnderwater = IsDiving ||
+                              diveLayer?.IsUnderwater(currentPos) == true;
+        var endUnderwater = diveLayer?.IsUnderwater(target) == true;
+        var pureUnderwater = startUnderwater &&
+                             endUnderwater;
+        var allowDive = gameControl.IsDiveUnlocked();
 
-        if (fly &&
+        if ((startUnderwater || endUnderwater) &&
+            !allowDive)
+        {
+            log.Warning($"[NavigationMoveExecutor] {reason}，且尚未解锁潜水，停止导航");
+            Stop();
+            return;
+        }
+
+        if (fly             &&
+            !pureUnderwater &&
             !gameControl.IsFlightZoneAllowed())
         {
             log.Warning($"[NavigationMoveExecutor] {reason}，且当前区域不允许飞行，停止导航");
@@ -1107,7 +1286,10 @@ public sealed class NavigationMoveExecutor
             target,
             fly,
             tol,
-            avoidance
+            avoidance,
+            0,
+            allowDive,
+            IsDiving
         );
 
         pendingCancelSource = new();

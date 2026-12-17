@@ -22,6 +22,14 @@ public sealed class MeshInstance
     public PrimitiveFlags ForceSetPrimFlags   = forceSetPrimFlags;
     public PrimitiveFlags ForceClearPrimFlags = forceClearPrimFlags;
 
+    public ulong GetEffectiveMaterial
+    (
+        Primitive primitive
+    ) =>
+        MaterialMask != 0 ?
+            (primitive.Material & ~MaterialMask) | (Material & MaterialMask) :
+            primitive.Material;
+
     public PrimitiveFlags GetPrimitiveFlags
     (
         Primitive primitive
@@ -32,7 +40,7 @@ public sealed class MeshInstance
         if (MaterialMask != 0)
         {
             var originalFlags     = CollisionMaterial.GetFlags(primitive.Material);
-            var effectiveMaterial = (primitive.Material & ~MaterialMask) | (Material & MaterialMask);
+            var effectiveMaterial = GetEffectiveMaterial(primitive);
             flags = (flags & ~originalFlags) | CollisionMaterial.GetFlags(effectiveMaterial);
         }
 

@@ -10,5 +10,6 @@ public enum PrimitiveFlags
     ForceWalkable   = 1 << 3,
     Fishable        = 1 << 4,
     VolumeOnly      = 1 << 5,
-    Ignore          = 1 << 6
+    Ignore          = 1 << 6,
+    WaterSurface    = 1 << 7
 }

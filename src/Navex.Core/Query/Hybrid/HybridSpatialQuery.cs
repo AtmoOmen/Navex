@@ -35,9 +35,11 @@ public sealed class HybridSpatialQuery
 
     private const float FLIGHT_FALLBACK_HALF_EXTENT_Y = 40f;
 
-    private static readonly DtQueryDefaultFilter GroundOnlyFilter = new
+    private const float CROSS_MEDIUM_PENALTY = 60f;
+
+    private static readonly DtQueryDefaultFilter GroundAndWaterFilter = new
     (
-        (int)NavmeshPolyFlags.Ground,
+        (int)(NavmeshPolyFlags.Ground | NavmeshPolyFlags.Water),
         (int)NavmeshPolyFlags.Unreachable,
         []
     );
@@ -61,8 +63,9 @@ public sealed class HybridSpatialQuery
             !float.IsFinite(request.PositionXZ.Y))
             return null;
 
-        var flight = data.Flight;
-        var useFlightContext = request.PreferFlight &&
+        var flight        = data.Flight;
+        var refUnderwater = data.Ground?.DiveLayer.IsUnderwater(request.ReferencePosition) == true;
+        var useFlightContext = (request.PreferFlight || refUnderwater) &&
                                flight != null;
 
         if (data.Ground is { } ground)
@@ -109,6 +112,7 @@ public sealed class HybridSpatialQuery
             (
                 query,
                 connectivity,
+                ground.DiveLayer,
                 reachableComponents,
                 flight,
                 useFlightContext,
@@ -144,6 +148,7 @@ public sealed class HybridSpatialQuery
     (
         DtNavMeshQuery          query,
         GroundConnectivityIndex connectivity,
+        DiveLayerData           diveLayer,
         HashSet<int>?           reachableComponents,
         FlightNavData?          flight,
         bool                    useFlightContext,
@@ -161,7 +166,7 @@ public sealed class HybridSpatialQuery
         (
             new(request.PositionXZ.X, CENTER_Y, request.PositionXZ.Y),
             new(halfExtentXZ, HALF_Y, halfExtentXZ),
-            GroundOnlyFilter,
+            GroundAndWaterFilter,
             polyBuffer,
             out var polyCount,
             polyBuffer.Length
@@ -171,8 +176,9 @@ public sealed class HybridSpatialQuery
             polyCount == 0)
             return null;
 
-        var probeY = Math.Clamp(request.ReferencePosition.Y, WorldBounds.MIN, WorldBounds.MAX);
-        var probe  = new RcVec3f(request.PositionXZ.X, probeY, request.PositionXZ.Y);
+        var probeY        = Math.Clamp(request.ReferencePosition.Y, WorldBounds.MIN, WorldBounds.MAX);
+        var probe         = new RcVec3f(request.PositionXZ.X, probeY, request.PositionXZ.Y);
+        var refUnderwater = diveLayer.IsUnderwater(request.ReferencePosition);
 
         GroundCandidate? best = null;
 
@@ -240,6 +246,10 @@ public sealed class HybridSpatialQuery
                 hasPlayerFlightNode,
                 isFlightConnected
             );
+
+            if (diveLayer.HasDiveZones &&
+                diveLayer.IsUnderwater(candidate) != refUnderwater)
+                score += CROSS_MEDIUM_PENALTY;
 
             if (best == null           ||
                 tier > best.Value.Tier ||
@@ -380,7 +390,7 @@ public sealed class HybridSpatialQuery
         (
             recastPt,
             new(2f, 5f, 2f),
-            GroundOnlyFilter,
+            GroundAndWaterFilter,
             out polyRef,
             out _,
             out _
@@ -394,7 +404,7 @@ public sealed class HybridSpatialQuery
         (
             recastPt,
             new(5f, 24f, 5f),
-            GroundOnlyFilter,
+            GroundAndWaterFilter,
             out polyRef,
             out _,
             out _

@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DotRecast.Detour;
 using Navex.Core.Data;
+using Navex.Core.Data.Ground;
 using ZstdSharp;
 
 namespace Navex.Core.Codec;
@@ -13,7 +14,7 @@ public sealed class GroundNavCodec : IGroundNavCodec
 {
     public const uint MAGIC = 0x4758564Eu;
 
-    public const int FORMAT_VERSION = 2;
+    public const int FORMAT_VERSION = 3;
 
     private const int ZSTD_COMPRESSION_LEVEL = 2;
 
@@ -137,6 +138,8 @@ public sealed class GroundNavCodec : IGroundNavCodec
 
         foreach (var tile in compressedTiles)
             writer.BaseStream.Write(tile.Data, 0, tile.CompressedBytes);
+
+        WriteDiveLayer(writer, data.DiveLayer);
     }
 
     public NavCodecReadResult<GroundNavData>? TryRead
@@ -269,10 +272,99 @@ public sealed class GroundNavCodec : IGroundNavCodec
             }
         }
 
-        var metadata = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
-        var ground   = new GroundNavData(metadata, mesh, dropDownCount, upwardJumpCount);
-        var duration = Stopwatch.GetElapsedTime(startTimestamp);
+        var diveLayer = ReadDiveLayer(reader);
+        var metadata  = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
+        var ground    = new GroundNavData(metadata, mesh, dropDownCount, upwardJumpCount, diveLayer);
+        var duration  = Stopwatch.GetElapsedTime(startTimestamp);
         return new(ground, compressedTotal, rawTotal, duration);
+    }
+
+    private static void WriteDiveLayer
+    (
+        BinaryWriter  writer,
+        DiveLayerData diveLayer
+    )
+    {
+        if (!diveLayer.HasDiveZones)
+        {
+            writer.Write((byte)0);
+            return;
+        }
+
+        writer.Write((byte)1);
+        writer.Write(diveLayer.OriginX);
+        writer.Write(diveLayer.OriginZ);
+        writer.Write(diveLayer.CellSize);
+        writer.Write(diveLayer.CountX);
+        writer.Write(diveLayer.CountZ);
+
+        var cellCount = diveLayer.CountX * diveLayer.CountZ;
+        var rawSize   = cellCount        * 2 * sizeof(float);
+        var rawBuffer = ArrayPool<byte>.Shared.Rent(rawSize);
+
+        try
+        {
+            var offset = 0;
+            WriteStructSpan(rawBuffer.AsSpan(0, rawSize), ref offset, diveLayer.EntryHeights.AsSpan(0, cellCount));
+            WriteStructSpan(rawBuffer.AsSpan(0, rawSize), ref offset, diveLayer.ExitHeights.AsSpan(0, cellCount));
+
+            using var compressor = new Compressor(ZSTD_COMPRESSION_LEVEL);
+            var       compressed = CompressChunk(compressor, rawBuffer.AsSpan(0, rawSize));
+            writer.Write(compressed.Length);
+            writer.Write(rawSize);
+            writer.BaseStream.Write(compressed, 0, compressed.Length);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rawBuffer);
+        }
+    }
+
+    private static DiveLayerData ReadDiveLayer
+    (
+        BinaryReader reader
+    )
+    {
+        var hasDive = reader.ReadByte();
+
+        if (hasDive == 0)
+            return DiveLayerData.Empty;
+
+        var originX         = reader.ReadSingle();
+        var originZ         = reader.ReadSingle();
+        var cellSize        = reader.ReadSingle();
+        var countX          = reader.ReadInt32();
+        var countZ          = reader.ReadInt32();
+        var compressedBytes = reader.ReadInt32();
+        var rawBytes        = reader.ReadInt32();
+
+        if (countX          <= 0 ||
+            countZ          <= 0 ||
+            compressedBytes <= 0 ||
+            rawBytes        != countX * countZ * 2 * sizeof(float))
+            return DiveLayerData.Empty;
+
+        var compressedPool = ArrayPool<byte>.Shared.Rent(compressedBytes);
+        var rawPool        = ArrayPool<byte>.Shared.Rent(rawBytes);
+
+        try
+        {
+            reader.BaseStream.ReadExactly(compressedPool.AsSpan(0, compressedBytes));
+
+            using var decompressor = new Decompressor();
+            DecompressChunk(decompressor, compressedPool.AsSpan(0, compressedBytes), rawPool.AsSpan(0, rawBytes));
+
+            var cellCount    = countX * countZ;
+            var offset       = 0;
+            var entryHeights = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
+            var exitHeights  = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
+            return new(originX, originZ, cellSize, countX, countZ, entryHeights, exitHeights);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rawPool);
+            ArrayPool<byte>.Shared.Return(compressedPool);
+        }
     }
 
     private static int MeasureMeshTileBytes
