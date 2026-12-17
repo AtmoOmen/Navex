@@ -11,6 +11,6 @@ public sealed record FlightBuildOptions
         string.Create
         (
             CultureInfo.InvariantCulture,
-            $"v=4;r={WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS:F2};gc={WorldCharacterPhysics.FLIGHT_GROUND_CLEARANCE:F2};hc={WorldCharacterPhysics.FLIGHT_HEAD_CLEARANCE:F2};"
+            $"v=5;r={WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS:F2};gc={WorldCharacterPhysics.FLIGHT_GROUND_CLEARANCE:F2};hc={WorldCharacterPhysics.FLIGHT_HEAD_CLEARANCE:F2};"
         );
 }

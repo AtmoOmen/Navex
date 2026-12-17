@@ -302,10 +302,22 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         if (!graph.TryFindNode(volume, start, out var startNode) ||
-            !graph.TryFindNode(volume, end,   out var endNode)   ||
-            !graph.AreConnected(startNode, endNode))
+            !graph.TryFindNode(volume, end,   out var endNode))
         {
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+        }
+
+        if (!graph.AreConnected(startNode, endNode))
+        {
+            if (!TryReconcileDisconnectedEndpoints(volume, graph, request.Start, request.Destination, ref start, ref startNode, ref end, ref endNode))
+            {
+                return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+            }
+
+            if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance))
+            {
+                return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
+            }
         }
 
         var anchors = FindHighLevelAnchors(volume, graph, start, end, startNode, endNode, request.Avoidance, cancel);
@@ -683,17 +695,67 @@ public sealed class FlightPlanner : IFlightPlanner
 
         var center = graph.Nodes[nodeIndex].Center;
 
-        if (!volume.IsSolidWorld(center))
+        if (graph.TryFindNode(volume, center, out var centerNode) &&
+            centerNode == nodeIndex)
         {
             return center;
         }
 
-        if (!volume.IsSolidWorld(fallbackPortalPoint))
+        var componentId = graph.Nodes[nodeIndex].ComponentId;
+
+        if (graph.TryFindNode(volume, fallbackPortalPoint, out var portalNode) &&
+            graph.Nodes[portalNode].ComponentId == componentId)
         {
             return fallbackPortalPoint;
         }
 
-        return FlightSpatialQuery.FindNearestOpenPoint(volume, fallbackPortalPoint, PortalSnapHalfExtents) ?? fallbackPortalPoint;
+        return FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, fallbackPortalPoint, PortalSnapHalfExtents, componentId) ??
+               fallbackPortalPoint;
+    }
+
+    private static bool TryReconcileDisconnectedEndpoints
+    (
+        FlightVolume volume,
+        FlightGraph  graph,
+        Vector3      requestedStart,
+        Vector3      requestedEnd,
+        ref Vector3  start,
+        ref int      startNode,
+        ref Vector3  end,
+        ref int      endNode
+    )
+    {
+        var endComponent   = graph.Nodes[endNode].ComponentId;
+        var startComponent = graph.Nodes[startNode].ComponentId;
+        var altStart       = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedStart, SnapHalfExtents, endComponent);
+        var altEnd         = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedEnd,   SnapHalfExtents, startComponent);
+
+        var altStartNode = FlightGraph.NO_NODE;
+        var altEndNode   = FlightGraph.NO_NODE;
+        var hasAltStart = altStart is { } s                              &&
+                          graph.TryFindNode(volume, s, out altStartNode) &&
+                          graph.AreConnected(altStartNode, endNode);
+        var hasAltEnd = altEnd is { } e                              &&
+                        graph.TryFindNode(volume, e, out altEndNode) &&
+                        graph.AreConnected(startNode, altEndNode);
+
+        if (hasAltStart &&
+            (!hasAltEnd ||
+             Vector3.DistanceSquared(requestedStart, altStart!.Value) <= Vector3.DistanceSquared(requestedEnd, altEnd!.Value)))
+        {
+            start     = altStart!.Value;
+            startNode = altStartNode;
+            return true;
+        }
+
+        if (!hasAltEnd)
+        {
+            return false;
+        }
+
+        end     = altEnd!.Value;
+        endNode = altEndNode;
+        return true;
     }
 
     private static bool TryFindLocalVoxelPath

@@ -403,9 +403,16 @@ internal static class FlightGraphBuilder
 
         for (var i = 0; i < localNodeCount; ++i)
         {
-            nodeCenters[i] = centerCounts[i] > 0 ?
-                                 centerSums[i] / centerCounts[i] :
-                                 volume.L0ToWorldCenter(l0X, l0Y, l0Z);
+            var candidate = centerCounts[i] > 0 ?
+                                centerSums[i] / centerCounts[i] :
+                                volume.L0ToWorldCenter(l0X, l0Y, l0Z);
+
+            if (!IsPointInLocalNode(volume, l0X, l0Y, l0Z, candidate, i, l1EmptyCompId, brickSubIds, rootToLocalNode))
+            {
+                candidate = FindClosestPointInLocalNode(volume, l0X, l0Y, l0Z, candidate, i, l1EmptyCompId, brickSubIds, rootToLocalNode);
+            }
+
+            nodeCenters[i] = candidate;
         }
 
         if (localNodeCount == 1)
@@ -486,6 +493,158 @@ internal static class FlightGraphBuilder
         }
 
         return new(l0Index, nodeCenters, l1LocalLookup, l2SplitRanges, l2SplitSeeds);
+    }
+
+    private static bool IsPointInLocalNode
+    (
+        FlightVolume volume,
+        int          l0X,
+        int          l0Y,
+        int          l0Z,
+        Vector3      point,
+        int          targetLocalNode,
+        int[]        l1EmptyCompId,
+        int[]?[]     brickSubIds,
+        int[]        rootToLocalNode
+    )
+    {
+        if (!volume.TryWorldToVoxel(point, out var vx, out var vy, out var vz))
+        {
+            return false;
+        }
+
+        if (vx >> FlightVolume.REGION_VOXEL_SHIFT != l0X ||
+            vy >> FlightVolume.REGION_VOXEL_SHIFT != l0Y ||
+            vz >> FlightVolume.REGION_VOXEL_SHIFT != l0Z)
+        {
+            return false;
+        }
+
+        var l1Idx = FlightVolume.GetLocalIndex
+        (
+            (vx >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK,
+            (vy >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK,
+            (vz >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK
+        );
+
+        if (l1EmptyCompId[l1Idx] >= 0)
+        {
+            return rootToLocalNode[l1EmptyCompId[l1Idx]] == targetLocalNode;
+        }
+
+        if (brickSubIds[l1Idx] is not { } subIds)
+        {
+            return false;
+        }
+
+        var l2Idx = FlightVolume.GetLocalIndex
+        (
+            vx & FlightVolume.BLOCK_MASK,
+            vy & FlightVolume.BLOCK_MASK,
+            vz & FlightVolume.BLOCK_MASK
+        );
+        var subId = subIds[l2Idx];
+        return subId                  >= 0 &&
+               rootToLocalNode[subId] == targetLocalNode;
+    }
+
+    private static Vector3 FindClosestPointInLocalNode
+    (
+        FlightVolume volume,
+        int          l0X,
+        int          l0Y,
+        int          l0Z,
+        Vector3      referencePoint,
+        int          targetLocalNode,
+        int[]        l1EmptyCompId,
+        int[]?[]     brickSubIds,
+        int[]        rootToLocalNode
+    )
+    {
+        var found      = false;
+        var bestDistSq = float.MaxValue;
+        var bestPoint  = referencePoint;
+
+        for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        {
+            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            {
+                for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
+                {
+                    var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+
+                    if (l1EmptyCompId[idx]                  < 0 ||
+                        rootToLocalNode[l1EmptyCompId[idx]] != targetLocalNode)
+                    {
+                        continue;
+                    }
+
+                    var candidate = volume.L1ToWorldCenter(l0X, l0Y, l0Z, l1X, l1Y, l1Z);
+                    var distSq    = Vector3.DistanceSquared(referencePoint, candidate);
+
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        bestPoint  = candidate;
+                        found      = true;
+                    }
+                }
+            }
+        }
+
+        if (found)
+        {
+            return bestPoint;
+        }
+
+        var baseVx = l0X * FlightVolume.REGION_VOXEL_DIM;
+        var baseVy = l0Y * FlightVolume.REGION_VOXEL_DIM;
+        var baseVz = l0Z * FlightVolume.REGION_VOXEL_DIM;
+
+        for (var l1Y = 0; l1Y < FlightVolume.BLOCK_DIM; ++l1Y)
+        {
+            for (var l1Z = 0; l1Z < FlightVolume.BLOCK_DIM; ++l1Z)
+            {
+                for (var l1X = 0; l1X < FlightVolume.BLOCK_DIM; ++l1X)
+                {
+                    var idx = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
+
+                    if (brickSubIds[idx] is not { } subIds)
+                    {
+                        continue;
+                    }
+
+                    var blockVx = baseVx + (l1X * FlightVolume.BLOCK_DIM);
+                    var blockVy = baseVy + (l1Y * FlightVolume.BLOCK_DIM);
+                    var blockVz = baseVz + (l1Z * FlightVolume.BLOCK_DIM);
+
+                    for (var k = 0; k < subIds.Length; ++k)
+                    {
+                        var subId = subIds[k];
+
+                        if (subId                  < 0 ||
+                            rootToLocalNode[subId] != targetLocalNode)
+                        {
+                            continue;
+                        }
+
+                        var lx        = k                               & FlightVolume.BLOCK_MASK;
+                        var lz        = (k >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
+                        var ly        = k >> (FlightVolume.BLOCK_SHIFT * 2);
+                        var candidate = volume.VoxelToWorldCenter(blockVx + lx, blockVy + ly, blockVz + lz);
+                        var distSq    = Vector3.DistanceSquared(referencePoint, candidate);
+
+                        if (distSq < bestDistSq)
+                        {
+                            bestDistSq = distSq;
+                            bestPoint  = candidate;
+                        }
+                    }
+                }
+            }
+        }
+
+        return bestPoint;
     }
 
     private static void UnionL1PairX

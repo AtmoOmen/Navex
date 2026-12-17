@@ -85,9 +85,7 @@ public sealed class HybridPlanner
 
         if (needTakeoff)
         {
-            var lifted = request.Start + new Vector3(0f, TAKEOFF_CLEARANCE_Y, 0f);
-
-            if (flightQuery.FindNearestOpenPoint(flight, lifted, OpenProbeHalfExtents) is { } openTakeoff)
+            if (FindCeilingAwareAirPoint(flight, request.Start, TAKEOFF_CLEARANCE_Y) is { } openTakeoff)
             {
                 airStart = openTakeoff;
             }
@@ -99,9 +97,7 @@ public sealed class HybridPlanner
 
         if (needLand)
         {
-            var approach = request.Destination + new Vector3(0f, LAND_APPROACH_Y, 0f);
-
-            if (flightQuery.FindNearestOpenPoint(flight, approach, OpenProbeHalfExtents) is { } openApproach)
+            if (FindCeilingAwareAirPoint(flight, request.Destination, LAND_APPROACH_Y) is { } openApproach)
             {
                 airEnd = openApproach;
             }
@@ -155,6 +151,42 @@ public sealed class HybridPlanner
             request.DestinationTolerance,
             combinedSteps
         );
+    }
+
+    private Vector3? FindCeilingAwareAirPoint
+    (
+        FlightNavData flight,
+        Vector3       groundPoint,
+        float         desiredClearanceY
+    )
+    {
+        var volume    = flight.Volume;
+        var stepY     = volume.LeafCellHeight;
+        var foundOpen = false;
+        var bestPoint = Vector3.Zero;
+
+        for (var dy = stepY; dy <= desiredClearanceY + 1e-3f; dy += stepY)
+        {
+            var candidate = groundPoint + new Vector3(0f, MathF.Min(dy, desiredClearanceY), 0f);
+
+            if (!volume.IsSolidWorld(candidate))
+            {
+                bestPoint = candidate;
+                foundOpen = true;
+            }
+            else if (foundOpen)
+            {
+                break;
+            }
+        }
+
+        if (foundOpen)
+        {
+            return bestPoint;
+        }
+
+        var fallbackProbe = groundPoint + new Vector3(0f, MathF.Min(1.5f, desiredClearanceY), 0f);
+        return flightQuery.FindNearestOpenPoint(flight, fallbackProbe, OpenProbeHalfExtents);
     }
 
     private static GroundQueryRequest ToGroundRequest

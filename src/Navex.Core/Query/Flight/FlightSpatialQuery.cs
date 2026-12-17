@@ -48,10 +48,30 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         FlightVolume volume,
         Vector3      point,
         Vector3      halfExtents
+    ) =>
+        FindNearestOpenPointCore(volume, null, point, halfExtents, -1);
+
+    internal static Vector3? FindNearestOpenPointInComponent
+    (
+        FlightVolume volume,
+        FlightGraph  graph,
+        Vector3      point,
+        Vector3      halfExtents,
+        int          requiredComponentId
+    ) =>
+        FindNearestOpenPointCore(volume, graph, point, halfExtents, requiredComponentId);
+
+    private static Vector3? FindNearestOpenPointCore
+    (
+        FlightVolume volume,
+        FlightGraph? graph,
+        Vector3      point,
+        Vector3      halfExtents,
+        int          requiredComponentId
     )
     {
         if (volume.TryWorldToVoxel(point, out var cx, out var cy, out var cz) &&
-            !volume.IsSolidVoxel(cx, cy, cz))
+            IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
         {
             return point;
         }
@@ -63,7 +83,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         cy = Math.Clamp((int)MathF.Floor((clampedY - volume.BoundsMin.Y) * volume.InvLeafCellHeight), 0, volume.TotalVoxelsY - 1);
         cz = Math.Clamp((int)MathF.Floor((clampedZ - volume.BoundsMin.Z) * volume.InvLeafCellSize),   0, volume.TotalVoxelsZ - 1);
 
-        if (!volume.IsSolidVoxel(cx, cy, cz))
+        if (IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
         {
             return volume.VoxelToWorldCenter(cx, cy, cz);
         }
@@ -99,7 +119,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                     {
                         for (var x = minX; x <= maxX; ++x)
                         {
-                            if (volume.IsSolidVoxel(x, y, z))
+                            if (!IsMatchingOpenVoxel(volume, graph, x, y, z, requiredComponentId))
                             {
                                 continue;
                             }
@@ -120,7 +140,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                         var leftX = cx - r;
 
                         if (leftX >= minX &&
-                            !volume.IsSolidVoxel(leftX, y, z))
+                            IsMatchingOpenVoxel(volume, graph, leftX, y, z, requiredComponentId))
                         {
                             var candidate = volume.VoxelToWorldCenter(leftX, y, z);
                             var distSq    = Vector3.DistanceSquared(point, candidate);
@@ -136,7 +156,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                         var rightX = cx + r;
 
                         if (rightX <= maxX &&
-                            !volume.IsSolidVoxel(rightX, y, z))
+                            IsMatchingOpenVoxel(volume, graph, rightX, y, z, requiredComponentId))
                         {
                             var candidate = volume.VoxelToWorldCenter(rightX, y, z);
                             var distSq    = Vector3.DistanceSquared(point, candidate);
@@ -159,6 +179,31 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         }
 
         return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsMatchingOpenVoxel
+    (
+        FlightVolume volume,
+        FlightGraph? graph,
+        int          vx,
+        int          vy,
+        int          vz,
+        int          requiredComponentId
+    )
+    {
+        if (volume.IsSolidVoxel(vx, vy, vz))
+        {
+            return false;
+        }
+
+        if (graph == null)
+        {
+            return true;
+        }
+
+        return graph.TryFindNodeAtVoxel(volume, vx, vy, vz, out var nodeIndex) &&
+               graph.Nodes[nodeIndex].ComponentId == requiredComponentId;
     }
 
     internal static bool HasLineOfSight
