@@ -1,8 +1,8 @@
 {
   "Author": "AtmoOmen",
   "Name": "Navex",
-  "Punchline": "提供自动导航寻路能力。",
-  "Description": "提供自动寻路功能的导航引擎，可被其他插件调用。",
+  "Punchline": "自动导航寻路引擎",
+  "Description": "强大、高性能、低占用且设计现代化的自动导航寻路插件，也可被其他插件调用。",
   "InternalName": "Navex",
   "ApplicableVersion": "any",
   "IconUrl": "https://raw.githubusercontent.com/AtmoOmen/Navex/main/Resources/icon.png"
