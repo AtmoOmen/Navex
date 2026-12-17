@@ -29,10 +29,10 @@ jobs:
       - name: Download Dalamud runtime
         shell: pwsh
         run: |
-          $releases = "https://api.github.com/repos/Dalamud-DailyRoutines/Dalamud/releases/latest"
-          $asset = (Invoke-RestMethod $releases).assets | Where-Object { $_.name -eq "latest.7z" }
-          Write-Host "Downloading $($asset.browser_download_url)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\dalamud.7z"
+          $version = (Invoke-RestMethod "https://dalamud-dis.atmoomen.top/RELEASE").ToString().Trim()
+          $url = "https://dalamud-dis.atmoomen.top/$version/latest.7z"
+          Write-Host "Downloading $url"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\dalamud.7z"
 
       - name: Extract Dalamud runtime
         shell: pwsh
