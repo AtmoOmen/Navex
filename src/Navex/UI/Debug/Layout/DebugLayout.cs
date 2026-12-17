@@ -39,6 +39,7 @@ public unsafe partial class DebugLayout : IDisposable
     private          bool                            _groupByInstanceType = true;
     private          bool                            _groupByMaterial;
     private          string                          _filterById = "";
+    private          bool                            _inspectActive;
 
     public DebugLayout
     (
@@ -52,12 +53,19 @@ public unsafe partial class DebugLayout : IDisposable
         _dataManager = dataManager;
     }
 
-    public void Dispose()
-    {
-    }
+    public void Dispose() =>
+        GC.SuppressFinalize(this);
 
     public void Draw()
     {
+        ImGui.Checkbox("启用 Layout 实时检视（可能产生每帧解析开销）", ref _inspectActive);
+
+        if (!_inspectActive)
+        {
+            ImGui.TextDisabled("勾选上方开关后将加载并对比当前区域的 LayoutWorld 与 .lvb 文件结构。");
+            return;
+        }
+
         DrawWorld(LayoutWorld.Instance());
         var terrID = _dd.WorldState.CurrentTerritoryID;
         var terr   = _dd.WorldState.GetLuminaRow<TerritoryType>(terrID);
@@ -109,10 +117,9 @@ public unsafe partial class DebugLayout : IDisposable
         if (!flags.HasFlag(InstanceFlags.InGame))
             return 0xFF00FFFF;
 
-        if (!flags.HasFlag(InstanceFlags.HasCollider))
-            return 0xFF00FF00;
-
-        return 0xFFFFFFFF;
+        return !flags.HasFlag(InstanceFlags.HasCollider) ?
+                   0xFF00FF00 :
+                   0xFFFFFFFF;
     }
 
     public static bool DrawInstance
@@ -276,12 +283,12 @@ public unsafe partial class DebugLayout : IDisposable
         {
             case InstanceType.BgPart:
                 var instBgPart = (BgPartsLayoutInstance*)inst;
-                return ((instBgPart->CollisionMaterialIdHigh      << 32) | instBgPart->CollisionMaterialIdLow,
-                           (instBgPart->CollisionMaterialMaskHigh << 32) | instBgPart->CollisionMaterialMaskLow);
+                return (((ulong)instBgPart->CollisionMaterialIdHigh      << 32) | instBgPart->CollisionMaterialIdLow,
+                           ((ulong)instBgPart->CollisionMaterialMaskHigh << 32) | instBgPart->CollisionMaterialMaskLow);
             case InstanceType.CollisionBox:
                 var instCollGeneric = (CollisionBoxLayoutInstance*)inst;
-                return ((instCollGeneric->MaterialIdHigh      << 32) | instCollGeneric->MaterialIdLow,
-                           (instCollGeneric->MaterialMaskHigh << 32) | instCollGeneric->MaterialMaskLow);
+                return (((ulong)instCollGeneric->MaterialIdHigh      << 32) | instCollGeneric->MaterialIdLow,
+                           ((ulong)instCollGeneric->MaterialMaskHigh << 32) | instCollGeneric->MaterialMaskLow);
             case InstanceType.SharedGroup:
                 ulong mat  = 0;
                 ulong mask = 0;
@@ -321,13 +328,12 @@ public unsafe partial class DebugLayout : IDisposable
         //DrawLayout("u28", w->UnkLayout28);
         //DrawLayout("u30", w->UnkLayout30);
 
-        using (var n = _tree.Node($"已加载布局：{w->LoadedLayouts.Count}###loaded", w->LoadedLayouts.Count == 0))
+        using var n = _tree.Node($"已加载布局：{w->LoadedLayouts.Count}###loaded", w->LoadedLayouts.Count == 0);
+
+        if (n.Opened)
         {
-            if (n.Opened)
-            {
-                foreach (var (k, v) in w->LoadedLayouts)
-                    DrawLayout($"领地 {(int)k} (lvb crc={k >> 32:X})", v);
-            }
+            foreach (var (k, v) in w->LoadedLayouts)
+                DrawLayout($"领地 {(int)k} (lvb crc={k >> 32:X})", v);
         }
 
         //using (var n = _tree.Node($"u90 layouts: {w->UnkLayouts90.Count}###u90", w->UnkLayouts90.Count == 0))
@@ -452,7 +458,7 @@ public unsafe partial class DebugLayout : IDisposable
         LayerManager*  layer
     )
     {
-        var unks = ""; // $", u1F={layer->u1F}, u20={layer->u20:X4}";
+        const string unks = ""; // $", u1F={layer->u1F}, u20={layer->u20:X4}";
         using var nl = _tree.Node
         (
             $"[{tag}] LG{layer->LayerGroupId}, festival={layer->FestivalId}/{layer->FestivalSubId}, flags={layer->Flags:X}{unks}, {layer->Instances.Count} instances == {(nint)layer:X}",
@@ -505,13 +511,13 @@ public unsafe partial class DebugLayout : IDisposable
     (
         string          tag,
         ResourceHandle* rsrc
-    )
-    {
-        if (rsrc == null)
-            _tree.LeafNode($"{tag}: null");
-        else
-            _tree.LeafNode($"{tag}: {rsrc->FileName}");
-    }
+    ) =>
+        _tree.LeafNode
+        (
+            rsrc == null ?
+                $"{tag}: null" :
+                $"{tag}: {rsrc->FileName}"
+        );
 
     private void DrawFile
     (
@@ -547,7 +553,7 @@ public unsafe partial class DebugLayout : IDisposable
         {
             var tag =
                 $"{(char)(section->Magic & 0xFF)}{(char)((section->Magic >> 8) & 0xFF)}{(char)((section->Magic >> 16) & 0xFF)}{(char)((section->Magic >> 24) & 0xFF)} (size={section->TotalSize})";
-            var _ = section->Magic switch
+            _ = section->Magic switch
             {
                 0x314E4353 => DrawFileSectionScene(tag, section->Data<FileSceneHeader>()),
                 0x3150474C => DrawFileSectionLayerGroup(tag, section->Data<FileLayerGroupHeader>()),
@@ -596,15 +602,14 @@ public unsafe partial class DebugLayout : IDisposable
 
         if (filterList != null)
         {
-            using (var nl = _tree.Node($"Filters ({filterList->NumEntries} at +{header->OffsetFilters}+{filterList->OffsetEntries})", filterList->NumEntries == 0))
+            using var nl = _tree.Node($"Filters ({filterList->NumEntries} at +{header->OffsetFilters}+{filterList->OffsetEntries})", filterList->NumEntries == 0);
+
+            if (nl.Opened)
             {
-                if (nl.Opened)
+                foreach (ref var f in filterList->Entries)
                 {
-                    foreach (ref var f in filterList->Entries)
-                    {
-                        var unks = ""; // $"; unks: {f.u0} {f.u8} {f.uC} {f.u14} {f.u18}";
-                        _tree.LeafNode($"[{f.Key:X}] = terr={f.TerritoryTypeId} cfc={f.CfcId}{unks}");
-                    }
+                    const string unks = ""; // $"; unks: {f.u0} {f.u8} {f.uC} {f.u14} {f.u18}";
+                    _tree.LeafNode($"[{f.Key:X}] = terr={f.TerritoryTypeId} cfc={f.CfcId}{unks}");
                 }
             }
         }
@@ -635,7 +640,7 @@ public unsafe partial class DebugLayout : IDisposable
                                    $"{filter->Operation} [{string.Join(',', Enumerable.Range(0, filter->NumListEntries).Select(j => $"{filter->Entries[j]:X}"))}]" :
                                    "<none>";
 
-            var layerUnks = ""; // $", u20={layer->u20}, u1C={layer->u1C}, u10={layer->u10}, u11={layer->u11}";
+            const string layerUnks = ""; // $", u20={layer->u20}, u1C={layer->u1C}, u10={layer->u10}, u11={layer->u11}";
             using var nl = _tree.Node
             (
                 $"[{layer->Key:X4}] '{GameLayoutService.ReadString(layer->LayerName)}': festival={layer->Festival.Id}/{layer->Festival.Phase}, filter={filterString}, {layer->NumInstances} instances at +{layer->OffsetInstances}{layerUnks}, offset=+{header->OffsetLayers}+{layerOffset}",
@@ -646,8 +651,8 @@ public unsafe partial class DebugLayout : IDisposable
             {
                 foreach (var instOffset in layer->InstanceOffsets)
                 {
-                    var instance = layer->Instance(instOffset);
-                    var instUnk  = ""; // $", u8={instance->u8}";
+                    var          instance = layer->Instance(instOffset);
+                    const string instUnk  = ""; // $", u8={instance->u8}";
                     using var ni = _tree.Node
                     (
                         $"[{instance->Key:X}] '{GameLayoutService.ReadString(instance->Name)}': type={instance->Type}{instUnk}, trans={instance->Transform.Translation}, rot={instance->Transform.Rotation}, scale={instance->Transform.Scale}, offset=+{layer->OffsetInstances}+{instOffset}"
@@ -765,7 +770,7 @@ public unsafe partial class DebugLayout : IDisposable
         AnalyticShapeData v
     )
     {
-        var unks = ""; //$" {v.u8:X} {v.uC} {v.u3C} {v.u60} {v.u64}";
+        const string unks = ""; //$" {v.u8:X} {v.uC} {v.u3C} {v.u60} {v.u64}";
         tree.LeafNode
         (
             $"{tag} [{v.NumRefs}] {v.Type}{unks} trans=[{v.Transform.Translation} {v.Transform.Rotation} {v.Transform.Scale}] bb=[{v.BoundsMin}-{v.BoundsMax}], mat={v.MaterialId:X}/{v.MaterialMask:X}"

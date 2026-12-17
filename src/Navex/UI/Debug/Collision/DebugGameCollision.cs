@@ -11,7 +11,6 @@ using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Navex.Core.Geometry;
 using Navex.Game;
-using Navex.Hosting;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 using Navex.UI.Debug.Layout;
@@ -42,23 +41,25 @@ public unsafe partial class DebugGameCollision : IDisposable
     private const float DefaultCollisionRenderHorizontalDistance = 50f;
     private const float DefaultCollisionRenderVerticalDistance   = 10f;
 
-    private readonly PluginConfigStore _configStore;
-    private          UITree            _tree = new();
-    private          DebugDrawer       _dd;
-    private          BitMask           _shownLayers = new(1);
-    private          BitMask           _materialMask;
-    private          BitMask           _materialId;
-    private          bool              _showZeroLayer = true;
-    private          bool              _showOnlyFlagRaycast;
-    private          bool              _showOnlyFlagVisit;
-    private          float             _renderHorizontalDistance = DefaultCollisionRenderHorizontalDistance;
-    private          float             _renderVerticalDistance   = DefaultCollisionRenderVerticalDistance;
+    private readonly IGameInteropProvider _gameInteropProvider;
+    private          UITree               _tree = new();
+    private          DebugDrawer          _dd;
+    private          BitMask              _shownLayers = new(1);
+    private          BitMask              _materialMask;
+    private          BitMask              _materialId;
+    private          bool                 _showZeroLayer = true;
+    private          bool                 _showOnlyFlagRaycast;
+    private          bool                 _showOnlyFlagVisit;
+    private          bool                 _autoRefreshInfo;
+    private          bool                 _infoInitialized;
+    private          float                _renderHorizontalDistance = DefaultCollisionRenderHorizontalDistance;
+    private          float                _renderVerticalDistance   = DefaultCollisionRenderVerticalDistance;
 
     private HashSet<nint> _streamedMeshes = [];
     private BitMask       _availableLayers;
     private BitMask       _availableMaterials;
 
-    private EffectMesh.Data          _meshDynamicData;
+    private EffectMesh.Data?         _meshDynamicData;
     private EffectMesh.Data.Builder? _meshDynamicBuilder;
 
     private delegate bool RaycastDelegate
@@ -75,43 +76,49 @@ public unsafe partial class DebugGameCollision : IDisposable
 
     public DebugGameCollision
     (
-        PluginConfigStore    configStore,
         DebugDrawer          dd,
         IGameInteropProvider gameInteropProvider
     )
     {
-        _configStore     = configStore;
-        _dd              = dd;
-        _meshDynamicData = new(dd.RenderContext, 4 * 1024 * 1024, 4 * 1024 * 1024, 512 * 1024, true);
-
-        foreach (var s in Framework.Instance()->BGCollisionModule->SceneManager->Scenes)
-        {
-            _raycastHook = gameInteropProvider.HookFromAddress<RaycastDelegate>((nint)s->VirtualTable->Raycast, RaycastDetour);
-            break;
-        }
+        _dd                  = dd;
+        _gameInteropProvider = gameInteropProvider;
     }
 
     public void Dispose()
     {
         _raycastHook?.Dispose();
         _meshDynamicBuilder?.Dispose();
-        _meshDynamicData.Dispose();
+        _meshDynamicData?.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     public void Draw()
     {
-        if (_raycastHook != null)
-        {
-            var hook = _raycastHook.IsEnabled;
+        var hook = _raycastHook?.IsEnabled ?? false;
 
-            if (ImGui.Checkbox("记录射线检测 (Raycasts)", ref hook))
+        if (ImGui.Checkbox("记录射线检测 (Raycasts)", ref hook))
+        {
+            if (hook)
             {
-                if (hook)
-                    _raycastHook.Enable();
-                else
-                    _raycastHook.Disable();
+                EnsureRaycastHook();
+                _raycastHook?.Enable();
+            }
+            else
+            {
+                _raycastHook?.Disable();
             }
         }
+
+        ImGui.SameLine();
+
+        if (ImGui.Button("刷新碰撞快照"))
+        {
+            GatherInfo();
+            _infoInitialized = true;
+        }
+
+        ImGui.SameLine();
+        ImGui.Checkbox("每帧自动刷新", ref _autoRefreshInfo);
 
         if (_savedHit != null && ImGui.Button("重置记录的射线检测命中"))
             _savedHit = null;
@@ -119,9 +126,14 @@ public unsafe partial class DebugGameCollision : IDisposable
         var module = Framework.Instance()->BGCollisionModule;
         ImGui.TextUnformatted($"模块：{(nint)module:X}->{(nint)module->SceneManager:X} ({module->SceneManager->NumScenes} 个场景，{module->LoadInProgressCounter} 次加载)");
         ImGui.TextUnformatted($"流式加载 (Streaming)：{SphereStr(module->ForcedStreamingSphere)} / {SphereStr(module->SceneManager->StreamingSphere)}");
-        //module->ForcedStreamingSphere.W = 10000;
 
-        GatherInfo();
+        if (_autoRefreshInfo ||
+            !_infoInitialized)
+        {
+            GatherInfo();
+            _infoInitialized = true;
+        }
+
         DrawSettings();
 
         var i = 0;
@@ -137,11 +149,26 @@ public unsafe partial class DebugGameCollision : IDisposable
 
     public void DrawVisualizers()
     {
-        if (_meshDynamicBuilder != null)
+        if (_meshDynamicBuilder != null &&
+            _meshDynamicData    != null)
         {
             _meshDynamicBuilder.Dispose();
             _meshDynamicBuilder = null;
             _dd.EffectMesh?.Draw(_dd.RenderContext, _meshDynamicData);
+        }
+    }
+
+    private void EnsureRaycastHook()
+    {
+        if (_raycastHook != null)
+        {
+            return;
+        }
+
+        foreach (var s in Framework.Instance()->BGCollisionModule->SceneManager->Scenes)
+        {
+            _raycastHook = _gameInteropProvider.HookFromAddress<RaycastDelegate>((nint)s->VirtualTable->Raycast, RaycastDetour);
+            break;
         }
     }
 
@@ -253,7 +280,7 @@ public unsafe partial class DebugGameCollision : IDisposable
             return;
         }
 
-        var res1 = GetRaycastHit(s, index, screenPos);
+        var res1 = GetRaycastHit(s, screenPos);
 
         if (res1 != null)
         {
@@ -277,7 +304,6 @@ public unsafe partial class DebugGameCollision : IDisposable
     private RaycastHit? GetRaycastHit
     (
         SceneWrapper* s,
-        int           index,
         Vector2       screenPos
     )
     {
@@ -500,7 +526,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         if (n.SelectedOrHovered)
         {
             VisualizeColliderMeshPCBNode
-                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatId, _materialId, _materialMask, _dd.WorldState.ReferencePosition);
+                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatInvMask, _materialId, _materialMask, _dd.WorldState.ReferencePosition);
         }
 
         if (!n.Opened)
@@ -537,30 +563,32 @@ public unsafe partial class DebugGameCollision : IDisposable
                 }
             }
         }
-        DrawColliderMeshPCBNode($"Child 1 (+{node->Child1Offset})", node->Child1, ref world, objMatId, objMatId);
-        DrawColliderMeshPCBNode($"Child 2 (+{node->Child2Offset})", node->Child2, ref world, objMatId, objMatId);
+        DrawColliderMeshPCBNode($"Child 1 (+{node->Child1Offset})", node->Child1, ref world, objMatId, objMatInvMask);
+        DrawColliderMeshPCBNode($"Child 2 (+{node->Child2Offset})", node->Child2, ref world, objMatId, objMatInvMask);
     }
 
     private void DrawResource
     (
         Resource* res
-    )
-    {
-        if (res != null) _tree.LeafNode($"Resource: {(nint)res:X} '{res->PathString}'");
-        else _tree.LeafNode("Resource: null");
-    }
+    ) =>
+        _tree.LeafNode
+        (
+            res != null ?
+                $"Resource: {(nint)res:X} '{res->PathString}'" :
+                "Resource: null"
+        );
 
-    private string SphereStr
+    private static string SphereStr
     (
         Vector4 s
     ) => $"[{s.X:f3}, {s.Y:f3}, {s.Z:f3}] R{s.W:f3}";
 
-    private string Vec3Str
+    private static string Vec3Str
     (
         Vector3 v
     ) => $"[{v.X:f3}, {v.Y:f3}, {v.Z:f3}]";
 
-    private string AABBStr
+    private static string AABBStr
     (
         AABB bb
     ) => $"{Vec3Str(bb.Min)} - {Vec3Str(bb.Max)}";
@@ -604,7 +632,11 @@ public unsafe partial class DebugGameCollision : IDisposable
             coll->VisibilityFlags ^= 2;
     }
 
-    private EffectMesh.Data.Builder GetDynamicMeshes() => _meshDynamicBuilder ??= _meshDynamicData.Map(_dd.RenderContext);
+    private EffectMesh.Data.Builder GetDynamicMeshes()
+    {
+        _meshDynamicData ??= new(_dd.RenderContext, 4 * 1024 * 1024, 4 * 1024 * 1024, 512 * 1024, true);
+        return _meshDynamicBuilder ??= _meshDynamicData.Map(_dd.RenderContext);
+    }
 
     private bool RaycastDetour
     (

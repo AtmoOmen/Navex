@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Plugin;
 using Navex.Core.Navigation.Enums;
@@ -18,29 +19,69 @@ internal sealed class PluginIPC
 {
     private const string IPC_PREFIX = "Navex.";
 
+    private const int MAX_EVENT_COUNT = 200;
+
     private readonly List<Action> unregisterActions = [];
+
+    private readonly Lock eventLock = new();
+
+    private readonly Queue<IPCEventRecord> recentEvents = new(MAX_EVENT_COUNT);
+
+    private long totalCallCount;
+
+    public bool CapturePollingQueries { get; set; }
+
+    public long TotalCallCount =>
+        Volatile.Read(ref totalCallCount);
 
     public void Start()
     {
-        RegisterFunc("Mesh.IsReady",            () => dataLoader.IsReady);
-        RegisterFunc("Mesh.IsGroundReady",      () => dataLoader.IsGroundReady);
-        RegisterFunc("Mesh.IsFlightReady",      () => dataLoader.IsFlightReady);
-        RegisterFunc("Mesh.GroundLoadProgress", () => dataLoader.GroundLoadProgress);
-        RegisterFunc("Mesh.FlightLoadProgress", () => dataLoader.FlightLoadProgress);
-        RegisterFunc("Mesh.Reload",             () => dataLoader.Reload(true));
-        RegisterFunc("Mesh.Rebuild",            () => dataLoader.Reload(false));
+        RegisterFunc("Mesh.IsReady",            () => TracePolling("Mesh.IsReady",            () => dataLoader.IsReady));
+        RegisterFunc("Mesh.IsGroundReady",      () => TracePolling("Mesh.IsGroundReady",      () => dataLoader.IsGroundReady));
+        RegisterFunc("Mesh.IsFlightReady",      () => TracePolling("Mesh.IsFlightReady",      () => dataLoader.IsFlightReady));
+        RegisterFunc("Mesh.GroundLoadProgress", () => TracePolling("Mesh.GroundLoadProgress", () => dataLoader.GroundLoadProgress));
+        RegisterFunc("Mesh.FlightLoadProgress", () => TracePolling("Mesh.FlightLoadProgress", () => dataLoader.FlightLoadProgress));
+        RegisterFunc("Mesh.Reload",             () => TraceCall("Mesh.Reload",  "cache=true",  () => dataLoader.Reload(true)));
+        RegisterFunc("Mesh.Rebuild",            () => TraceCall("Mesh.Rebuild", "cache=false", () => dataLoader.Reload(false)));
 
-        RegisterFunc("Query.Mesh.NearestPoint",   (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.FindNearestGroundPoint(p, halfExtents));
-        RegisterFunc("Query.Mesh.Contains",       (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.IsPointOnGroundMesh(p, halfExtents.Y));
-        RegisterFunc("Query.Mesh.FloorPoint",     (Vector3 p,    float   halfExtentXZ, bool _) => navigationService.FindPointOnFloor(p, halfExtentXZ));
-        RegisterFunc("Query.Volume.NearestPoint", (Vector3 p,    Vector3 halfExtents,  bool _) => navigationService.FindNearestFlightPoint(p, halfExtents));
-        RegisterFunc("Query.Volume.IsReachable",  (Vector3 from, Vector3 to) => navigationService.IsFlightReachable(from, to));
+        RegisterFunc
+        (
+            "Query.Mesh.NearestPoint",
+            (Vector3 p, Vector3 halfExtents, bool _) => TraceCall
+                ("Query.Mesh.NearestPoint", $"{p:f1}", () => navigationService.FindNearestGroundPoint(p, halfExtents))
+        );
+        RegisterFunc
+        (
+            "Query.Mesh.Contains",
+            (Vector3 p, Vector3 halfExtents, bool _) => TraceCall("Query.Mesh.Contains", $"{p:f1}", () => navigationService.IsPointOnGroundMesh(p, halfExtents.Y))
+        );
+        RegisterFunc
+        (
+            "Query.Mesh.FloorPoint",
+            (Vector3 p, float halfExtentXZ, bool _) => TraceCall("Query.Mesh.FloorPoint", $"{p:f1}", () => navigationService.FindPointOnFloor(p, halfExtentXZ))
+        );
+        RegisterFunc
+        (
+            "Query.Volume.NearestPoint",
+            (Vector3 p, Vector3 halfExtents, bool _) => TraceCall
+                ("Query.Volume.NearestPoint", $"{p:f1}", () => navigationService.FindNearestFlightPoint(p, halfExtents))
+        );
+        RegisterFunc
+        (
+            "Query.Volume.IsReachable",
+            (Vector3 from, Vector3 to) => TraceCall("Query.Volume.IsReachable", $"{from:f1} -> {to:f1}", () => navigationService.IsFlightReachable(from, to))
+        );
         RegisterFunc
         (
             "Query.FlagPoint",
-            () => navigationService.TryResolveFlagPoint(out var position) == NavigationService.FlagResolveStatus.Success ?
-                      position :
-                      (Vector3?)null
+            () => TraceCall
+            (
+                "Query.FlagPoint",
+                string.Empty,
+                () => navigationService.TryResolveFlagPoint(out var position) == NavigationService.FlagResolveStatus.Success ?
+                          position :
+                          (Vector3?)null
+            )
         );
 
         RegisterFunc
@@ -48,17 +89,30 @@ internal sealed class PluginIPC
             "Plan.Path",
             (Vector3 from, Vector3 to, bool fly, float tolerance, CancellationToken cancel) => PlanPathAsync(from, to, fly, tolerance, cancel)
         );
-        RegisterAction<ulong>("Plan.Release", planStore.Release);
-        RegisterAction("Plan.CancelAll", navigationService.CancelAll);
+        RegisterAction<ulong>("Plan.Release", id => TraceAction("Plan.Release", $"id={id}",   () => planStore.Release(id)));
+        RegisterAction("Plan.CancelAll", () => TraceAction("Plan.CancelAll",    string.Empty, navigationService.CancelAll));
 
-        RegisterFunc("Move.To",      (Vector3 dest, bool  fly, float tolerance) => moveExecutor.MoveTo(dest, fly, tolerance));
-        RegisterFunc("Move.ToFlag",  (bool    fly,  float tolerance) => MoveToFlag(fly, tolerance));
-        RegisterFunc("Move.Execute", (ulong   planID) => moveExecutor.ExecutePlan(planID));
-        RegisterAction("Move.Stop", moveExecutor.Stop);
-        RegisterFunc("Move.IsBusy",   () => moveExecutor.IsBusy);
-        RegisterFunc("Move.GetState", () => (int)moveExecutor.GetState());
-        RegisterAction<bool>("Move.SetPaused", paused => moveExecutor.MovementAllowed = !paused);
-        RegisterFunc("Move.GetWaypoints", () => moveExecutor.Waypoints);
+        RegisterFunc
+        (
+            "Move.To",
+            (Vector3 dest, bool fly, float tolerance) => TraceCall
+                ("Move.To", $"{dest:f1} fly={fly} tol={tolerance:f2}", () => moveExecutor.MoveTo(dest, fly, tolerance))
+        );
+        RegisterFunc
+        (
+            "Move.ToFlag",
+            (bool fly, float tolerance) => TraceCall("Move.ToFlag", $"fly={fly} tol={tolerance:f2}", () => MoveToFlag(fly, tolerance))
+        );
+        RegisterFunc
+        (
+            "Move.Execute",
+            (ulong planID) => TraceCall("Move.Execute", $"id={planID}", () => moveExecutor.ExecutePlan(planID))
+        );
+        RegisterAction("Move.Stop", () => TraceAction("Move.Stop", string.Empty, moveExecutor.Stop));
+        RegisterFunc("Move.IsBusy",   () => TracePolling("Move.IsBusy",   () => moveExecutor.IsBusy));
+        RegisterFunc("Move.GetState", () => TracePolling("Move.GetState", () => (int)moveExecutor.GetState()));
+        RegisterAction<bool>("Move.SetPaused", paused => TraceAction("Move.SetPaused", $"paused={paused}", () => moveExecutor.MovementAllowed = !paused));
+        RegisterFunc("Move.GetWaypoints", () => TracePolling("Move.GetWaypoints", () => moveExecutor.Waypoints));
     }
 
     public void Stop()
@@ -69,6 +123,22 @@ internal sealed class PluginIPC
         }
 
         unregisterActions.Clear();
+    }
+
+    public IPCEventRecord[] GetRecentEvents()
+    {
+        lock (eventLock)
+        {
+            return [.. recentEvents];
+        }
+    }
+
+    public void ClearEvents()
+    {
+        lock (eventLock)
+        {
+            recentEvents.Clear();
+        }
     }
 
     private bool MoveToFlag
@@ -88,8 +158,12 @@ internal sealed class PluginIPC
         CancellationToken cancel
     )
     {
+        var startTicks = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref totalCallCount);
+
         if (!navigationService.HasNavData)
         {
+            AppendEvent("Plan.Path", $"{from:f1} -> {to:f1} (无导航数据)", startTicks, false);
             return ((int)PathfindStatus.Failed, 0UL, []);
         }
 
@@ -109,7 +183,107 @@ internal sealed class PluginIPC
             waypoints.Add(step.End);
         }
 
+        AppendEvent
+        (
+            "Plan.Path",
+            $"{from:f1} -> {to:f1} fly={fly} => {path.Status} ({waypoints.Count} 步)",
+            startTicks,
+            path.Succeeded
+        );
+
         return ((int)path.Status, planID, waypoints);
+    }
+
+    private TResult TracePolling<TResult>
+    (
+        string        method,
+        Func<TResult> action
+    )
+    {
+        Interlocked.Increment(ref totalCallCount);
+
+        if (!CapturePollingQueries)
+        {
+            return action();
+        }
+
+        var startTicks = Stopwatch.GetTimestamp();
+        var result     = action();
+        AppendEvent(method, result?.ToString() ?? "null", startTicks, true);
+        return result;
+    }
+
+    private TResult TraceCall<TResult>
+    (
+        string        method,
+        string        summary,
+        Func<TResult> action
+    )
+    {
+        Interlocked.Increment(ref totalCallCount);
+        var startTicks = Stopwatch.GetTimestamp();
+
+        try
+        {
+            var result = action();
+            AppendEvent(method, summary, startTicks, true);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            AppendEvent(method, $"{summary} | 异常: {ex.Message}", startTicks, false);
+            throw;
+        }
+    }
+
+    private void TraceAction
+    (
+        string method,
+        string summary,
+        Action action
+    )
+    {
+        Interlocked.Increment(ref totalCallCount);
+        var startTicks = Stopwatch.GetTimestamp();
+
+        try
+        {
+            action();
+            AppendEvent(method, summary, startTicks, true);
+        }
+        catch (Exception ex)
+        {
+            AppendEvent(method, $"{summary} | 异常: {ex.Message}", startTicks, false);
+            throw;
+        }
+    }
+
+    private void AppendEvent
+    (
+        string method,
+        string summary,
+        long   startTicks,
+        bool   succeeded
+    )
+    {
+        var record = new IPCEventRecord
+        (
+            DateTime.Now,
+            method,
+            summary,
+            Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds,
+            succeeded
+        );
+
+        lock (eventLock)
+        {
+            if (recentEvents.Count >= MAX_EVENT_COUNT)
+            {
+                recentEvents.Dequeue();
+            }
+
+            recentEvents.Enqueue(record);
+        }
     }
 
     private void RegisterFunc<TRet>

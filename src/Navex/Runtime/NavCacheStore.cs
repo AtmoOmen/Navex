@@ -23,7 +23,7 @@ public sealed class NavCacheStore
 
     private readonly IPluginLog log;
 
-    private readonly DirectoryInfo cacheDirectory;
+    public DirectoryInfo CacheDirectory { get; }
 
     public NavCacheStore
     (
@@ -38,21 +38,75 @@ public sealed class NavCacheStore
         this.groundCodec = groundCodec;
         this.flightCodec = flightCodec;
         this.log         = log;
-        cacheDirectory   = paths.MeshCacheDirectory;
-        cacheDirectory.Create();
+        CacheDirectory   = paths.MeshCacheDirectory;
+        CacheDirectory.Create();
+    }
+
+    public NavCacheSummary GetSummary()
+    {
+        try
+        {
+            if (!CacheDirectory.Exists)
+            {
+                return new(0, 0L);
+            }
+
+            var count = 0;
+            var bytes = 0L;
+
+            foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
+            {
+                count++;
+                bytes += file.Length;
+            }
+
+            return new(count, bytes);
+        }
+        catch
+        {
+            // ignored
+        }
+
+        return new(0, 0L);
+    }
+
+    public int RemoveAll()
+    {
+        var removed = 0;
+
+        try
+        {
+            if (!CacheDirectory.Exists)
+            {
+                return 0;
+            }
+
+            foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
+            {
+                TryDelete(file.FullName);
+                TryDelete(file.FullName + ACCESS_SUFFIX);
+                removed++;
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warning($"[NavCacheStore] 清理全部缓存失败: {ex.Message}");
+        }
+
+        return removed;
     }
 
     public FileInfo GetGroundCacheFile
     (
         string cacheKey
     ) =>
-        new(Path.Combine(cacheDirectory.FullName, cacheKey + GROUND_EXTENSION));
+        new(Path.Combine(CacheDirectory.FullName, cacheKey + GROUND_EXTENSION));
 
     public FileInfo GetFlightCacheFile
     (
         string cacheKey
     ) =>
-        new(Path.Combine(cacheDirectory.FullName, cacheKey + FLIGHT_EXTENSION));
+        new(Path.Combine(CacheDirectory.FullName, cacheKey + FLIGHT_EXTENSION));
 
     public NavCodecReadResult<GroundNavData>? TryReadGround
     (
@@ -150,21 +204,22 @@ public sealed class NavCacheStore
         RecordAccess(destinationFile);
     }
 
-    public void RemoveExpired()
+    public int RemoveExpired()
     {
         var retentionDays = configStore.Current.CacheRetentionDays;
 
         if (retentionDays <= 0)
         {
-            return;
+            return 0;
         }
+
+        var removed = 0;
 
         try
         {
-            var cutoff  = DateTime.UtcNow.AddDays(-retentionDays);
-            var removed = 0;
+            var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
 
-            foreach (var file in cacheDirectory.EnumerateFiles("*.nvx"))
+            foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
             {
                 if (ReadAccessTime(file) > cutoff)
                 {
@@ -185,6 +240,8 @@ public sealed class NavCacheStore
         {
             log.Warning($"[NavCacheStore] 清理过期缓存失败: {ex.Message}");
         }
+
+        return removed;
     }
 
     private void RecordAccess

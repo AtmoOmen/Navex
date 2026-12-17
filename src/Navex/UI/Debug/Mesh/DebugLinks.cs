@@ -13,6 +13,34 @@ public sealed class DebugLinks
 {
     private readonly UITree tree = new();
 
+    public void DrawOverlay
+    (
+        bool showDrop,
+        bool showJump,
+        bool showShortcut,
+        bool showTeleport,
+        bool showClientPath
+    )
+    {
+        foreach (var link in linkSet.Links)
+        {
+            var visible = link.Kind switch
+            {
+                LogicalLinkKind.Drop       => showDrop,
+                LogicalLinkKind.Jump       => showJump,
+                LogicalLinkKind.Shortcut   => showShortcut,
+                LogicalLinkKind.Teleport   => showTeleport,
+                LogicalLinkKind.ClientPath => showClientPath,
+                _                          => true
+            };
+
+            if (visible)
+            {
+                DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
+            }
+        }
+    }
+
     public void Draw()
     {
         using var n = tree.Node($"逻辑连接 ({linkSet.Count})###links", linkSet.Count == 0);

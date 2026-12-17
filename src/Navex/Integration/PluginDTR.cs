@@ -1,8 +1,13 @@
 using Dalamud.Game.Gui.Dtr;
+using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
+using Dalamud.Utility;
+using Navex.Game;
 using Navex.Hosting;
+using Navex.Movement;
 using Navex.Runtime;
 using Navex.UI;
+using TerritoryType = Lumina.Excel.Sheets.TerritoryType;
 
 namespace Navex.Integration;
 
@@ -10,72 +15,264 @@ internal sealed class PluginDTR
 (
     IDtrBar                dtrBar,
     PluginConfigStore      configStore,
+    GameWorldState         worldState,
     NavDataLoader          dataLoader,
     NavigationService      navigationService,
-    NavigationMoveExecutor moveExecutor
+    NavigationMoveExecutor moveExecutor,
+    WindowHost             windowHost
 )
     : IPluginLifecycle
 {
     private IDtrBarEntry? dtrBarEntry;
 
-    public void Start() =>
-        dtrBarEntry = dtrBar.Get("Navex");
+    private string lastSignature = string.Empty;
+
+    public void Start()
+    {
+        dtrBarEntry         = dtrBar.Get("Navex");
+        dtrBarEntry.OnClick = OnClick;
+        lastSignature       = string.Empty;
+    }
 
     public void Stop()
     {
-        dtrBarEntry?.Remove();
-        dtrBarEntry = null;
+        if (dtrBarEntry != null)
+        {
+            dtrBarEntry.OnClick = null;
+            dtrBarEntry.Remove();
+            dtrBarEntry = null;
+        }
+
+        lastSignature = string.Empty;
     }
 
     public void Update()
     {
         if (dtrBarEntry == null)
-        {
             return;
-        }
 
         var config = configStore.Current;
         dtrBarEntry.Shown = config.EnableDTR;
 
         if (!dtrBarEntry.Shown)
-        {
             return;
-        }
 
-        var text           = new Localization(config.UILanguage);
-        var groundProgress = dataLoader.GroundLoadProgress;
-        var flightProgress = dataLoader.FlightLoadProgress;
+        var groundPct = dataLoader.GroundLoadProgress >= 0f ?
+                            (int)MathF.Round(dataLoader.GroundLoadProgress * 100f) :
+                            -1;
+        var flightPct = dataLoader.FlightLoadProgress >= 0f ?
+                            (int)MathF.Round(dataLoader.FlightLoadProgress * 100f) :
+                            -1;
+        var moveState   = moveExecutor.GetState();
+        var diag        = moveExecutor.GetDiagnostics();
+        var activeQuery = navigationService.ActiveQueryCount;
+        var territoryID = worldState.CurrentTerritoryID;
+        var groundReady = dataLoader.IsGroundReady;
+        var flightReady = dataLoader.IsFlightReady;
 
-        string meshStatus;
+        var signature =
+            $"{(int)config.UILanguage}|{config.ShowDTRPrefix}|{(int)config.DTRIdleLeftClick}|{(int)config.DTRMovingLeftClick}|{(int)config.DTRMovingRightClick}|{territoryID}|{groundReady}|{flightReady}|{groundPct}|{flightPct}|{(int)moveState}|{diag.RemainingWaypointCount}|{activeQuery}";
 
-        if (groundProgress >= 0f)
+        if (string.Equals(signature, lastSignature, StringComparison.Ordinal))
+            return;
+
+        lastSignature = signature;
+
+        var loc = new Localization(config.UILanguage);
+        dtrBarEntry.Text    = BuildEntryText(loc, config, moveState, groundReady, groundPct, flightPct);
+        dtrBarEntry.Tooltip = BuildTooltip(loc, config, territoryID, moveState, diag, groundReady, flightReady, groundPct, flightPct, activeQuery);
+    }
+
+    private void OnClick
+    (
+        DtrInteractionEvent interaction
+    )
+    {
+        var config   = configStore.Current;
+        var isMoving = moveExecutor.IsBusy;
+        var isRight  = interaction.ClickType == MouseClickType.Right;
+
+        DTRClickAction action;
+
+        if (isMoving)
         {
-            meshStatus = $"{groundProgress * 100f:f0}%";
-        }
-        else if (dataLoader.IsGroundReady)
-        {
-            meshStatus = flightProgress >= 0f ?
-                             $"{text.Ready}（F {flightProgress * 100f:f0}%）" :
-                             text.Ready;
+            action = isRight ?
+                         config.DTRMovingRightClick :
+                         config.DTRMovingLeftClick;
         }
         else
         {
-            meshStatus = text.NotReady;
+            action = isRight ?
+                         DTRClickAction.None :
+                         config.DTRIdleLeftClick;
         }
 
-        var statusText  = $"{text.Navigation}: {meshStatus}";
-        var activeCount = navigationService.ActiveQueryCount;
+        ExecuteClickAction(action);
+    }
 
-        if (activeCount > 0)
+    private void ExecuteClickAction
+    (
+        DTRClickAction action
+    )
+    {
+        switch (action)
         {
-            statusText += $" | {text.Queries}: {activeCount}";
-        }
+            case DTRClickAction.ToggleMainWindow:
+                windowHost.IsOpen ^= true;
+                break;
 
-        if (moveExecutor.IsRunning)
+            case DTRClickAction.TogglePause:
+                if (moveExecutor.IsBusy)
+                    moveExecutor.MovementAllowed = !moveExecutor.MovementAllowed;
+
+                break;
+
+            case DTRClickAction.StopMovement:
+                moveExecutor.Stop();
+                break;
+
+            case DTRClickAction.ReloadNavmesh:
+                dataLoader.Reload(true);
+                break;
+        }
+    }
+
+    private static SeString BuildEntryText
+    (
+        Localization        loc,
+        PluginConfig        config,
+        NavigationMoveState moveState,
+        bool                groundReady,
+        int                 groundPct,
+        int                 flightPct
+    )
+    {
+        using var rented  = new RentedSeStringBuilder();
+        var       builder = rented.Builder;
+        builder.AppendIcon((uint)BitmapFontIcon.FlyZone);
+
+        builder.Append
+        (
+            config.ShowDTRPrefix ?
+                "Navex " :
+                string.Empty
+        );
+
+        var statusLabel = ResolveCompactStatus(loc, moveState, groundReady, groundPct, flightPct);
+        builder.Append(statusLabel);
+        return builder.ToReadOnlySeString().ToDalamudString();
+    }
+
+    private static string ResolveCompactStatus
+    (
+        Localization        loc,
+        NavigationMoveState moveState,
+        bool                groundReady,
+        int                 groundPct,
+        int                 flightPct
+    ) => moveState switch
+    {
+        NavigationMoveState.Paused   => loc.Paused,
+        NavigationMoveState.Moving   => loc.Moving,
+        NavigationMoveState.Planning => loc.Planning,
+        _                            => ResolveMeshStatus(loc, groundReady, groundPct, flightPct)
+    };
+
+    private static string ResolveMeshStatus
+    (
+        Localization loc,
+        bool         groundReady,
+        int          groundPct,
+        int          flightPct
+    )
+    {
+        if (groundPct >= 0)
+            return $"{groundPct}%";
+
+        if (!groundReady)
+            return loc.NotReady;
+
+        return flightPct >= 0 ?
+                   $"{loc.Ready} · {flightPct}%" :
+                   loc.Ready;
+    }
+
+    private SeString BuildTooltip
+    (
+        Localization              loc,
+        PluginConfig              config,
+        uint                      territoryID,
+        NavigationMoveState       moveState,
+        NavigationMoveDiagnostics diag,
+        bool                      groundReady,
+        bool                      flightReady,
+        int                       groundPct,
+        int                       flightPct,
+        int                       activeQuery
+    )
+    {
+        var territory     = worldState.GetLuminaRow<TerritoryType>(territoryID);
+        var territoryName = territory?.PlaceName.ValueNullable?.Name.ExtractText();
+
+        if (string.IsNullOrWhiteSpace(territoryName))
+            territoryName = loc.UnknownZone;
+
+        var groundText = FormatNavState(loc, groundReady, groundPct);
+        var flightText = FormatNavState(loc, flightReady, flightPct);
+
+        var lines = new List<string>
         {
-            statusText += $" | {text.Moving}";
+            $"Navex · {territoryName}",
+            $"{loc.GroundLabel}: {groundText} | {loc.FlightLabel}: {flightText}"
+        };
+
+        if (moveState != NavigationMoveState.Idle)
+        {
+            var moveLabel = moveState switch
+            {
+                NavigationMoveState.Paused   => loc.Paused,
+                NavigationMoveState.Planning => loc.Planning,
+                _                            => loc.Moving
+            };
+
+            var moveLine = diag.RemainingWaypointCount > 0 ?
+                               $"{moveLabel} ({loc.WaypointsRemaining}: {diag.RemainingWaypointCount})" :
+                               moveLabel;
+            lines.Add(moveLine);
         }
 
-        dtrBarEntry.Text = statusText;
+        if (activeQuery > 0)
+            lines.Add($"{loc.Queries}: {activeQuery}");
+
+        if (moveState != NavigationMoveState.Idle)
+        {
+            if (config.DTRMovingLeftClick != DTRClickAction.None)
+                lines.Add($"{loc.LeftClickHint}: {loc.FormatDTRClickAction(config.DTRMovingLeftClick)}");
+
+            if (config.DTRMovingRightClick != DTRClickAction.None)
+                lines.Add($"{loc.RightClickHint}: {loc.FormatDTRClickAction(config.DTRMovingRightClick)}");
+        }
+        else if (config.DTRIdleLeftClick != DTRClickAction.None)
+            lines.Add($"{loc.LeftClickHint}: {loc.FormatDTRClickAction(config.DTRIdleLeftClick)}");
+
+        using var rented = new RentedSeStringBuilder();
+        rented.Builder.Append(string.Join("\n", lines));
+
+        return rented.Builder.ToReadOnlySeString().ToDalamudString();
+    }
+
+    private static string FormatNavState
+    (
+        Localization loc,
+        bool         ready,
+        int          progressPct
+    )
+    {
+        if (progressPct >= 0)
+            return $"{loc.Building} ({progressPct}%)";
+
+        return ready ?
+                   loc.Ready :
+                   loc.NotReady;
     }
 }

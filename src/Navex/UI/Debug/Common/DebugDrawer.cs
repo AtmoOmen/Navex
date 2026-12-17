@@ -4,12 +4,10 @@ using Dalamud.Interface.Utility;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
-using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Game;
 using Navex.UI.Rendering;
-using SharpDX;
 using AABB = FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math.AABB;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
@@ -34,9 +32,9 @@ public unsafe class DebugDrawer : IDisposable
     public float     CameraAltitude; // facing horizontally = 0, facing down = pi/4, facing up = -pi/4
     public Vector2   ViewportSize;
 
-    private List<(Vector2 from, Vector2 to, uint col, int thickness)> _viewportLines   = new();
-    private List<(Vector2 center, float radius, uint color)>          _viewportCircles = new();
-    private List<(Vector2 pos, uint color, string text)>              _viewportTexts   = new();
+    private readonly List<(Vector2 from, Vector2 to, uint col, int thickness)> _viewportLines   = [];
+    private readonly List<(Vector2 center, float radius, uint color)>          _viewportCircles = [];
+    private readonly List<(Vector2 pos, uint color, string text)>              _viewportTexts   = [];
 
     public DebugDrawer
     (
@@ -62,10 +60,18 @@ public unsafe class DebugDrawer : IDisposable
         EffectMesh?.Dispose();
         RenderTarget?.Dispose();
         RenderContext.Dispose();
+        GC.SuppressFinalize(this);
     }
 
-    public void StartFrame()
+    private bool _meshSurfaceActive;
+
+    public void StartFrame
+    (
+        bool prepareMeshSurface = true
+    )
     {
+        _meshSurfaceActive = false;
+
         var controlCamera = CameraManager.Instance()->GetActiveCamera();
         var renderCamera = controlCamera != null ?
                                controlCamera->SceneCamera.RenderCamera :
@@ -92,33 +98,68 @@ public unsafe class DebugDrawer : IDisposable
             ViewportSize = new(device->Width, device->Height);
         }
 
+        if (!prepareMeshSurface  ||
+            ViewportSize.X <= 0f ||
+            ViewportSize.Y <= 0f)
+        {
+            return;
+        }
+
         EffectMesh?.UpdateConstants(RenderContext, new() { ViewProj = ViewProj, CameraPos = Origin, LightingWorldYThreshold = 55.Degrees().Cos() });
 
-        if (RenderTarget == null || RenderTarget.Size != ViewportSize)
+        if (RenderTarget      == null ||
+            RenderTarget.Size != ViewportSize)
         {
             RenderTarget?.Dispose();
             RenderTarget = new(RenderContext, (int)ViewportSize.X, (int)ViewportSize.Y);
         }
 
         RenderTarget.Bind(RenderContext);
+        _meshSurfaceActive = true;
     }
 
     public void EndFrame()
     {
-        RenderContext.Execute();
+        var hasOverlay = _meshSurfaceActive         ||
+                         _viewportLines.Count   > 0 ||
+                         _viewportCircles.Count > 0 ||
+                         _viewportTexts.Count   > 0;
+
+        if (!hasOverlay)
+        {
+            return;
+        }
 
         var dl          = ImGui.GetForegroundDrawList();
         var viewportPos = ImGuiHelpers.MainViewport.Pos;
 
-        if (RenderTarget != null)
-            dl.AddImage(RenderTarget.ImguiHandle, viewportPos, viewportPos + new Vector2(RenderTarget.Size.X, RenderTarget.Size.Y));
+        if (_meshSurfaceActive)
+        {
+            RenderContext.Execute();
+
+            if (RenderTarget != null)
+            {
+                dl.AddImage(RenderTarget.ImguiHandle, viewportPos, viewportPos + new Vector2(RenderTarget.Size.X, RenderTarget.Size.Y));
+            }
+
+            _meshSurfaceActive = false;
+        }
 
         foreach (var l in _viewportLines)
+        {
             dl.AddLine(l.from, l.to, l.col, l.thickness);
+        }
+
         foreach (var c in _viewportCircles)
+        {
             dl.AddCircleFilled(c.center, c.radius, c.color);
+        }
+
         foreach (var t in _viewportTexts)
+        {
             dl.AddText(t.pos, t.color, t.text);
+        }
+
         _viewportLines.Clear();
         _viewportCircles.Clear();
         _viewportTexts.Clear();
@@ -199,7 +240,7 @@ public unsafe class DebugDrawer : IDisposable
         var numSegments = Math.Max(24, CalculateCircleSegments(radius, 360.Degrees(), 0.08f));
         var prevBottom  = origin + new Vector3(halfSize.X, -halfSize.Y, 0);
         var prevMid     = origin + new Vector3(halfSize.X, 0,           0);
-        var prevTop     = origin + new Vector3(halfSize.X, halfSize.Y,  0);
+        var prevTop     = origin + halfSize with { Z = 0 };
 
         for (var i = 1; i <= numSegments; ++i)
         {
@@ -361,21 +402,6 @@ public unsafe class DebugDrawer : IDisposable
         var len   = delta.Length();
         h *= len;
 
-        Vector3 Eval
-        (
-            Vector3 from,
-            Vector3 delta,
-            float   u
-        )
-        {
-            var res   = from + (u * delta);
-            var coeff = (u        * 2) - 1;
-            res.Y += h * (1            - (coeff * coeff));
-            return res;
-        }
-
-        ;
-
         const int   NumPoints = 8;
         const float u0        = 0.05f;
         const float du        = (1.0f - (u0 * 2)) / NumPoints;
@@ -393,27 +419,21 @@ public unsafe class DebugDrawer : IDisposable
 
         if (arrowB > 1)
             DrawWorldArrowPoint(from, Eval(a, delta, 1 - (2 * u0)), arrowB, color, thickness);
-    }
 
-    private Matrix ReadMatrix
-    (
-        nint address
-    )
-    {
-        var    p   = (float*)address;
-        Matrix mtx = new();
-        for (var i = 0; i < 16; i++)
-            mtx[i] = *p++;
-        return mtx;
-    }
+        return;
 
-    private SharpDX.Vector2 ReadVec2
-    (
-        nint address
-    )
-    {
-        var p = (float*)address;
-        return new(p[0], p[1]);
+        Vector3 Eval
+        (
+            Vector3 start,
+            Vector3 span,
+            float   u
+        )
+        {
+            var res   = start + (u * span);
+            var coeff = (u         * 2) - 1;
+            res.Y += h * (1             - (coeff * coeff));
+            return res;
+        }
     }
 
     private bool ClipLineToNearPlane
@@ -457,7 +477,7 @@ public unsafe class DebugDrawer : IDisposable
         IEnumerable<T> v
     ) where T : struct
     {
-        var en = v.GetEnumerator();
+        using var en = v.GetEnumerator();
         if (!en.MoveNext())
             yield break;
         var first = en.Current;

@@ -122,6 +122,46 @@ public sealed class NavigationMoveExecutor
     public List<Vector3> Waypoints =>
         CollectRemainingWaypoints();
 
+    public NavigationPath? GetActivePath() =>
+        activePath;
+
+    public int GetActiveStepIndex() =>
+        activeStepIndex;
+
+    public NavigationMoveDiagnostics GetDiagnostics()
+    {
+        var path       = activePath;
+        var totalSteps = path?.Steps.Count ?? 0;
+        var stepIdx = path != null ?
+                          Math.Clamp(activeStepIndex, 0, totalSteps) :
+                          0;
+        var remaining = Math.Max(0, totalSteps - stepIdx);
+        NavigationActionKind? currentAction = path    != null &&
+                                              stepIdx < totalSteps ?
+                                                  path.Steps[stepIdx].Action :
+                                                  null;
+        var stuckElapsed = path                  != null &&
+                           lastProgressTimestamp > 0 ?
+                               Stopwatch.GetElapsedTime(lastProgressTimestamp).TotalSeconds :
+                               0d;
+
+        return new
+        (
+            GetState(),
+            MovementAllowed,
+            stepIdx,
+            totalSteps,
+            remaining,
+            currentAction,
+            jumpPhase.ToString(),
+            stuckRetryCount,
+            takeoffFailCount,
+            jumpFailCount,
+            stuckElapsed,
+            configStore.Current.UnstuckDetectionSeconds
+        );
+    }
+
     private bool IsAirborne =>
         condition[ConditionFlag.InFlight] ||
         condition[ConditionFlag.Diving]   ||

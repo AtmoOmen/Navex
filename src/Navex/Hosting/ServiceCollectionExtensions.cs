@@ -22,7 +22,6 @@ using Navex.UI;
 using Navex.UI.Debug.Collision;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Layout;
-using Navex.UI.Debug.Mesh;
 using Navex.UI.Views;
 using Navex.UI.Windows;
 
@@ -90,9 +89,10 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<SettingsView>();
             services.AddSingleton<WaypointOverlayRenderer>();
             services.AddSingleton<DebugGameCollision>();
-            services.AddSingleton<DebugNavmeshManager>();
             services.AddSingleton<DebugLayout>();
             services.AddSingleton<MainWindow>();
+            services.AddSingleton<DebugWindow>();
+            services.AddSingleton<CustomizationEditorWindow>();
             services.AddSingleton<WindowHost>();
 
             services.AddSingleton<CustomizationPreviewBuilder>();

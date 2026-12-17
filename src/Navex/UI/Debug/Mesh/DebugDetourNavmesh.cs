@@ -72,6 +72,17 @@ public class DebugDetourNavmesh
         GC.SuppressFinalize(this);
     }
 
+    public void DrawPersistentOverlay
+    (
+        float horizontalDistance,
+        float verticalDistance
+    )
+    {
+        _closedListRenderHorizontalDistance = horizontalDistance;
+        _closedListRenderVerticalDistance   = verticalDistance;
+        VisualizeWithClosedList();
+    }
+
     public void Draw()
     {
         DrawMesh();

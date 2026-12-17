@@ -90,6 +90,12 @@ internal sealed class PluginCommands
 
         switch (args[0].ToLowerInvariant())
         {
+            case "debug":
+                windowHost.IsDebugOpen ^= true;
+                break;
+            case "editor":
+                windowHost.IsEditorOpen ^= true;
+                break;
             case "help":
                 HandleHelp(args, loc);
                 break;

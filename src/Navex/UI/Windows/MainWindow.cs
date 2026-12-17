@@ -1,76 +1,52 @@
-using Dalamud.Interface.Utility.Raii;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
-using Navex.Editor.View;
 using Navex.Hosting;
-using Navex.UI.Debug.Collision;
-using Navex.UI.Debug.Common;
-using Navex.UI.Debug.Layout;
-using Navex.UI.Debug.Mesh;
 using Navex.UI.Views;
 
 namespace Navex.UI.Windows;
 
-internal sealed class MainWindow
-(
-    PluginInfo              pluginInfo,
-    DebugDrawer             debugDrawer,
-    SettingsView            settingsView,
-    WaypointOverlayRenderer waypointOverlay,
-    DebugLayout             debugLayout,
-    DebugGameCollision      debugGameColl,
-    DebugNavmeshManager     debugNavmeshManager,
-    CustomizationEditorView customizationEditor
-)
-    : Window($"Navex {pluginInfo.Version}###Navex.MainWindow")
+internal sealed class MainWindow : Window
 {
-    public void StartFrame()
+    private readonly SettingsView settingsView;
+
+    private NavexTheme.ThemeScope? activeTheme;
+
+    public Action? OnOpenDebug { get; set; }
+
+    public Action? OnOpenEditor { get; set; }
+
+    public MainWindow
+    (
+        PluginInfo   pluginInfo,
+        SettingsView settingsView
+    )
+        : base($"Navex {pluginInfo.Version}###Navex.MainWindow")
     {
-        customizationEditor.Update();
-        debugDrawer.StartFrame();
+        this.settingsView = settingsView;
+        Flags             = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
+        Size              = new(720f, 500f);
+        SizeCondition     = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(580f,           380f),
+            MaximumSize = new Vector2(float.MaxValue, float.MaxValue)
+        };
     }
 
-    public void EndFrame()
+    public override void PreDraw() =>
+        activeTheme = NavexTheme.PushWindowTheme();
+
+    public override void PostDraw()
     {
-        debugGameColl.DrawVisualizers();
-        debugNavmeshManager.DrawRenderedPaths();
-        waypointOverlay.Draw();
-        debugDrawer.EndFrame();
+        activeTheme?.Dispose();
+        activeTheme = null;
     }
 
-    public override void Draw()
-    {
-        using var tabs = ImRaii.TabBar("Tabs");
-        if (!tabs)
-            return;
-
-        using (var tab = ImRaii.TabItem("配置"))
-        {
-            if (tab)
-                settingsView.Draw();
-        }
-
-        using (var tab = ImRaii.TabItem("布局"))
-        {
-            if (tab)
-                debugLayout.Draw();
-        }
-
-        using (var tab = ImRaii.TabItem("碰撞"))
-        {
-            if (tab)
-                debugGameColl.Draw();
-        }
-
-        using (var tab = ImRaii.TabItem("管理"))
-        {
-            if (tab)
-                debugNavmeshManager.Draw();
-        }
-
-        using (var tab = ImRaii.TabItem("自定义编辑器"))
-        {
-            if (tab)
-                customizationEditor.Draw();
-        }
-    }
+    public override void Draw() =>
+        settingsView.Draw
+        (
+            () => OnOpenDebug?.Invoke(),
+            () => OnOpenEditor?.Invoke()
+        );
 }

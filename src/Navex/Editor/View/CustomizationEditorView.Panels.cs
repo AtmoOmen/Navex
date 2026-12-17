@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Navex.Editor.Draft;
+using Navex.UI;
 using Operation = Navex.Editor.Draft.CustomizationPreviewBuilder.Operation;
 
 namespace Navex.Editor.View;
@@ -8,8 +9,8 @@ namespace Navex.Editor.View;
 internal sealed partial class CustomizationEditorView
 {
     private static readonly string[] Pages   = ["草稿", "场景", "构建参数", "预览与检查", "工作区"];
-    private static readonly Vector4  Accent  = new(0.33f, 0.85f, 0.75f, 1);
-    private static readonly Vector4  Warning = new(1, 0.72f, 0.32f, 1);
+    private static readonly Vector4  Accent  = NavexTheme.AccentHover;
+    private static readonly Vector4  Warning = NavexTheme.Warning;
 
     private void DrawNavigation(DraftDocument active)
     {
@@ -20,7 +21,7 @@ internal sealed partial class CustomizationEditorView
                 ImGui.GetContentRegionAvail().X > 115)
                 ImGui.SameLine();
             if (candidate == page)
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.08f, 0.45f, 0.41f, 1));
+                ImGui.PushStyleColor(ImGuiCol.Button, NavexTheme.Accent);
             var pressed = ImGui.Button(Pages[index]);
             if (candidate == page)
                 ImGui.PopStyleColor();
