@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Navex.Core.Data.Flight;
 
@@ -84,6 +85,7 @@ public sealed class FlightVolume
         L2Bits  = l2Bits;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int GetL0Index
     (
         int l0X,
@@ -92,6 +94,7 @@ public sealed class FlightVolume
     ) =>
         (((l0Y * L0CountZ) + l0Z) * L0CountX) + l0X;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetLocalIndex
     (
         int x,
@@ -100,6 +103,7 @@ public sealed class FlightVolume
     ) =>
         (((y << BLOCK_SHIFT) | z) << BLOCK_SHIFT) | x;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryWorldToVoxel
     (
         Vector3 point,
@@ -116,6 +120,7 @@ public sealed class FlightVolume
                (uint)vz < (uint)TotalVoxelsZ;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector3 VoxelToWorldCenter
     (
         int vx,
@@ -158,6 +163,7 @@ public sealed class FlightVolume
             BoundsMin.Z + (((l0Z * BLOCK_DIM) + l1Z + 0.5f) * BLOCK_DIM * LeafCellSize)
         );
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsSolidWorld
     (
         Vector3 point
@@ -165,6 +171,7 @@ public sealed class FlightVolume
         !TryWorldToVoxel(point, out var vx, out var vy, out var vz) ||
         IsSolidVoxel(vx, vy, vz);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsSolidVoxel
     (
         int vx,
@@ -188,6 +195,7 @@ public sealed class FlightVolume
         };
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsSolidInL1
     (
         int l0Val,
@@ -206,6 +214,7 @@ public sealed class FlightVolume
         };
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsSolidInL2
     (
         int l1Val,

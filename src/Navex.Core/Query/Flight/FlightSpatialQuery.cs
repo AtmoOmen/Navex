@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Navex.Core.Data;
 using Navex.Core.Data.Flight;
 
@@ -93,28 +94,59 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 {
                     var onZBorder = Math.Abs(z - cz) == r;
 
-                    for (var x = minX; x <= maxX; ++x)
+                    if (onYBorder ||
+                        onZBorder)
                     {
-                        if (!onYBorder &&
-                            !onZBorder &&
-                            Math.Abs(x - cx) != r)
+                        for (var x = minX; x <= maxX; ++x)
                         {
-                            continue;
+                            if (volume.IsSolidVoxel(x, y, z))
+                            {
+                                continue;
+                            }
+
+                            var candidate = volume.VoxelToWorldCenter(x, y, z);
+                            var distSq    = Vector3.DistanceSquared(point, candidate);
+
+                            if (distSq < bestDistSq)
+                            {
+                                bestDistSq = distSq;
+                                bestPoint  = candidate;
+                                found      = true;
+                            }
+                        }
+                    }
+                    else if (r <= maxRx)
+                    {
+                        var leftX = cx - r;
+
+                        if (leftX >= minX &&
+                            !volume.IsSolidVoxel(leftX, y, z))
+                        {
+                            var candidate = volume.VoxelToWorldCenter(leftX, y, z);
+                            var distSq    = Vector3.DistanceSquared(point, candidate);
+
+                            if (distSq < bestDistSq)
+                            {
+                                bestDistSq = distSq;
+                                bestPoint  = candidate;
+                                found      = true;
+                            }
                         }
 
-                        if (volume.IsSolidVoxel(x, y, z))
-                        {
-                            continue;
-                        }
+                        var rightX = cx + r;
 
-                        var candidate = volume.VoxelToWorldCenter(x, y, z);
-                        var distSq    = Vector3.DistanceSquared(point, candidate);
-
-                        if (distSq < bestDistSq)
+                        if (rightX <= maxX &&
+                            !volume.IsSolidVoxel(rightX, y, z))
                         {
-                            bestDistSq = distSq;
-                            bestPoint  = candidate;
-                            found      = true;
+                            var candidate = volume.VoxelToWorldCenter(rightX, y, z);
+                            var distSq    = Vector3.DistanceSquared(point, candidate);
+
+                            if (distSq < bestDistSq)
+                            {
+                                bestDistSq = distSq;
+                                bestPoint  = candidate;
+                                found      = true;
+                            }
                         }
                     }
                 }
@@ -166,16 +198,51 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         var sx    = MathF.Sign(delta.X);
         var sy    = MathF.Sign(delta.Y);
         var sz    = MathF.Sign(delta.Z);
+        var invDeltaX = sx != 0 ?
+                            1f / delta.X :
+                            0f;
+        var invDeltaY = sy != 0 ?
+                            1f / delta.Y :
+                            0f;
+        var invDeltaZ = sz != 0 ?
+                            1f / delta.Z :
+                            0f;
 
+        var cellSize   = volume.LeafCellSize;
+        var cellHeight = volume.LeafCellHeight;
         var invDx = sx != 0 ?
-                        MathF.Abs(volume.LeafCellSize / delta.X) :
+                        MathF.Abs(cellSize * invDeltaX) :
                         float.PositiveInfinity;
         var invDy = sy != 0 ?
-                        MathF.Abs(volume.LeafCellHeight / delta.Y) :
+                        MathF.Abs(cellHeight * invDeltaY) :
                         float.PositiveInfinity;
         var invDz = sz != 0 ?
-                        MathF.Abs(volume.LeafCellSize / delta.Z) :
+                        MathF.Abs(cellSize * invDeltaZ) :
                         float.PositiveInfinity;
+
+        var boundsMinX = volume.BoundsMin.X;
+        var boundsMinY = volume.BoundsMin.Y;
+        var boundsMinZ = volume.BoundsMin.Z;
+        var l0Cells    = volume.L0Cells;
+        var l1Cells    = volume.L1Cells;
+        var l2Bits     = volume.L2Bits;
+        var l0CountX   = volume.L0CountX;
+        var l0CountZ   = volume.L0CountZ;
+        var totalX     = (uint)volume.TotalVoxelsX;
+        var totalY     = (uint)volume.TotalVoxelsY;
+        var totalZ     = (uint)volume.TotalVoxelsZ;
+        var l0SizeX    = FlightVolume.REGION_VOXEL_DIM * cellSize;
+        var l0SizeY    = FlightVolume.REGION_VOXEL_DIM * cellHeight;
+        var l0SizeZ    = FlightVolume.REGION_VOXEL_DIM * cellSize;
+        var l1SizeX    = FlightVolume.BLOCK_DIM        * cellSize;
+        var l1SizeY    = FlightVolume.BLOCK_DIM        * cellHeight;
+        var l1SizeZ    = FlightVolume.BLOCK_DIM        * cellSize;
+        var endL0X     = endX >> FlightVolume.REGION_VOXEL_SHIFT;
+        var endL0Y     = endY >> FlightVolume.REGION_VOXEL_SHIFT;
+        var endL0Z     = endZ >> FlightVolume.REGION_VOXEL_SHIFT;
+        var endG1X     = endX >> FlightVolume.BLOCK_SHIFT;
+        var endG1Y     = endY >> FlightVolume.BLOCK_SHIFT;
+        var endG1Z     = endZ >> FlightVolume.BLOCK_SHIFT;
 
         var t              = 0f;
         var ddaInitialized = false;
@@ -188,7 +255,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
             var l0X   = vx >> FlightVolume.REGION_VOXEL_SHIFT;
             var l0Y   = vy >> FlightVolume.REGION_VOXEL_SHIFT;
             var l0Z   = vz >> FlightVolume.REGION_VOXEL_SHIFT;
-            var l0Val = volume.L0Cells[volume.GetL0Index(l0X, l0Y, l0Z)];
+            var l0Val = l0Cells[(((l0Y * l0CountZ) + l0Z) * l0CountX) + l0X];
 
             switch (l0Val)
             {
@@ -197,14 +264,33 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
 
                 case FlightVolume.CELL_EMPTY:
                 {
-                    if (l0X == endX >> FlightVolume.REGION_VOXEL_SHIFT &&
-                        l0Y == endY >> FlightVolume.REGION_VOXEL_SHIFT &&
-                        l0Z == endZ >> FlightVolume.REGION_VOXEL_SHIFT)
+                    if (l0X == endL0X &&
+                        l0Y == endL0Y &&
+                        l0Z == endL0Z)
                     {
                         return true;
                     }
 
-                    t = AdvanceToBlockExit(from, delta, volume, l0X, l0Y, l0Z, FlightVolume.REGION_VOXEL_DIM, sx, sy, sz, t);
+                    t = AdvanceToBlockExit
+                    (
+                        from,
+                        invDeltaX,
+                        invDeltaY,
+                        invDeltaZ,
+                        boundsMinX,
+                        boundsMinY,
+                        boundsMinZ,
+                        l0SizeX,
+                        l0SizeY,
+                        l0SizeZ,
+                        l0X,
+                        l0Y,
+                        l0Z,
+                        sx,
+                        sy,
+                        sz,
+                        t
+                    );
 
                     if (t >= 1f)
                     {
@@ -227,7 +313,10 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
             var l1Y     = (vy >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
             var l1Z     = (vz >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
             var l1Local = FlightVolume.GetLocalIndex(l1X, l1Y, l1Z);
-            var l1Val   = volume.L1Cells[((l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT) + l1Local];
+            var l1Val   = l1Cells[((l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT) + l1Local];
+            var g1X     = (l0X * FlightVolume.BLOCK_DIM) + l1X;
+            var g1Y     = (l0Y * FlightVolume.BLOCK_DIM) + l1Y;
+            var g1Z     = (l0Z * FlightVolume.BLOCK_DIM) + l1Z;
 
             switch (l1Val)
             {
@@ -236,18 +325,33 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
 
                 case FlightVolume.CELL_EMPTY:
                 {
-                    var g1X = (l0X * FlightVolume.BLOCK_DIM) + l1X;
-                    var g1Y = (l0Y * FlightVolume.BLOCK_DIM) + l1Y;
-                    var g1Z = (l0Z * FlightVolume.BLOCK_DIM) + l1Z;
-
-                    if (g1X == endX >> FlightVolume.BLOCK_SHIFT &&
-                        g1Y == endY >> FlightVolume.BLOCK_SHIFT &&
-                        g1Z == endZ >> FlightVolume.BLOCK_SHIFT)
+                    if (g1X == endG1X &&
+                        g1Y == endG1Y &&
+                        g1Z == endG1Z)
                     {
                         return true;
                     }
 
-                    t = AdvanceToBlockExit(from, delta, volume, g1X, g1Y, g1Z, FlightVolume.BLOCK_DIM, sx, sy, sz, t);
+                    t = AdvanceToBlockExit
+                    (
+                        from,
+                        invDeltaX,
+                        invDeltaY,
+                        invDeltaZ,
+                        boundsMinX,
+                        boundsMinY,
+                        boundsMinZ,
+                        l1SizeX,
+                        l1SizeY,
+                        l1SizeZ,
+                        g1X,
+                        g1Y,
+                        g1Z,
+                        sx,
+                        sy,
+                        sz,
+                        t
+                    );
 
                     if (t >= 1f)
                     {
@@ -266,60 +370,77 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 }
             }
 
-            var bitIndex = FlightVolume.GetLocalIndex(vx & FlightVolume.BLOCK_MASK, vy & FlightVolume.BLOCK_MASK, vz & FlightVolume.BLOCK_MASK);
-            var word     = volume.L2Bits[((l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK) + (bitIndex >> 6)];
-
-            if ((word & (1UL << (bitIndex & 63))) != 0UL)
-            {
-                return false;
-            }
-
-            if (vx == endX &&
-                vy == endY &&
-                vz == endZ)
-            {
-                return true;
-            }
+            var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
 
             if (!ddaInitialized)
             {
-                nextTx         = ComputeNextAxisT(from.X, delta.X, volume.BoundsMin.X, volume.LeafCellSize,   vx, sx, invDx);
-                nextTy         = ComputeNextAxisT(from.Y, delta.Y, volume.BoundsMin.Y, volume.LeafCellHeight, vy, sy, invDy);
-                nextTz         = ComputeNextAxisT(from.Z, delta.Z, volume.BoundsMin.Z, volume.LeafCellSize,   vz, sz, invDz);
+                nextTx         = ComputeAxisT(from.X, invDeltaX, boundsMinX, cellSize,   vx, sx);
+                nextTy         = ComputeAxisT(from.Y, invDeltaY, boundsMinY, cellHeight, vy, sy);
+                nextTz         = ComputeAxisT(from.Z, invDeltaZ, boundsMinZ, cellSize,   vz, sz);
                 ddaInitialized = true;
             }
 
-            if (nextTx <= nextTy &&
-                nextTx <= nextTz)
+            while (true)
             {
-                vx     += sx;
-                t      =  nextTx;
-                nextTx += invDx;
-            }
-            else if (nextTy <= nextTz)
-            {
-                vy     += sy;
-                t      =  nextTy;
-                nextTy += invDy;
-            }
-            else
-            {
-                vz     += sz;
-                t      =  nextTz;
-                nextTz += invDz;
-            }
+                var bitIndex = FlightVolume.GetLocalIndex(vx & FlightVolume.BLOCK_MASK, vy & FlightVolume.BLOCK_MASK, vz & FlightVolume.BLOCK_MASK);
 
-            if ((uint)vx >= (uint)volume.TotalVoxelsX ||
-                (uint)vy >= (uint)volume.TotalVoxelsY ||
-                (uint)vz >= (uint)volume.TotalVoxelsZ)
-            {
-                return false;
+                if ((l2Bits[wordBase + (bitIndex >> 6)] & (1UL << (bitIndex & 63))) != 0UL)
+                {
+                    return false;
+                }
+
+                if (vx == endX &&
+                    vy == endY &&
+                    vz == endZ)
+                {
+                    return true;
+                }
+
+                if (nextTx <= nextTy &&
+                    nextTx <= nextTz)
+                {
+                    vx     += sx;
+                    t      =  nextTx;
+                    nextTx += invDx;
+                }
+                else if (nextTy <= nextTz)
+                {
+                    vy     += sy;
+                    t      =  nextTy;
+                    nextTy += invDy;
+                }
+                else
+                {
+                    vz     += sz;
+                    t      =  nextTz;
+                    nextTz += invDz;
+                }
+
+                if (t >= 1f)
+                {
+                    return true;
+                }
+
+                if ((uint)vx >= totalX ||
+                    (uint)vy >= totalY ||
+                    (uint)vz >= totalZ)
+                {
+                    return false;
+                }
+
+                if (vx >> FlightVolume.BLOCK_SHIFT != g1X ||
+                    vy >> FlightVolume.BLOCK_SHIFT != g1Y ||
+                    vz >> FlightVolume.BLOCK_SHIFT != g1Z)
+                {
+                    break;
+                }
             }
         }
 
         return true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool SegmentIntersectsSphere
     (
         Vector3 a,
@@ -337,40 +458,43 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         return Vector3.DistanceSquared(closest, center) < radius * radius;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float AdvanceToBlockExit
     (
-        Vector3      from,
-        Vector3      delta,
-        FlightVolume volume,
-        int          blockX,
-        int          blockY,
-        int          blockZ,
-        int          voxelsPerBlock,
-        int          sx,
-        int          sy,
-        int          sz,
-        float        currentT
+        Vector3 from,
+        float   invDeltaX,
+        float   invDeltaY,
+        float   invDeltaZ,
+        float   boundsMinX,
+        float   boundsMinY,
+        float   boundsMinZ,
+        float   sizeX,
+        float   sizeY,
+        float   sizeZ,
+        int     blockX,
+        int     blockY,
+        int     blockZ,
+        int     sx,
+        int     sy,
+        int     sz,
+        float   currentT
     )
     {
-        var sizeX = voxelsPerBlock * volume.LeafCellSize;
-        var sizeY = voxelsPerBlock * volume.LeafCellHeight;
-        var sizeZ = voxelsPerBlock * volume.LeafCellSize;
-
-        var tx = ComputeBlockBoundaryT(from.X, delta.X, volume.BoundsMin.X, sizeX, blockX, sx);
-        var ty = ComputeBlockBoundaryT(from.Y, delta.Y, volume.BoundsMin.Y, sizeY, blockY, sy);
-        var tz = ComputeBlockBoundaryT(from.Z, delta.Z, volume.BoundsMin.Z, sizeZ, blockZ, sz);
-
+        var tx    = ComputeAxisT(from.X, invDeltaX, boundsMinX, sizeX, blockX, sx);
+        var ty    = ComputeAxisT(from.Y, invDeltaY, boundsMinY, sizeY, blockY, sy);
+        var tz    = ComputeAxisT(from.Z, invDeltaZ, boundsMinZ, sizeZ, blockZ, sz);
         var exitT = MathF.Min(tx, MathF.Min(ty, tz));
         return MathF.Max(exitT + 1e-5f, currentT + 1e-5f);
     }
 
-    private static float ComputeBlockBoundaryT
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float ComputeAxisT
     (
         float origin,
-        float dir,
+        float invDir,
         float boundsMin,
-        float blockSize,
-        int   blockIndex,
+        float cellSize,
+        int   index,
         int   step
     )
     {
@@ -380,30 +504,8 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         }
 
         var boundary = step > 0 ?
-                           boundsMin + ((blockIndex + 1) * blockSize) :
-                           boundsMin + (blockIndex       * blockSize);
-        return (boundary - origin) / dir;
-    }
-
-    private static float ComputeNextAxisT
-    (
-        float origin,
-        float dir,
-        float boundsMin,
-        float cellSize,
-        int   voxel,
-        int   step,
-        float fallback
-    )
-    {
-        if (step == 0)
-        {
-            return fallback;
-        }
-
-        var boundary = step > 0 ?
-                           boundsMin + ((voxel + 1) * cellSize) :
-                           boundsMin + (voxel       * cellSize);
-        return (boundary - origin) / dir;
+                           boundsMin + ((index + 1) * cellSize) :
+                           boundsMin + (index       * cellSize);
+        return (boundary - origin) * invDir;
     }
 }

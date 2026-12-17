@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Navex.Core.Data;
 using Navex.Core.Data.Flight;
 using Navex.Core.Navigation.Enums;
@@ -41,11 +42,13 @@ public sealed class FlightPlanner : IFlightPlanner
     [ThreadStatic]
     private static HighLevelSearchScratch? HighLevelScratch;
 
-    private readonly record struct VoxelCoord
+    [ThreadStatic]
+    private static LocalVoxelSearchScratch? LocalVoxelScratch;
+
+    private readonly record struct AnchorPoint
     (
-        int X,
-        int Y,
-        int Z
+        Vector3 Position,
+        bool    NeedsLocalBridge
     );
 
     private struct HighLevelNodeState
@@ -73,6 +76,8 @@ public sealed class FlightPlanner : IFlightPlanner
 
         public PriorityQueue<int, float> OpenSet { get; } = new(256);
 
+        public List<AnchorPoint> Anchors { get; } = new(32);
+
         public void Prepare
         (
             int nodeCount
@@ -94,14 +99,17 @@ public sealed class FlightPlanner : IFlightPlanner
             }
 
             OpenSet.Clear();
+            Anchors.Clear();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsVisited
         (
             int nodeIndex
         ) =>
             Generations[nodeIndex] == CurrentGeneration;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void MarkVisited
         (
             int nodeIndex
@@ -109,20 +117,148 @@ public sealed class FlightPlanner : IFlightPlanner
             Generations[nodeIndex] = CurrentGeneration;
     }
 
-    private sealed class LocalVoxelNode
-    (
-        VoxelCoord parent,
-        bool       hasParent,
-        float      g
-    )
+    private struct LocalVoxelNodeState
     {
-        public VoxelCoord Parent { get; set; } = parent;
+        public long Key;
 
-        public bool HasParent { get; set; } = hasParent;
+        public int ParentIndex;
 
-        public float G { get; set; } = g;
+        public float G;
 
-        public bool Closed { get; set; }
+        public bool Closed;
+    }
+
+    private sealed class LocalVoxelSearchScratch
+    {
+        private const int INITIAL_NODE_CAPACITY = 2048;
+
+        private const int INITIAL_BUCKET_CAPACITY = 4096;
+
+        private int[]  buckets           = new int[INITIAL_BUCKET_CAPACITY];
+        private uint[] bucketGenerations = new uint[INITIAL_BUCKET_CAPACITY];
+        private uint   currentGeneration;
+
+        public LocalVoxelNodeState[] Nodes { get; private set; } = new LocalVoxelNodeState[INITIAL_NODE_CAPACITY];
+
+        public int NodeCount { get; private set; }
+
+        public PriorityQueue<int, float> OpenSet { get; } = new(1024);
+
+        public void Prepare()
+        {
+            NodeCount = 0;
+            currentGeneration++;
+
+            if (currentGeneration == 0)
+            {
+                Array.Clear(bucketGenerations);
+                currentGeneration = 1;
+            }
+
+            OpenSet.Clear();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryFindNode
+        (
+            long    key,
+            out int nodeIndex
+        )
+        {
+            var mask = buckets.Length - 1;
+            var slot = HashVoxelKey(key) & mask;
+
+            while (bucketGenerations[slot] == currentGeneration)
+            {
+                var idx = buckets[slot];
+
+                if (Nodes[idx].Key == key)
+                {
+                    nodeIndex = idx;
+                    return true;
+                }
+
+                slot = (slot + 1) & mask;
+            }
+
+            nodeIndex = -1;
+            return false;
+        }
+
+        public int AddNode
+        (
+            long  key,
+            int   parentIndex,
+            float g
+        )
+        {
+            if ((NodeCount + 1) * 10 >= buckets.Length * 6)
+            {
+                GrowBuckets();
+            }
+
+            if (NodeCount == Nodes.Length)
+            {
+                var expanded = new LocalVoxelNodeState[Nodes.Length * 2];
+                Array.Copy(Nodes, expanded, NodeCount);
+                Nodes = expanded;
+            }
+
+            var     nodeIndex = NodeCount++;
+            ref var node      = ref Nodes[nodeIndex];
+            node.Key         = key;
+            node.ParentIndex = parentIndex;
+            node.G           = g;
+            node.Closed      = false;
+
+            InsertBucket(key, nodeIndex);
+            return nodeIndex;
+        }
+
+        private void GrowBuckets()
+        {
+            var newCapacity = buckets.Length * 2;
+            buckets           = new int[newCapacity];
+            bucketGenerations = new uint[newCapacity];
+            currentGeneration = 1;
+
+            for (var i = 0; i < NodeCount; ++i)
+            {
+                InsertBucket(Nodes[i].Key, i);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void InsertBucket
+        (
+            long key,
+            int  nodeIndex
+        )
+        {
+            var mask = buckets.Length - 1;
+            var slot = HashVoxelKey(key) & mask;
+
+            while (bucketGenerations[slot] == currentGeneration)
+            {
+                slot = (slot + 1) & mask;
+            }
+
+            bucketGenerations[slot] = currentGeneration;
+            buckets[slot]           = nodeIndex;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int HashVoxelKey
+        (
+            long key
+        )
+        {
+            var hash = (ulong)key;
+            hash ^= hash >> 33;
+            hash *= 0xff51afd7ed558ccdUL;
+            hash ^= hash >> 33;
+            return (int)hash;
+        }
     }
 
     public NavigationPath Plan
@@ -179,9 +315,9 @@ public sealed class FlightPlanner : IFlightPlanner
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
         }
 
-        var rawWaypoints = new List<Vector3>(anchors.Count * 4)
+        var rawWaypoints = new List<Vector3>(anchors.Count * 2)
         {
-            anchors[0]
+            anchors[0].Position
         };
 
         var fullyConnected = true;
@@ -191,13 +327,22 @@ public sealed class FlightPlanner : IFlightPlanner
         {
             cancel.ThrowIfCancellationRequested();
 
+            var nextAnchor = anchors[currentIndex + 1];
+
+            if (!nextAnchor.NeedsLocalBridge)
+            {
+                AppendWaypoint(rawWaypoints, nextAnchor.Position);
+                currentIndex++;
+                continue;
+            }
+
             var segStart  = rawWaypoints[^1];
             var connected = false;
             var maxLook   = Math.Min(anchors.Count - 1, currentIndex + 3);
 
             for (var targetIndex = maxLook; targetIndex >= currentIndex + 1; --targetIndex)
             {
-                var segEnd = anchors[targetIndex];
+                var segEnd = anchors[targetIndex].Position;
 
                 if (!FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance))
                 {
@@ -214,7 +359,7 @@ public sealed class FlightPlanner : IFlightPlanner
             {
                 for (var targetIndex = currentIndex + 1; targetIndex <= maxLook; ++targetIndex)
                 {
-                    var segEnd = anchors[targetIndex];
+                    var segEnd = anchors[targetIndex].Position;
 
                     if (!TryFindLocalVoxelPath(volume, segStart, segEnd, request.Avoidance, cancel, out var localPath))
                     {
@@ -247,7 +392,7 @@ public sealed class FlightPlanner : IFlightPlanner
                    BuildResult(start, tightened[^1], request.Destination, request.DestinationTolerance, tightened, fullyConnected);
     }
 
-    private static List<Vector3> FindHighLevelAnchors
+    private static List<AnchorPoint> FindHighLevelAnchors
     (
         FlightVolume         volume,
         FlightGraph          graph,
@@ -259,27 +404,29 @@ public sealed class FlightPlanner : IFlightPlanner
         CancellationToken    cancel
     )
     {
-        if (startNode == endNode)
-        {
-            return [start, end];
-        }
-
         var scratch = HighLevelScratch ??= new();
         scratch.Prepare(graph.Nodes.Length);
+
+        var anchors = scratch.Anchors;
+
+        if (startNode == endNode)
+        {
+            anchors.Add(new(start, false));
+            anchors.Add(new(end, true));
+            return anchors;
+        }
 
         var states  = scratch.States;
         var openSet = scratch.OpenSet;
 
         scratch.MarkVisited(startNode);
-        states[startNode] = new()
-        {
-            ParentNodeIndex   = FlightGraph.NO_NODE,
-            Position          = start,
-            BridgePortalPoint = start,
-            G                 = 0f,
-            Closed            = false,
-            NeedsLocalBridge  = false
-        };
+        ref var startState = ref states[startNode];
+        startState.ParentNodeIndex   = FlightGraph.NO_NODE;
+        startState.Position          = start;
+        startState.BridgePortalPoint = start;
+        startState.G                 = 0f;
+        startState.Closed            = false;
+        startState.NeedsLocalBridge  = false;
         openSet.Enqueue(startNode, Vector3.Distance(start, end));
 
         var reached    = false;
@@ -314,6 +461,32 @@ public sealed class FlightPlanner : IFlightPlanner
             {
                 reached = true;
                 break;
+            }
+
+            if (currentIdx       != startNode &&
+                (iterations & 7) == 0         &&
+                FlightSpatialQuery.HasLineOfSight(volume, current.Position, end, avoidance))
+            {
+                var directEndG = current.G + Vector3.Distance(current.Position, end);
+                var endVisited = scratch.IsVisited(endNode);
+
+                if (!endVisited ||
+                    directEndG < states[endNode].G)
+                {
+                    if (!endVisited)
+                    {
+                        scratch.MarkVisited(endNode);
+                    }
+
+                    ref var endState = ref states[endNode];
+                    endState.ParentNodeIndex   = currentIdx;
+                    endState.Position          = end;
+                    endState.BridgePortalPoint = end;
+                    endState.G                 = directEndG;
+                    endState.Closed            = false;
+                    endState.NeedsLocalBridge  = false;
+                    openSet.Enqueue(endNode, directEndG);
+                }
             }
 
             var candidateParent = current.ParentNodeIndex != FlightGraph.NO_NODE &&
@@ -353,31 +526,28 @@ public sealed class FlightPlanner : IFlightPlanner
                     scratch.MarkVisited(nextIdx);
                 }
 
-                states[nextIdx] = new()
-                {
-                    ParentNodeIndex   = candidateParent,
-                    Position          = nextPos,
-                    BridgePortalPoint = portal.PortalPoint,
-                    G                 = tentativeG,
-                    Closed            = false,
-                    NeedsLocalBridge  = false
-                };
+                ref var nextState = ref states[nextIdx];
+                nextState.ParentNodeIndex   = candidateParent;
+                nextState.Position          = nextPos;
+                nextState.BridgePortalPoint = portal.PortalPoint;
+                nextState.G                 = tentativeG;
+                nextState.Closed            = false;
+                nextState.NeedsLocalBridge  = false;
                 openSet.Enqueue(nextIdx, tentativeG + Vector3.Distance(nextPos, end));
             }
         }
 
         if (!reached)
         {
-            return [];
+            return anchors;
         }
 
-        var anchors = new List<Vector3>(16);
-        var cursor  = endNode;
+        var cursor = endNode;
 
         while (cursor != FlightGraph.NO_NODE)
         {
             ref readonly var state = ref states[cursor];
-            anchors.Add(state.Position);
+            anchors.Add(new(state.Position, state.NeedsLocalBridge));
 
             if (cursor == startNode)
             {
@@ -392,7 +562,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
                 if (portalPt is { } openPortalPt)
                 {
-                    anchors.Add(openPortalPt);
+                    anchors.Add(new(openPortalPt, true));
                 }
             }
 
@@ -546,11 +716,14 @@ public sealed class FlightPlanner : IFlightPlanner
             return false;
         }
 
-        var startCoord = new VoxelCoord(sx, sy, sz);
-        var endCoord   = new VoxelCoord(ex, ey, ez);
+        var startKey   = PackVoxelKey(sx, sy, sz);
+        var endKey     = PackVoxelKey(ex, ey, ez);
         var endBlockX  = ex >> FlightVolume.BLOCK_SHIFT;
         var endBlockY  = ey >> FlightVolume.BLOCK_SHIFT;
         var endBlockZ  = ez >> FlightVolume.BLOCK_SHIFT;
+        var cellSize   = volume.LeafCellSize;
+        var cellHeight = volume.LeafCellHeight;
+        var hasAvoid   = avoidance is { IsActive: true };
 
         var minX = Math.Max(0, Math.Min(sx, ex) - LOCAL_SEARCH_MARGIN_VOXELS);
         var maxX = Math.Min(volume.TotalVoxelsX - 1, Math.Max(sx, ex) + LOCAL_SEARCH_MARGIN_VOXELS);
@@ -559,16 +732,16 @@ public sealed class FlightPlanner : IFlightPlanner
         var minZ = Math.Max(0, Math.Min(sz, ez) - LOCAL_SEARCH_MARGIN_VOXELS);
         var maxZ = Math.Min(volume.TotalVoxelsZ - 1, Math.Max(sz, ez) + LOCAL_SEARCH_MARGIN_VOXELS);
 
-        var openSet = new PriorityQueue<VoxelCoord, float>();
-        var nodes = new Dictionary<VoxelCoord, LocalVoxelNode>(1024)
-        {
-            [startCoord] = new(default, false, 0f)
-        };
-        openSet.Enqueue(startCoord, Heuristic(startCoord, endCoord, volume));
+        var scratch = LocalVoxelScratch ??= new();
+        scratch.Prepare();
 
-        var reached    = false;
-        var reachedEnd = endCoord;
-        var iterations = 0;
+        var openSet    = scratch.OpenSet;
+        var startIndex = scratch.AddNode(startKey, -1, 0f);
+        openSet.Enqueue(startIndex, Heuristic(sx, sy, sz, ex, ey, ez, cellSize, cellHeight));
+
+        var reached         = false;
+        var reachedEndIndex = -1;
+        var iterations      = 0;
 
         while (openSet.Count > 0 &&
                iterations    < MAX_LOCAL_VOXEL_ITERATIONS)
@@ -580,8 +753,8 @@ public sealed class FlightPlanner : IFlightPlanner
 
             iterations++;
 
-            var currentCoord = openSet.Dequeue();
-            var current      = nodes[currentCoord];
+            var     currentIndex = openSet.Dequeue();
+            ref var current      = ref scratch.Nodes[currentIndex];
 
             if (current.Closed)
             {
@@ -590,31 +763,56 @@ public sealed class FlightPlanner : IFlightPlanner
 
             current.Closed = true;
 
-            if (currentCoord == endCoord)
-            {
-                reached    = true;
-                reachedEnd = currentCoord;
-                break;
-            }
+            var currentKey = current.Key;
+            var currentG   = current.G;
 
-            var currentPos = volume.VoxelToWorldCenter(currentCoord.X, currentCoord.Y, currentCoord.Z);
-
-            if ((iterations & 63) == 0 &&
-                FlightSpatialQuery.HasLineOfSight(volume, currentPos, end, avoidance))
+            if (currentKey == endKey)
             {
-                nodes[endCoord] = new(currentCoord, true, current.G + Vector3.Distance(currentPos, end));
                 reached         = true;
-                reachedEnd      = endCoord;
+                reachedEndIndex = currentIndex;
                 break;
             }
 
-            var curBlockX = currentCoord.X >> FlightVolume.BLOCK_SHIFT;
-            var curBlockY = currentCoord.Y >> FlightVolume.BLOCK_SHIFT;
-            var curBlockZ = currentCoord.Z >> FlightVolume.BLOCK_SHIFT;
+            UnpackVoxelKey(currentKey, out var cx, out var cy, out var cz);
+
+            var currentPos = Vector3.Zero;
+
+            if ((iterations & 63) == 0)
+            {
+                currentPos = volume.VoxelToWorldCenter(cx, cy, cz);
+
+                if (FlightSpatialQuery.HasLineOfSight(volume, currentPos, end, avoidance))
+                {
+                    var endG = currentG + Vector3.Distance(currentPos, end);
+
+                    if (scratch.TryFindNode(endKey, out var existingEndIndex))
+                    {
+                        ref var existingEnd = ref scratch.Nodes[existingEndIndex];
+                        existingEnd.ParentIndex = currentIndex;
+                        existingEnd.G           = endG;
+                        reachedEndIndex         = existingEndIndex;
+                    }
+                    else
+                    {
+                        reachedEndIndex = scratch.AddNode(endKey, currentIndex, endG);
+                    }
+
+                    reached = true;
+                    break;
+                }
+            }
+            else if (hasAvoid)
+            {
+                currentPos = volume.VoxelToWorldCenter(cx, cy, cz);
+            }
+
+            var curBlockX = cx >> FlightVolume.BLOCK_SHIFT;
+            var curBlockY = cy >> FlightVolume.BLOCK_SHIFT;
+            var curBlockZ = cz >> FlightVolume.BLOCK_SHIFT;
             var canSkipL1 = (curBlockX != endBlockX ||
                              curBlockY != endBlockY ||
                              curBlockZ != endBlockZ) &&
-                            IsEmptyL1Block(volume, currentCoord.X, currentCoord.Y, currentCoord.Z);
+                            IsEmptyL1Block(volume, cx, cy, cz);
 
             for (var dir = 0; dir < 6; ++dir)
             {
@@ -622,29 +820,30 @@ public sealed class FlightPlanner : IFlightPlanner
                 var dy = NeighborDY[dir];
                 var dz = NeighborDZ[dir];
 
-                int nx;
-                int ny;
-                int nz;
+                int  nx;
+                int  ny;
+                int  nz;
+                bool knownEmpty;
 
                 if (canSkipL1)
                 {
                     var jumpX = dx switch
                     {
-                        > 0 => (currentCoord.X & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
-                        < 0 => (currentCoord.X & ~FlightVolume.BLOCK_MASK) - 1,
-                        _   => currentCoord.X
+                        > 0 => (cx & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
+                        < 0 => (cx & ~FlightVolume.BLOCK_MASK) - 1,
+                        _   => cx
                     };
                     var jumpY = dy switch
                     {
-                        > 0 => (currentCoord.Y & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
-                        < 0 => (currentCoord.Y & ~FlightVolume.BLOCK_MASK) - 1,
-                        _   => currentCoord.Y
+                        > 0 => (cy & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
+                        < 0 => (cy & ~FlightVolume.BLOCK_MASK) - 1,
+                        _   => cy
                     };
                     var jumpZ = dz switch
                     {
-                        > 0 => (currentCoord.Z & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
-                        < 0 => (currentCoord.Z & ~FlightVolume.BLOCK_MASK) - 1,
-                        _   => currentCoord.Z
+                        > 0 => (cz & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
+                        < 0 => (cz & ~FlightVolume.BLOCK_MASK) - 1,
+                        _   => cz
                     };
 
                     if (jumpX >= minX &&
@@ -655,22 +854,25 @@ public sealed class FlightPlanner : IFlightPlanner
                         jumpZ <= maxZ &&
                         IsEmptyL1Block(volume, jumpX, jumpY, jumpZ))
                     {
-                        nx = jumpX;
-                        ny = jumpY;
-                        nz = jumpZ;
+                        nx         = jumpX;
+                        ny         = jumpY;
+                        nz         = jumpZ;
+                        knownEmpty = true;
                     }
                     else
                     {
-                        nx = currentCoord.X + dx;
-                        ny = currentCoord.Y + dy;
-                        nz = currentCoord.Z + dz;
+                        nx         = cx + dx;
+                        ny         = cy + dy;
+                        nz         = cz + dz;
+                        knownEmpty = false;
                     }
                 }
                 else
                 {
-                    nx = currentCoord.X + dx;
-                    ny = currentCoord.Y + dy;
-                    nz = currentCoord.Z + dz;
+                    nx         = cx + dx;
+                    ny         = cy + dy;
+                    nz         = cz + dz;
+                    knownEmpty = false;
                 }
 
                 if (nx < minX ||
@@ -683,47 +885,52 @@ public sealed class FlightPlanner : IFlightPlanner
                     continue;
                 }
 
-                if (volume.IsSolidVoxel(nx, ny, nz))
+                if (!knownEmpty &&
+                    volume.IsSolidVoxel(nx, ny, nz))
                 {
                     continue;
                 }
 
-                var nextCoord = new VoxelCoord(nx, ny, nz);
+                var nextKey = PackVoxelKey(nx, ny, nz);
+                var exists  = scratch.TryFindNode(nextKey, out var existingIndex);
 
-                if (nodes.TryGetValue(nextCoord, out var existing) &&
-                    existing.Closed)
+                if (exists &&
+                    scratch.Nodes[existingIndex].Closed)
                 {
                     continue;
                 }
 
-                var stepCount = Math.Abs(nx - currentCoord.X) + Math.Abs(ny - currentCoord.Y) + Math.Abs(nz - currentCoord.Z);
+                var stepCount = Math.Abs(nx - cx) + Math.Abs(ny - cy) + Math.Abs(nz - cz);
                 var stepDist = dy != 0 ?
-                                   volume.LeafCellHeight * stepCount :
-                                   volume.LeafCellSize   * stepCount;
-                var nextPos      = volume.VoxelToWorldCenter(nx, ny, nz);
-                var avoidPenalty = ComputeAvoidancePenalty(currentPos, nextPos, avoidance);
-                var tentativeG   = current.G + stepDist + avoidPenalty;
+                                   cellHeight * stepCount :
+                                   cellSize   * stepCount;
+                var avoidPenalty = hasAvoid ?
+                                       ComputeAvoidancePenalty(currentPos, volume.VoxelToWorldCenter(nx, ny, nz), avoidance) :
+                                       0f;
+                var tentativeG = currentG + stepDist + avoidPenalty;
 
-                if (existing   != null &&
-                    tentativeG >= existing.G)
+                if (exists &&
+                    tentativeG >= scratch.Nodes[existingIndex].G)
                 {
                     continue;
                 }
 
-                var f = tentativeG + Heuristic(nextCoord, endCoord, volume);
+                var f = tentativeG + Heuristic(nx, ny, nz, ex, ey, ez, cellSize, cellHeight);
+                int nextIndex;
 
-                if (existing == null)
+                if (exists)
                 {
-                    nodes[nextCoord] = new(currentCoord, true, tentativeG);
+                    ref var existing = ref scratch.Nodes[existingIndex];
+                    existing.ParentIndex = currentIndex;
+                    existing.G           = tentativeG;
+                    nextIndex            = existingIndex;
                 }
                 else
                 {
-                    existing.Parent    = currentCoord;
-                    existing.HasParent = true;
-                    existing.G         = tentativeG;
+                    nextIndex = scratch.AddNode(nextKey, currentIndex, tentativeG);
                 }
 
-                openSet.Enqueue(nextCoord, f);
+                openSet.Enqueue(nextIndex, f);
             }
         }
 
@@ -732,24 +939,28 @@ public sealed class FlightPlanner : IFlightPlanner
             return false;
         }
 
-        var cursor = reachedEnd;
+        var cursor = reachedEndIndex;
 
-        while (true)
+        while (cursor >= 0)
         {
-            var node = nodes[cursor];
+            ref readonly var node = ref scratch.Nodes[cursor];
 
-            if (!node.HasParent)
+            if (node.ParentIndex < 0)
             {
                 break;
             }
 
-            path.Add
-            (
-                cursor == endCoord ?
-                    end :
-                    volume.VoxelToWorldCenter(cursor.X, cursor.Y, cursor.Z)
-            );
-            cursor = node.Parent;
+            if (node.Key == endKey)
+            {
+                path.Add(end);
+            }
+            else
+            {
+                UnpackVoxelKey(node.Key, out var vx, out var vy, out var vz);
+                path.Add(volume.VoxelToWorldCenter(vx, vy, vz));
+            }
+
+            cursor = node.ParentIndex;
         }
 
         path.Reverse();
@@ -966,16 +1177,14 @@ public sealed class FlightPlanner : IFlightPlanner
             return waypoints;
         }
 
-        var result = new List<Vector3>(waypoints.Count + 4)
-        {
-            waypoints[0]
-        };
+        List<Vector3>? result = null;
+        var            lastA  = waypoints[0];
 
         for (var i = 1; i < waypoints.Count - 1; ++i)
         {
             cancel.ThrowIfCancellationRequested();
 
-            var a    = result[^1];
+            var a    = lastA;
             var b    = waypoints[i];
             var c    = waypoints[i + 1];
             var ab   = b - a;
@@ -986,7 +1195,12 @@ public sealed class FlightPlanner : IFlightPlanner
             if (lenA <= MIN_CUT_SEGMENT_LENGTH ||
                 lenC <= MIN_CUT_SEGMENT_LENGTH)
             {
-                AppendWaypoint(result, b);
+                if (result != null)
+                {
+                    AppendWaypoint(result, b);
+                }
+
+                lastA = b;
                 continue;
             }
 
@@ -994,7 +1208,12 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (cosAngle >= MAX_CUT_COS_ANGLE)
             {
-                AppendWaypoint(result, b);
+                if (result != null)
+                {
+                    AppendWaypoint(result, b);
+                }
+
+                lastA = b;
                 continue;
             }
 
@@ -1023,7 +1242,12 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (bestT <= 0f)
             {
-                AppendWaypoint(result, b);
+                if (result != null)
+                {
+                    AppendWaypoint(result, b);
+                }
+
+                lastA = b;
                 continue;
             }
 
@@ -1033,13 +1257,34 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (savings < MIN_CUT_SAVINGS)
             {
-                AppendWaypoint(result, b);
+                if (result != null)
+                {
+                    AppendWaypoint(result, b);
+                }
+
+                lastA = b;
                 continue;
+            }
+
+            if (result == null)
+            {
+                result = new(waypoints.Count + 4);
+
+                for (var k = 0; k < i; ++k)
+                {
+                    result.Add(waypoints[k]);
+                }
             }
 
             AppendWaypoint(result, cutA);
             AppendWaypoint(result, cutC);
+            lastA  = result[^1];
             didCut = true;
+        }
+
+        if (result == null)
+        {
+            return waypoints;
         }
 
         AppendWaypoint(result, waypoints[^1]);
@@ -1053,10 +1298,22 @@ public sealed class FlightPlanner : IFlightPlanner
         Vector3              corner,
         Vector3              c,
         AvoidanceConstraint? avoidance
-    ) =>
-        !volume.IsSolidWorld(corner)                                         &&
-        FlightSpatialQuery.HasLineOfSight(volume, a,      corner, avoidance) &&
-        FlightSpatialQuery.HasLineOfSight(volume, corner, c,      avoidance);
+    )
+    {
+        if (volume.IsSolidWorld(corner))
+        {
+            return false;
+        }
+
+        if (Vector3.DistanceSquared(a, corner) <= Vector3.DistanceSquared(corner, c))
+        {
+            return FlightSpatialQuery.HasLineOfSight(volume, a,      corner, avoidance) &&
+                   FlightSpatialQuery.HasLineOfSight(volume, corner, c,      avoidance);
+        }
+
+        return FlightSpatialQuery.HasLineOfSight(volume, corner, c,      avoidance) &&
+               FlightSpatialQuery.HasLineOfSight(volume, a,      corner, avoidance);
+    }
 
     private static Vector3 ApplyCornerSafetyMargin
     (
@@ -1158,16 +1415,47 @@ public sealed class FlightPlanner : IFlightPlanner
         return PathfindStatus.Partial;
     }
 
-    private static float Heuristic
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long PackVoxelKey
     (
-        VoxelCoord   a,
-        VoxelCoord   b,
-        FlightVolume volume
+        int vx,
+        int vy,
+        int vz
+    ) =>
+        (uint)vx               |
+        ((long)(uint)vy << 20) |
+        ((long)(uint)vz << 40);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void UnpackVoxelKey
+    (
+        long    key,
+        out int vx,
+        out int vy,
+        out int vz
     )
     {
-        var dx = (a.X - b.X) * volume.LeafCellSize;
-        var dy = (a.Y - b.Y) * volume.LeafCellHeight;
-        var dz = (a.Z - b.Z) * volume.LeafCellSize;
+        vx = (int)(key         & 0xFFFFFL);
+        vy = (int)((key >> 20) & 0xFFFFFL);
+        vz = (int)((key >> 40) & 0xFFFFFL);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Heuristic
+    (
+        int   ax,
+        int   ay,
+        int   az,
+        int   bx,
+        int   by,
+        int   bz,
+        float cellSize,
+        float cellHeight
+    )
+    {
+        var dx = (ax - bx) * cellSize;
+        var dy = (ay - by) * cellHeight;
+        var dz = (az - bz) * cellSize;
         return MathF.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
     }
 
