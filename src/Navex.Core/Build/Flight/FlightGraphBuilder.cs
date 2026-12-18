@@ -102,6 +102,7 @@ internal static class FlightGraphBuilder
 
         if (mixedL0Coords.Count > 0)
         {
+            var nextMixed = -1;
             var parallelOptions = new ParallelOptions
             {
                 MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
@@ -111,16 +112,26 @@ internal static class FlightGraphBuilder
             Parallel.For
             (
                 0,
-                mixedL0Coords.Count,
+                Math.Min(mixedL0Coords.Count, parallelOptions.MaxDegreeOfParallelism),
                 parallelOptions,
-                static () => new int[FlightVolume.BLOCK_CELL_COUNT][],
-                (i, _, buffers) =>
+                (_, state) =>
                 {
-                    var item = mixedL0Coords[i];
-                    mixedResults[i] = ExtractMixedRegion(volume, item, buffers);
-                    return buffers;
-                },
-                static _ => { }
+                    var buffers      = new int[FlightVolume.BLOCK_CELL_COUNT][];
+                    var seenStamp    = Array.Empty<int>();
+                    var currentStamp = 0;
+
+                    while (!state.ShouldExitCurrentIteration)
+                    {
+                        var i = Interlocked.Increment(ref nextMixed);
+
+                        if (i >= mixedL0Coords.Count)
+                            break;
+
+                        cancel.ThrowIfCancellationRequested();
+                        var item = mixedL0Coords[i];
+                        mixedResults[i] = ExtractMixedRegion(volume, item, buffers, ref seenStamp, ref currentStamp);
+                    }
+                }
             );
         }
 
@@ -241,7 +252,9 @@ internal static class FlightGraphBuilder
     (
         FlightVolume volume,
         MixedL0Item  region,
-        int[]?[]     buffers
+        int[]?[]     buffers,
+        ref int[]    seenStamp,
+        ref int      currentStamp
     )
     {
         var (l0X, l0Y, l0Z, l0Index, l0Val) = region;
@@ -375,7 +388,9 @@ internal static class FlightGraphBuilder
         var                           l1LocalLookup = new int[FlightVolume.BLOCK_CELL_COUNT];
         List<FlightGraph.SplitRange>? l2SplitRanges = null;
         List<FlightGraph.SplitSeed>?  l2SplitSeeds  = null;
-        var                           seenSubComp   = new HashSet<int>();
+
+        if (seenStamp.Length < nextCompId)
+            seenStamp = new int[Math.Max(nextCompId, seenStamp.Length * 2)];
 
         for (var idx = 0; idx < FlightVolume.BLOCK_CELL_COUNT; ++idx)
         {
@@ -418,7 +433,13 @@ internal static class FlightGraphBuilder
 
             l2SplitRanges ??= [];
             l2SplitSeeds  ??= [];
-            seenSubComp.Clear();
+            currentStamp++;
+
+            if (currentStamp == int.MaxValue)
+            {
+                Array.Clear(seenStamp);
+                currentStamp = 1;
+            }
 
             var seedStart = l2SplitSeeds.Count;
 
@@ -426,10 +447,11 @@ internal static class FlightGraphBuilder
             {
                 var subId = subIds[k];
 
-                if (subId < 0 ||
-                    !seenSubComp.Add(subId))
+                if (subId            < 0 ||
+                    seenStamp[subId] == currentStamp)
                     continue;
 
+                seenStamp[subId] = currentStamp;
                 l2SplitSeeds.Add(new(k, rootToLocalNode[subId]));
             }
 
@@ -705,83 +727,168 @@ internal static class FlightGraphBuilder
         CancellationToken        cancel
     )
     {
-        var portals  = new Dictionary<NodePairKey, PortalCandidate>();
-        var decodedA = new int[FlightVolume.BLOCK_CELL_COUNT];
-        var decodedB = new int[FlightVolume.BLOCK_CELL_COUNT];
+        var totalRows   = volume.L0CountY * volume.L0CountZ;
+        var concurrency = Math.Min(totalRows, Math.Max(1, Environment.ProcessorCount));
 
-        for (var y = 0; y < volume.L0CountY; ++y)
+        if (concurrency <= 1)
         {
-            cancel.ThrowIfCancellationRequested();
+            var singlePortals = new Dictionary<NodePairKey, PortalCandidate>();
+            var decodedA      = new int[FlightVolume.BLOCK_CELL_COUNT];
+            var decodedB      = new int[FlightVolume.BLOCK_CELL_COUNT];
 
-            for (var z = 0; z < volume.L0CountZ; ++z)
-            for (var x = 0; x < volume.L0CountX; ++x)
+            for (var row = 0; row < totalRows; ++row)
             {
-                var idxA   = volume.GetL0Index(x, y, z);
-                var entryA = l0NodeLookup[idxA];
+                cancel.ThrowIfCancellationRequested();
+                var y = row / volume.L0CountZ;
+                var z = row % volume.L0CountZ;
+                ProcessCrossRegionRow(volume, y, z, l0NodeLookup, l1NodeLookup, l2SplitRanges, l2SplitSeeds, decodedA, decodedB, singlePortals);
+            }
 
-                if (entryA == FlightGraph.NO_NODE)
-                    continue;
+            return singlePortals;
+        }
 
-                if (x + 1 < volume.L0CountX)
+        var localMaps = new Dictionary<NodePairKey, PortalCandidate>[concurrency];
+        var nextRow   = -1;
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = concurrency,
+            CancellationToken      = cancel
+        };
+
+        Parallel.For
+        (
+            0,
+            concurrency,
+            parallelOptions,
+            (workerIdx, state) =>
+            {
+                var localPortals = new Dictionary<NodePairKey, PortalCandidate>();
+                var decodedA     = new int[FlightVolume.BLOCK_CELL_COUNT];
+                var decodedB     = new int[FlightVolume.BLOCK_CELL_COUNT];
+
+                while (!state.ShouldExitCurrentIteration)
                 {
-                    ConnectFaceX
-                    (
-                        volume,
-                        x,
-                        y,
-                        z,
-                        entryA,
-                        l0NodeLookup[volume.GetL0Index(x + 1, y, z)],
-                        l1NodeLookup,
-                        l2SplitRanges,
-                        l2SplitSeeds,
-                        decodedA,
-                        decodedB,
-                        portals
-                    );
+                    var row = Interlocked.Increment(ref nextRow);
+
+                    if (row >= totalRows)
+                        break;
+
+                    cancel.ThrowIfCancellationRequested();
+                    var y = row / volume.L0CountZ;
+                    var z = row % volume.L0CountZ;
+                    ProcessCrossRegionRow(volume, y, z, l0NodeLookup, l1NodeLookup, l2SplitRanges, l2SplitSeeds, decodedA, decodedB, localPortals);
                 }
 
-                if (y + 1 < volume.L0CountY)
-                {
-                    ConnectFaceY
-                    (
-                        volume,
-                        x,
-                        y,
-                        z,
-                        entryA,
-                        l0NodeLookup[volume.GetL0Index(x, y + 1, z)],
-                        l1NodeLookup,
-                        l2SplitRanges,
-                        l2SplitSeeds,
-                        decodedA,
-                        decodedB,
-                        portals
-                    );
-                }
+                localMaps[workerIdx] = localPortals;
+            }
+        );
 
-                if (z + 1 < volume.L0CountZ)
+        var totalEstimated = 0;
+
+        foreach (var map in localMaps)
+            totalEstimated += map.Count;
+
+        var portals = new Dictionary<NodePairKey, PortalCandidate>(totalEstimated);
+
+        foreach (var map in localMaps)
+        {
+            foreach (var (key, candidate) in map)
+            {
+                if (portals.TryGetValue(key, out var existing))
                 {
-                    ConnectFaceZ
-                    (
-                        volume,
-                        x,
-                        y,
-                        z,
-                        entryA,
-                        l0NodeLookup[volume.GetL0Index(x, y, z + 1)],
-                        l1NodeLookup,
-                        l2SplitRanges,
-                        l2SplitSeeds,
-                        decodedA,
-                        decodedB,
-                        portals
-                    );
+                    var better = (candidate.IsOpenBlock                         && !existing.IsOpenBlock) ||
+                                 (candidate.IsOpenBlock == existing.IsOpenBlock && candidate.Clearance > existing.Clearance);
+
+                    if (better)
+                        portals[key] = candidate;
                 }
+                else
+                    portals[key] = candidate;
             }
         }
 
         return portals;
+    }
+
+    private static void ProcessCrossRegionRow
+    (
+        FlightVolume                             volume,
+        int                                      y,
+        int                                      z,
+        int[]                                    l0NodeLookup,
+        int[]                                    l1NodeLookup,
+        FlightGraph.SplitRange[]                 l2SplitRanges,
+        FlightGraph.SplitSeed[]                  l2SplitSeeds,
+        int[]                                    decodedA,
+        int[]                                    decodedB,
+        Dictionary<NodePairKey, PortalCandidate> portals
+    )
+    {
+        for (var x = 0; x < volume.L0CountX; ++x)
+        {
+            var idxA   = volume.GetL0Index(x, y, z);
+            var entryA = l0NodeLookup[idxA];
+
+            if (entryA == FlightGraph.NO_NODE)
+                continue;
+
+            if (x + 1 < volume.L0CountX)
+            {
+                ConnectFaceX
+                (
+                    volume,
+                    x,
+                    y,
+                    z,
+                    entryA,
+                    l0NodeLookup[volume.GetL0Index(x + 1, y, z)],
+                    l1NodeLookup,
+                    l2SplitRanges,
+                    l2SplitSeeds,
+                    decodedA,
+                    decodedB,
+                    portals
+                );
+            }
+
+            if (y + 1 < volume.L0CountY)
+            {
+                ConnectFaceY
+                (
+                    volume,
+                    x,
+                    y,
+                    z,
+                    entryA,
+                    l0NodeLookup[volume.GetL0Index(x, y + 1, z)],
+                    l1NodeLookup,
+                    l2SplitRanges,
+                    l2SplitSeeds,
+                    decodedA,
+                    decodedB,
+                    portals
+                );
+            }
+
+            if (z + 1 < volume.L0CountZ)
+            {
+                ConnectFaceZ
+                (
+                    volume,
+                    x,
+                    y,
+                    z,
+                    entryA,
+                    l0NodeLookup[volume.GetL0Index(x, y, z + 1)],
+                    l1NodeLookup,
+                    l2SplitRanges,
+                    l2SplitSeeds,
+                    decodedA,
+                    decodedB,
+                    portals
+                );
+            }
+        }
     }
 
     private static void ConnectFaceX

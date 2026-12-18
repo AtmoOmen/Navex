@@ -59,18 +59,34 @@ public sealed class GroundNavBuilder : IGroundBuilder
     }
 
     private sealed class ThreadScratch
+    (
+        int cellCount
+    )
     {
-        public RcContext Telemetry { get; } = new();
+        public RcContext Telemetry { get; } = new()
+        {
+            TimersEnabled = false
+        };
 
         public RcSpanPool SpanPool { get; } = new();
 
-        public RcRegions.WatershedWorkspace Watershed { get; } = new();
+        public uint[] SpanBuffer { get; } = new uint[cellCount];
 
-        public void Reset()
+        public Vector3[] VertexBuffer { get; private set; } = [];
+
+        public Vector3[] EnsureVertexBuffer
+        (
+            int count
+        )
         {
-            Telemetry.ResetTimers();
-            SpanPool.Reset();
+            if (VertexBuffer.Length < count)
+                VertexBuffer = new Vector3[Math.Max(count, VertexBuffer.Length * 2)];
+
+            return VertexBuffer;
         }
+
+        public void Reset() =>
+            SpanPool.Reset();
     }
 
     private readonly record struct LinkDedupeKey
@@ -148,7 +164,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 parallelOptions,
                 (_, state) =>
                 {
-                    var scratch = new ThreadScratch();
+                    var scratch = new ThreadScratch(spec.TileSizeXVoxels * spec.TileSizeZVoxels);
 
                     while (!state.ShouldExitCurrentIteration)
                     {
@@ -349,7 +365,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
             CELL_SIZE,
             CELL_HEIGHT,
             spec.BorderSizeVoxels,
-            scratch.SpanPool
+            scratch.SpanPool,
+            scratch.SpanBuffer
         );
 
         GroundRasterizer.RasterizeJobs
@@ -358,7 +375,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             shf,
             spec.WalkableNormalThresholdSq,
             spec.WalkableClimbVoxels,
-            telemetry
+            scratch.EnsureVertexBuffer
         );
 
         RcFilters.FilterLowHangingWalkableObstacles(telemetry, spec.WalkableClimbVoxels, shf);
@@ -372,8 +389,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         RcAreas.ErodeWalkableArea(telemetry, spec.WalkableRadiusVoxels, chf);
 
-        RcRegions.BuildDistanceField(telemetry, chf);
-        RcRegions.BuildRegions(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA, scratch.Watershed);
+        RcRegions.BuildRegionsMonotone(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA);
 
         const int POLY_MAX_EDGE_LEN_VOXELS = (int)(POLY_MAX_EDGE_LEN / CELL_SIZE);
         var cset = RcContours.BuildContours

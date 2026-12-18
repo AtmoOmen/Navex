@@ -1,6 +1,4 @@
-using System.Buffers;
 using System.Numerics;
-using DotRecast.Core;
 using DotRecast.Recast;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Ground.Enums;
@@ -24,7 +22,7 @@ internal static class GroundRasterizer
         RcHeightfield         heightfield,
         float                 walkableNormalThresholdSq,
         int                   walkableClimbVoxels,
-        RcContext             telemetry
+        Func<int, Vector3[]>  ensureVertexBuffer
     )
     {
         var tileMinX = heightfield.bmin.X;
@@ -33,6 +31,8 @@ internal static class GroundRasterizer
         var tileMaxY = heightfield.bmax.Y;
         var tileMinZ = heightfield.bmin.Z;
         var tileMaxZ = heightfield.bmax.Z;
+        var invCs    = 1.0f / heightfield.cs;
+        var invCh    = 1.0f / heightfield.ch;
 
         foreach (ref readonly var job in jobs)
         {
@@ -51,84 +51,73 @@ internal static class GroundRasterizer
                 primitives.IsEmpty)
                 continue;
 
-            var neededFloats = vertices.Length * 3;
-            var vertexBuffer = ArrayPool<float>.Shared.Rent(neededFloats);
+            var vertexBuffer = ensureVertexBuffer(vertices.Length);
+            var transform    = job.Instance.WorldTransform;
 
-            try
+            for (var i = 0; i < vertices.Length; ++i)
+                vertexBuffer[i] = transform.TransformCoordinate(vertices[i]);
+
+            foreach (ref readonly var prim in primitives)
             {
-                var transform = job.Instance.WorldTransform;
+                var flags = job.Instance.GetPrimitiveFlags(prim);
 
-                for (var i = 0; i < vertices.Length; ++i)
-                {
-                    var world = transform.TransformCoordinate(vertices[i]);
-                    var o     = i * 3;
-                    vertexBuffer[o]     = world.X;
-                    vertexBuffer[o + 1] = world.Y;
-                    vertexBuffer[o + 2] = world.Z;
-                }
+                if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.VolumeOnly)) != 0)
+                    continue;
 
-                foreach (ref readonly var prim in primitives)
-                {
-                    var flags = job.Instance.GetPrimitiveFlags(prim);
+                var v1 = vertexBuffer[prim.V1];
+                var v2 = vertexBuffer[prim.V2];
+                var v3 = vertexBuffer[prim.V3];
 
-                    if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.VolumeOnly)) != 0)
-                        continue;
+                var minX = MathF.Min(v1.X, MathF.Min(v2.X, v3.X));
+                var maxX = MathF.Max(v1.X, MathF.Max(v2.X, v3.X));
+                var minZ = MathF.Min(v1.Z, MathF.Min(v2.Z, v3.Z));
+                var maxZ = MathF.Max(v1.Z, MathF.Max(v2.Z, v3.Z));
 
-                    var o1  = prim.V1 * 3;
-                    var o2  = prim.V2 * 3;
-                    var o3  = prim.V3 * 3;
-                    var v1X = vertexBuffer[o1];
-                    var v1Y = vertexBuffer[o1 + 1];
-                    var v1Z = vertexBuffer[o1 + 2];
-                    var v2X = vertexBuffer[o2];
-                    var v2Y = vertexBuffer[o2 + 1];
-                    var v2Z = vertexBuffer[o2 + 2];
-                    var v3X = vertexBuffer[o3];
-                    var v3Y = vertexBuffer[o3 + 1];
-                    var v3Z = vertexBuffer[o3 + 2];
+                if (maxX < tileMinX ||
+                    minX > tileMaxX ||
+                    maxZ < tileMinZ ||
+                    minZ > tileMaxZ)
+                    continue;
 
-                    var minX = MathF.Min(v1X, MathF.Min(v2X, v3X));
-                    var maxX = MathF.Max(v1X, MathF.Max(v2X, v3X));
-                    var minZ = MathF.Min(v1Z, MathF.Min(v2Z, v3Z));
-                    var maxZ = MathF.Max(v1Z, MathF.Max(v2Z, v3Z));
+                var minY = MathF.Min(v1.Y, MathF.Min(v2.Y, v3.Y));
+                var maxY = MathF.Max(v1.Y, MathF.Max(v2.Y, v3.Y));
 
-                    if (maxX < tileMinX ||
-                        minX > tileMaxX ||
-                        maxZ < tileMinZ ||
-                        minZ > tileMaxZ)
-                        continue;
+                if (maxY < tileMinY ||
+                    minY > tileMaxY)
+                    continue;
 
-                    var e1X    = v2X               - v1X;
-                    var e1Y    = v2Y               - v1Y;
-                    var e1Z    = v2Z               - v1Z;
-                    var e2X    = v3X               - v1X;
-                    var e2Y    = v3Y               - v1Y;
-                    var e2Z    = v3Z               - v1Z;
-                    var crossX = (e1Y    * e2Z)    - (e1Z    * e2Y);
-                    var crossY = (e1Z    * e2X)    - (e1X    * e2Z);
-                    var crossZ = (e1X    * e2Y)    - (e1Y    * e2X);
-                    var lenSq  = (crossX * crossX) + (crossY * crossY) + (crossZ * crossZ);
+                var e1X    = v2.X              - v1.X;
+                var e1Y    = v2.Y              - v1.Y;
+                var e1Z    = v2.Z              - v1.Z;
+                var e2X    = v3.X              - v1.X;
+                var e2Y    = v3.Y              - v1.Y;
+                var e2Z    = v3.Z              - v1.Z;
+                var crossX = (e1Y    * e2Z)    - (e1Z    * e2Y);
+                var crossY = (e1Z    * e2X)    - (e1X    * e2Z);
+                var crossZ = (e1X    * e2Y)    - (e1Y    * e2X);
+                var lenSq  = (crossX * crossX) + (crossY * crossY) + (crossZ * crossZ);
 
-                    if (lenSq <= 0f)
-                        continue;
+                if (lenSq <= 0f)
+                    continue;
 
-                    var areaId = ResolveAreaId(flags, crossY, lenSq, walkableNormalThresholdSq);
-                    RcRasterizations.RasterizeTriangle
-                    (
-                        telemetry,
-                        vertexBuffer,
-                        prim.V1,
-                        prim.V2,
-                        prim.V3,
-                        areaId,
-                        heightfield,
-                        walkableClimbVoxels
-                    );
-                }
-            }
-            finally
-            {
-                ArrayPool<float>.Shared.Return(vertexBuffer);
+                var areaId = ResolveAreaId(flags, crossY, lenSq, walkableNormalThresholdSq);
+                RcRasterizations.RasterizeTriangleDirect
+                (
+                    v1,
+                    v2,
+                    v3,
+                    minX,
+                    maxX,
+                    minY,
+                    maxY,
+                    minZ,
+                    maxZ,
+                    areaId,
+                    heightfield,
+                    invCs,
+                    invCh,
+                    walkableClimbVoxels
+                );
             }
         }
     }

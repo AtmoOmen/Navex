@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Navex.Core.Build.Abstractions;
@@ -86,6 +85,7 @@ internal static class FlightVoxelizer
 
         if (activeRegions.Count > 0)
         {
+            var nextRegion = -1;
             var parallelOptions = new ParallelOptions
             {
                 MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
@@ -95,20 +95,29 @@ internal static class FlightVoxelizer
             Parallel.For
             (
                 0,
-                activeRegions.Count,
+                Math.Min(activeRegions.Count, parallelOptions.MaxDegreeOfParallelism),
                 parallelOptions,
-                static () => new ulong[FlightVolume.BLOCK_CELL_COUNT * FlightVolume.LEAF_WORDS_PER_BRICK],
-                (index, _, bricks) =>
+                (_, state) =>
                 {
-                    var l0Index = activeRegions[index];
-                    DecodeL0Index(l0Index, spec.L0CountX, spec.L0CountZ, out var l0X, out var l0Y, out var l0Z);
-                    results[index] = BuildRegion(l0X, l0Y, l0Z, buckets[l0Index]!, spec, bricks);
+                    var bricks     = new ulong[FlightVolume.BLOCK_CELL_COUNT * FlightVolume.LEAF_WORDS_PER_BRICK];
+                    var worldVerts = Array.Empty<Vector3>();
 
-                    var done = Interlocked.Increment(ref completed);
-                    progress?.Report(done / (double)activeRegions.Count * 0.75d);
-                    return bricks;
-                },
-                static _ => { }
+                    while (!state.ShouldExitCurrentIteration)
+                    {
+                        var index = Interlocked.Increment(ref nextRegion);
+
+                        if (index >= activeRegions.Count)
+                            break;
+
+                        cancel.ThrowIfCancellationRequested();
+                        var l0Index = activeRegions[index];
+                        DecodeL0Index(l0Index, spec.L0CountX, spec.L0CountZ, out var l0X, out var l0Y, out var l0Z);
+                        results[index] = BuildRegion(l0X, l0Y, l0Z, buckets[l0Index]!, spec, bricks, ref worldVerts);
+
+                        var done = Interlocked.Increment(ref completed);
+                        progress?.Report(done / (double)activeRegions.Count * 0.75d);
+                    }
+                }
             );
         }
         else
@@ -300,7 +309,8 @@ internal static class FlightVoxelizer
         int             l0Z,
         List<RegionJob> jobs,
         GridSpec        spec,
-        Span<ulong>     bricks
+        Span<ulong>     bricks,
+        ref Vector3[]   worldVerts
     )
     {
         var regMinX = spec.BoundsMin.X + (l0X * spec.RegionSizeX);
@@ -317,7 +327,9 @@ internal static class FlightVoxelizer
         var brickSize       = cellSize * FlightVolume.BLOCK_DIM;
         var brickSweepSize  = brickSize with { Y = brickSize.Y + (2f * spec.CapsuleHalfSegmentY) };
         var firstCenter     = origin + (brickSize * 0.5f) + new Vector3(0f, spec.CapsuleMidCenterY, 0f);
-        var capsuleRadiusSq = spec.CapsuleRadius * spec.CapsuleRadius;
+        var capsuleRadius   = spec.CapsuleRadius;
+        var capsuleRadiusSq = capsuleRadius * capsuleRadius;
+        var capsuleHeight   = spec.CapsuleTopCenterY - spec.CapsuleBottomCenterY;
         var jobSpan         = CollectionsMarshal.AsSpan(jobs);
 
         foreach (ref readonly var job in jobSpan)
@@ -332,124 +344,144 @@ internal static class FlightVoxelizer
 
             var vertices   = job.Part.VertexSpan;
             var primitives = job.Part.PrimitiveSpan;
-            var worldVerts = ArrayPool<Vector3>.Shared.Rent(vertices.Length);
 
-            try
+            if (worldVerts.Length < vertices.Length)
+                worldVerts = new Vector3[Math.Max(vertices.Length, worldVerts.Length * 2)];
+
+            var transform = job.Instance.WorldTransform;
+
+            for (var i = 0; i < vertices.Length; ++i)
+                worldVerts[i] = transform.TransformCoordinate(vertices[i]);
+
+            foreach (ref readonly var prim in primitives)
             {
-                var transform = job.Instance.WorldTransform;
+                var flags = job.Instance.GetPrimitiveFlags(prim);
 
-                for (var i = 0; i < vertices.Length; ++i)
-                    worldVerts[i] = transform.TransformCoordinate(vertices[i]);
+                if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.FlyThrough)) != 0)
+                    continue;
 
-                foreach (ref readonly var prim in primitives)
+                var v0 = worldVerts[prim.V1];
+                var v1 = worldVerts[prim.V2];
+                var v2 = worldVerts[prim.V3];
+
+                var triMin = Vector3.Min(v0, Vector3.Min(v1, v2));
+                var triMax = Vector3.Max(v0, Vector3.Max(v1, v2));
+
+                if (triMax.X + capsuleRadius            < regMinX ||
+                    triMin.X - capsuleRadius            > regMaxX ||
+                    triMax.Y - spec.CapsuleBottomOffset < regMinY ||
+                    triMin.Y - spec.CapsuleTopOffset    > regMaxY ||
+                    triMax.Z + capsuleRadius            < regMinZ ||
+                    triMin.Z - capsuleRadius            > regMaxZ)
+                    continue;
+
+                var minVx = Math.Clamp
+                    ((int)MathF.Floor((triMin.X - capsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                var maxVx = Math.Clamp
+                    ((int)MathF.Floor((triMax.X + capsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                var minVy = Math.Clamp
+                    ((int)MathF.Floor((triMin.Y - spec.CapsuleTopOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                var maxVy = Math.Clamp
+                    ((int)MathF.Floor((triMax.Y - spec.CapsuleBottomOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                var minVz = Math.Clamp
+                    ((int)MathF.Floor((triMin.Z - capsuleRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+                var maxVz = Math.Clamp
+                    ((int)MathF.Floor((triMax.Z + capsuleRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
+
+                var ab          = v1 - v0;
+                var ac          = v2 - v0;
+                var normal      = Vector3.Cross(ab, ac);
+                var normalLenSq = normal.LengthSquared();
+                var hasPlane    = normalLenSq > 1e-12f;
+                var unitNormal = hasPlane ?
+                                     normal * (1f / MathF.Sqrt(normalLenSq)) :
+                                     Vector3.Zero;
+                var planeD = hasPlane ?
+                                 Vector3.Dot(unitNormal, v0) :
+                                 0f;
+                var planeStepY = unitNormal.Y * capsuleHeight;
+                var bounds     = new TriangleProjections(v0, v1, v2, brickSweepSize, capsuleRadius);
+
+                for (var by = minVy >> FlightVolume.BLOCK_SHIFT; by <= maxVy >> FlightVolume.BLOCK_SHIFT; ++by)
                 {
-                    var flags = job.Instance.GetPrimitiveFlags(prim);
+                    var baseY   = by << FlightVolume.BLOCK_SHIFT;
+                    var centerY = firstCenter.Y + (by * brickSize.Y);
+                    var firstY  = Math.Max(minVy, baseY);
+                    var lastY   = Math.Min(maxVy, baseY + FlightVolume.BLOCK_MASK);
 
-                    if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.FlyThrough)) != 0)
-                        continue;
-
-                    var v0 = worldVerts[prim.V1];
-                    var v1 = worldVerts[prim.V2];
-                    var v2 = worldVerts[prim.V3];
-
-                    var triMin = Vector3.Min(v0, Vector3.Min(v1, v2));
-                    var triMax = Vector3.Max(v0, Vector3.Max(v1, v2));
-
-                    if (triMax.X + spec.CapsuleRadius       < regMinX ||
-                        triMin.X - spec.CapsuleRadius       > regMaxX ||
-                        triMax.Y - spec.CapsuleBottomOffset < regMinY ||
-                        triMin.Y - spec.CapsuleTopOffset    > regMaxY ||
-                        triMax.Z + spec.CapsuleRadius       < regMinZ ||
-                        triMin.Z - spec.CapsuleRadius       > regMaxZ)
-                        continue;
-
-                    var minVx = Math.Clamp
-                        ((int)MathF.Floor((triMin.X - spec.CapsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var maxVx = Math.Clamp
-                        ((int)MathF.Floor((triMax.X + spec.CapsuleRadius - regMinX) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var minVy = Math.Clamp
-                        ((int)MathF.Floor((triMin.Y - spec.CapsuleTopOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var maxVy = Math.Clamp
-                        ((int)MathF.Floor((triMax.Y - spec.CapsuleBottomOffset - regMinY) * spec.InvLeafCellHeight), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var minVz = Math.Clamp
-                        ((int)MathF.Floor((triMin.Z - spec.CapsuleRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-                    var maxVz = Math.Clamp
-                        ((int)MathF.Floor((triMax.Z + spec.CapsuleRadius - regMinZ) * spec.InvLeafCellSize), 0, FlightVolume.REGION_VOXEL_DIM - 1);
-
-                    var bounds = new TriangleProjections(v0, v1, v2, brickSweepSize, spec.CapsuleRadius);
-
-                    for (var by = minVy >> FlightVolume.BLOCK_SHIFT; by <= maxVy >> FlightVolume.BLOCK_SHIFT; ++by)
+                    for (var bz = minVz >> FlightVolume.BLOCK_SHIFT; bz <= maxVz >> FlightVolume.BLOCK_SHIFT; ++bz)
                     {
-                        var baseY   = by << FlightVolume.BLOCK_SHIFT;
-                        var centerY = firstCenter.Y + (by * brickSize.Y);
-                        var firstY  = Math.Max(minVy, baseY);
-                        var lastY   = Math.Min(maxVy, baseY + FlightVolume.BLOCK_MASK);
+                        var baseZ   = bz << FlightVolume.BLOCK_SHIFT;
+                        var centerZ = firstCenter.Z + (bz * brickSize.Z);
+                        var firstZ  = Math.Max(minVz - baseZ, 0);
+                        var lastZ   = Math.Min(maxVz - baseZ, FlightVolume.BLOCK_MASK);
+                        var rows = (ulong.MaxValue << (firstZ                            * FlightVolume.BLOCK_DIM)) &
+                                   (ulong.MaxValue >> ((FlightVolume.BLOCK_MASK - lastZ) * FlightVolume.BLOCK_DIM));
 
-                        for (var bz = minVz >> FlightVolume.BLOCK_SHIFT; bz <= maxVz >> FlightVolume.BLOCK_SHIFT; ++bz)
+                        for (var bx = minVx >> FlightVolume.BLOCK_SHIFT; bx <= maxVx >> FlightVolume.BLOCK_SHIFT; ++bx)
                         {
-                            var baseZ   = bz << FlightVolume.BLOCK_SHIFT;
-                            var centerZ = firstCenter.Z + (bz * brickSize.Z);
-                            var firstZ  = Math.Max(minVz - baseZ, 0);
-                            var lastZ   = Math.Min(maxVz - baseZ, FlightVolume.BLOCK_MASK);
-                            var rows = (ulong.MaxValue << (firstZ                            * FlightVolume.BLOCK_DIM)) &
-                                       (ulong.MaxValue >> ((FlightVolume.BLOCK_MASK - lastZ) * FlightVolume.BLOCK_DIM));
+                            var centerX = firstCenter.X + (bx * brickSize.X);
 
-                            for (var bx = minVx >> FlightVolume.BLOCK_SHIFT; bx <= maxVx >> FlightVolume.BLOCK_SHIFT; ++bx)
+                            if (!bounds.Overlaps(new(centerX, centerY, centerZ)))
+                                continue;
+
+                            var baseX     = bx << FlightVolume.BLOCK_SHIFT;
+                            var firstX    = Math.Max(minVx - baseX, 0);
+                            var lastX     = Math.Min(maxVx - baseX, FlightVolume.BLOCK_MASK);
+                            var rowMask   = (1UL << (lastX + 1)) - (1UL << firstX);
+                            var layerMask = (rowMask * 0x0101010101010101UL) & rows;
+                            var wordBase  = FlightVolume.GetLocalIndex(bx, by, bz) * FlightVolume.LEAF_WORDS_PER_BRICK;
+
+                            for (var vy = firstY; vy <= lastY; ++vy)
                             {
-                                var centerX = firstCenter.X + (bx * brickSize.X);
+                                var     voxelY         = regMinY + ((vy + 0.5f) * spec.LeafCellHeight);
+                                var     capsuleBottomY = voxelY  + spec.CapsuleBottomCenterY;
+                                var     capsuleTopY    = voxelY  + spec.CapsuleTopCenterY;
+                                ref var layer          = ref bricks[wordBase + vy - baseY];
+                                var     candidates     = layerMask & ~layer;
+                                var     planeYTerm     = (unitNormal.Y * capsuleBottomY) - planeD;
 
-                                if (!bounds.Overlaps(new(centerX, centerY, centerZ)))
-                                    continue;
-
-                                var baseX     = bx << FlightVolume.BLOCK_SHIFT;
-                                var firstX    = Math.Max(minVx - baseX, 0);
-                                var lastX     = Math.Min(maxVx - baseX, FlightVolume.BLOCK_MASK);
-                                var rowMask   = (1UL << (lastX + 1)) - (1UL << firstX);
-                                var layerMask = (rowMask * 0x0101010101010101UL) & rows;
-                                var wordBase  = FlightVolume.GetLocalIndex(bx, by, bz) * FlightVolume.LEAF_WORDS_PER_BRICK;
-
-                                for (var vy = firstY; vy <= lastY; ++vy)
+                                while (candidates != 0)
                                 {
-                                    var     voxelY         = regMinY + ((vy + 0.5f) * spec.LeafCellHeight);
-                                    var     capsuleBottomY = voxelY  + spec.CapsuleBottomCenterY;
-                                    var     capsuleTopY    = voxelY  + spec.CapsuleTopCenterY;
-                                    ref var layer          = ref bricks[wordBase + vy - baseY];
-                                    var     candidates     = layerMask & ~layer;
+                                    var bit = BitOperations.TrailingZeroCount(candidates);
+                                    candidates &= candidates - 1;
 
-                                    while (candidates != 0)
+                                    var vx       = baseX   + (bit & FlightVolume.BLOCK_MASK);
+                                    var vz       = baseZ   + (bit >> FlightVolume.BLOCK_SHIFT);
+                                    var capsuleX = regMinX + ((vx + 0.5f) * spec.LeafCellSize);
+                                    var capsuleZ = regMinZ + ((vz + 0.5f) * spec.LeafCellSize);
+
+                                    if (hasPlane)
                                     {
-                                        var bit = BitOperations.TrailingZeroCount(candidates);
-                                        candidates &= candidates - 1;
+                                        var dBot = (unitNormal.X * capsuleX) + (unitNormal.Z * capsuleZ) + planeYTerm;
+                                        var dTop = dBot                      + planeStepY;
 
-                                        var vx       = baseX   + (bit & FlightVolume.BLOCK_MASK);
-                                        var vz       = baseZ   + (bit >> FlightVolume.BLOCK_SHIFT);
-                                        var capsuleX = regMinX + ((vx + 0.5f) * spec.LeafCellSize);
-                                        var capsuleZ = regMinZ + ((vz + 0.5f) * spec.LeafCellSize);
-
-                                        if (TriangleIntersectsVerticalCapsule
-                                            (
-                                                v0,
-                                                v1,
-                                                v2,
-                                                triMin.Y,
-                                                triMax.Y,
-                                                capsuleX,
-                                                capsuleBottomY,
-                                                capsuleTopY,
-                                                capsuleZ,
-                                                capsuleRadiusSq
-                                            ))
-                                            layer |= 1UL << bit;
+                                        if ((dBot > capsuleRadius  && dTop > capsuleRadius) ||
+                                            (dBot < -capsuleRadius && dTop < -capsuleRadius))
+                                            continue;
                                     }
+
+                                    if (TriangleIntersectsVerticalCapsule
+                                        (
+                                            v0,
+                                            v1,
+                                            v2,
+                                            ab,
+                                            ac,
+                                            triMin.Y,
+                                            triMax.Y,
+                                            capsuleX,
+                                            capsuleBottomY,
+                                            capsuleTopY,
+                                            capsuleZ,
+                                            capsuleRadiusSq
+                                        ))
+                                        layer |= 1UL << bit;
                                 }
                             }
                         }
                     }
                 }
-            }
-            finally
-            {
-                ArrayPool<Vector3>.Shared.Return(worldVerts);
             }
         }
 
@@ -534,6 +566,8 @@ internal static class FlightVoxelizer
         Vector3 a,
         Vector3 b,
         Vector3 c,
+        Vector3 ab,
+        Vector3 ac,
         float   triMinY,
         float   triMaxY,
         float   x,
@@ -543,8 +577,8 @@ internal static class FlightVoxelizer
         float   radiusSq
     )
     {
-        if (TriangleIntersectsSphere(a, b, c, new(x, yBottom, z), radiusSq) ||
-            TriangleIntersectsSphere(a, b, c, new(x, yTop, z),    radiusSq))
+        if (TriangleIntersectsSphere(a, b, c, ab, ac, new(x, yBottom, z), radiusSq) ||
+            TriangleIntersectsSphere(a, b, c, ab, ac, new(x, yTop, z),    radiusSq))
             return true;
 
         if (yTop    < triMinY ||
@@ -655,12 +689,12 @@ internal static class FlightVoxelizer
         Vector3 a,
         Vector3 b,
         Vector3 c,
+        Vector3 ab,
+        Vector3 ac,
         Vector3 center,
         float   radiusSq
     )
     {
-        var ab = b      - a;
-        var ac = c      - a;
         var ap = center - a;
 
         var d1 = Vector3.Dot(ab, ap);
