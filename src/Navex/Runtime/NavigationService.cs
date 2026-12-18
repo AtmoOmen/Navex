@@ -183,15 +183,6 @@ public sealed class NavigationService : IDisposable
         store.Current?.Ground is { } ground &&
         groundQuery.IsPointOnMesh(ground, point, halfExtentY);
 
-    public Vector3? FindPointOnFloor
-    (
-        Vector3 point,
-        float   halfExtentXZ = 5f
-    ) =>
-        store.Current?.Ground is { } ground ?
-            groundQuery.FindPointOnFloor(ground, point, halfExtentXZ) :
-            null;
-
     public bool IsGroundConnected
     (
         Vector3 from,
@@ -248,15 +239,6 @@ public sealed class NavigationService : IDisposable
     ) =>
         store.Current?.Flight is { } flight &&
         flightQuery.HasLineOfSight(flight, from, to);
-
-    public Vector3? FindAirPoint
-    (
-        Vector3 point,
-        float   halfExtentXZ = 5f
-    ) =>
-        store.Current?.Flight is { } flight ?
-            flightQuery.FindAirPoint(flight, point, halfExtentXZ) :
-            null;
 
     public Vector3? FindRandomFlightPoint
     (

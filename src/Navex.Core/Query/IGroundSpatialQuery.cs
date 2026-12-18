@@ -12,13 +12,6 @@ public interface IGroundSpatialQuery
         Vector3       halfExtents
     );
 
-    Vector3? FindPointOnFloor
-    (
-        GroundNavData data,
-        Vector3       point,
-        float         halfExtentXZ = 5f
-    );
-
     Vector3? FindRandomPointAroundCircle
     (
         GroundNavData data,

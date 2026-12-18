@@ -32,13 +32,6 @@ public interface IFlightSpatialQuery
         Vector3       point
     );
 
-    Vector3? FindAirPoint
-    (
-        FlightNavData data,
-        Vector3       point,
-        float         halfExtentXZ = 5f
-    );
-
     Vector3? FindRandomPointAroundSphere
     (
         FlightNavData data,

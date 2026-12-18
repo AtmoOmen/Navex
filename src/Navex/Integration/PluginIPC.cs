@@ -78,12 +78,6 @@ internal sealed class PluginIPC
             (Vector3 center, float maxRadius) => TraceCall
                 ("Query.Ground.RandomPoint", $"{center:f1} r={maxRadius:f1}", () => navigationService.FindRandomGroundPoint(center, maxRadius))
         );
-        RegisterFunc
-        (
-            "Query.Ground.FloorPoint",
-            (Vector3 p, float halfExtentXZ) => TraceCall
-                ("Query.Ground.FloorPoint", $"{p:f1}", () => navigationService.FindPointOnFloor(p, halfExtentXZ))
-        );
 
         RegisterFunc
         (
@@ -114,12 +108,6 @@ internal sealed class PluginIPC
             "Query.Flight.RandomPoint",
             (Vector3 center, float maxRadius) => TraceCall
                 ("Query.Flight.RandomPoint", $"{center:f1} r={maxRadius:f1}", () => navigationService.FindRandomFlightPoint(center, maxRadius))
-        );
-        RegisterFunc
-        (
-            "Query.Flight.AirPoint",
-            (Vector3 p, float halfExtentXZ) => TraceCall
-                ("Query.Flight.AirPoint", $"{p:f1}", () => navigationService.FindAirPoint(p, halfExtentXZ))
         );
 
         RegisterFunc

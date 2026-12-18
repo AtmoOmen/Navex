@@ -72,9 +72,9 @@ public sealed class NavigationEngineTests
             Assert.True(groundQuery.IsPointOnMesh(groundData,  new(-4f, 0.5f, -4f)));
             Assert.False(groundQuery.IsPointOnMesh(groundData, new(80f, 0.5f, 80f)));
 
-            var floor = groundQuery.FindPointOnFloor(groundData, new(-4f, 2f, -4f));
-            Assert.NotNull(floor);
-            Assert.InRange(floor.Value.Y, -0.5f, 0.5f);
+            var nearest = groundQuery.FindNearestPoint(groundData, new(-4f, 2f, -4f), new(5f, 5f, 5f));
+            Assert.NotNull(nearest);
+            Assert.InRange(nearest.Value.Y, -0.5f, 0.5f);
 
             var airA = new Vector3(-4f, 4f, -4f);
             var airB = new Vector3(4f,  4f, 4f);
