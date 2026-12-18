@@ -38,7 +38,7 @@ public unsafe partial class DebugLayout
 
         foreach (var off in scene->LayerGroupResourceOffsets)
         {
-            var lcb = _dataManager.GetFile(GameLayoutService.ReadString(scene->LayerGroupResource(off)));
+            var lcb = dataManager.GetFile(GameLayoutService.ReadString(scene->LayerGroupResource(off)));
 
             if (lcb != null)
             {
@@ -79,11 +79,11 @@ public unsafe partial class DebugLayout
         if (scene == null || subShift < 0)
             return;
         if (scene->NumLayerGroupResources != 0)
-            _dd.Log.Error($"Prefab {prefabKey:X} has {scene->NumLayerGroupResources} layer group resources");
+            dd.Log.Error($"Prefab {prefabKey:X} has {scene->NumLayerGroupResources} layer group resources");
 
         if (scene->NumEmbeddedLayerGroups != 1)
         {
-            _dd.Log.Error($"Prefab {prefabKey:X} has {scene->NumEmbeddedLayerGroups} embedded layer groups");
+            dd.Log.Error($"Prefab {prefabKey:X} has {scene->NumEmbeddedLayerGroups} embedded layer groups");
             return;
         }
 
@@ -91,7 +91,7 @@ public unsafe partial class DebugLayout
 
         if (lg.NumLayers != 1)
         {
-            _dd.Log.Error($"Prefab {prefabKey:X} has {lg.NumLayers} layers");
+            dd.Log.Error($"Prefab {prefabKey:X} has {lg.NumLayers} layers");
             return;
         }
 
@@ -117,7 +117,7 @@ public unsafe partial class DebugLayout
 
             if (_insts.ContainsKey(key))
             {
-                _dd.Log.Error($"Duplicate instances with key {key:X16}");
+                dd.Log.Error($"Duplicate instances with key {key:X16}");
                 continue;
             }
 
@@ -139,7 +139,7 @@ public unsafe partial class DebugLayout
             if (inst->Type is InstanceType.SharedGroup or InstanceType.HelperObject)
             {
                 var instPrefab = (FileLayerGroupInstanceSharedGroup*)inst;
-                var sgb        = _dataManager.GetFile(GameLayoutService.ReadString(instPrefab->Path));
+                var sgb        = dataManager.GetFile(GameLayoutService.ReadString(instPrefab->Path));
 
                 if (sgb != null)
                 {
@@ -283,10 +283,10 @@ public unsafe partial class DebugLayout
                     if (inst.Instance != null)
                     {
                         var trans = inst.Instance->GetTranslationImpl();
-                        _dd.DrawWorldLine(_dd.WorldState.ReferencePosition, *trans, 0xFFFF00FF);
+                        dd.DrawWorldLine(dd.WorldState.ReferencePosition, *trans, 0xFFFF00FF);
                     }
                 }
-                else _coll.VisualizeCollider(inst.Collider, default, default);
+                else coll.VisualizeCollider(inst.Collider, default, default);
             }
 
             if (n.Hovered)

@@ -14,7 +14,13 @@ using Navex.UI.Debug.Common.Components;
 
 namespace Navex.UI.Debug.Layout;
 
-public unsafe partial class DebugLayout : IDisposable
+public unsafe partial class DebugLayout
+(
+    DebugDrawer        dd,
+    DebugGameCollision coll,
+    IDataManager       dataManager
+)
+    : IDisposable
 {
     private class InstanceData
     {
@@ -29,29 +35,14 @@ public unsafe partial class DebugLayout : IDisposable
         public Collider*        Collider;
     }
 
-    private readonly IDataManager                    _dataManager;
-    private          UITree                          _tree = new();
-    private          DebugGameCollision              _coll;
-    private          DebugDrawer                     _dd;
-    private          Dictionary<ulong, InstanceData> _insts               = new();
-    private          bool                            _groupByLayerGroup   = true;
-    private          bool                            _groupByLayer        = true;
-    private          bool                            _groupByInstanceType = true;
-    private          bool                            _groupByMaterial;
-    private          string                          _filterById = "";
-    private          bool                            _inspectActive;
-
-    public DebugLayout
-    (
-        DebugDrawer        dd,
-        DebugGameCollision coll,
-        IDataManager       dataManager
-    )
-    {
-        _dd          = dd;
-        _coll        = coll;
-        _dataManager = dataManager;
-    }
+    private UITree                          _tree                = new();
+    private Dictionary<ulong, InstanceData> _insts               = new();
+    private bool                            _groupByLayerGroup   = true;
+    private bool                            _groupByLayer        = true;
+    private bool                            _groupByInstanceType = true;
+    private bool                            _groupByMaterial;
+    private string                          _filterById = "";
+    private bool                            _inspectActive;
 
     public void Dispose() =>
         GC.SuppressFinalize(this);
@@ -67,8 +58,8 @@ public unsafe partial class DebugLayout : IDisposable
         }
 
         DrawWorld(LayoutWorld.Instance());
-        var terrID = _dd.WorldState.CurrentTerritoryID;
-        var terr   = _dd.WorldState.GetLuminaRow<TerritoryType>(terrID);
+        var terrID = dd.WorldState.CurrentTerritoryID;
+        var terr   = dd.WorldState.GetLuminaRow<TerritoryType>(terrID);
         if (terr != null)
             DrawFile($"Territory {terrID}", $"bg/{terr.Value.Bg}.lvb");
         DrawComparison(LayoutWorld.Instance()->ActiveLayout);
@@ -391,7 +382,7 @@ public unsafe partial class DebugLayout : IDisposable
                 {
                     var nterr = _tree.LeafNode($"{k:X8} = {(nint)v.Value:X}，路径={v.Value->PathString}，碰撞={(nint)v.Value->Collider:X}");
                     if (nterr.SelectedOrHovered && v.Value->Collider != null)
-                        _coll.VisualizeCollider(&v.Value->Collider->Collider, default, default);
+                        coll.VisualizeCollider(&v.Value->Collider->Collider, default, default);
                 }
             }
         }
@@ -476,7 +467,7 @@ public unsafe partial class DebugLayout : IDisposable
         ILayoutInstance* inst
     )
     {
-        if (DrawInstance(_tree, tag, layout, inst, _coll))
+        if (DrawInstance(_tree, tag, layout, inst, coll))
         {
             if (inst->Id.Type == InstanceType.SharedGroup)
             {
@@ -486,12 +477,12 @@ public unsafe partial class DebugLayout : IDisposable
                 {
                     var subcol = obj.Value->Instance->GetCollider();
                     if (subcol != null)
-                        _coll.VisualizeCollider(subcol, default, default);
+                        coll.VisualizeCollider(subcol, default, default);
                 }
             }
 
             var collider = inst->GetCollider();
-            if (collider != null) _coll.VisualizeCollider(collider, default, default);
+            if (collider != null) coll.VisualizeCollider(collider, default, default);
         }
     }
 
@@ -529,7 +520,7 @@ public unsafe partial class DebugLayout : IDisposable
         if (!n.Opened)
             return;
 
-        var lgb = _dataManager.GetFile(path);
+        var lgb = dataManager.GetFile(path);
         if (lgb == null)
             return;
 
@@ -727,7 +718,7 @@ public unsafe partial class DebugLayout : IDisposable
                         activeFilter->CfcId :
                         layout->CfcId;
 
-        var terr = _dd.WorldState.GetLuminaRow<TerritoryType>(terrId);
+        var terr = dd.WorldState.GetLuminaRow<TerritoryType>(terrId);
         if (terr == null || layout == null)
             return;
 
@@ -735,7 +726,7 @@ public unsafe partial class DebugLayout : IDisposable
         if (!n.Opened)
             return;
 
-        var lvb = _dataManager.GetFile($"bg/{terr.Value.Bg}.lvb");
+        var lvb = dataManager.GetFile($"bg/{terr.Value.Bg}.lvb");
 
         if (lvb != null)
         {

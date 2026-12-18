@@ -23,7 +23,12 @@ using Vector4 = System.Numerics.Vector4;
 
 namespace Navex.UI.Debug.Collision;
 
-public unsafe partial class DebugGameCollision : IDisposable
+public unsafe partial class DebugGameCollision
+(
+    DebugDrawer          dd,
+    IGameInteropProvider gameInteropProvider
+)
+    : IDisposable
 {
     [StructLayout(LayoutKind.Explicit, Size = 0x1F0)]
     private struct ColliderStreamedEx
@@ -41,19 +46,17 @@ public unsafe partial class DebugGameCollision : IDisposable
     private const float DefaultCollisionRenderHorizontalDistance = 50f;
     private const float DefaultCollisionRenderVerticalDistance   = 10f;
 
-    private readonly IGameInteropProvider _gameInteropProvider;
-    private          UITree               _tree = new();
-    private          DebugDrawer          _dd;
-    private          BitMask              _shownLayers = new(1);
-    private          BitMask              _materialMask;
-    private          BitMask              _materialId;
-    private          bool                 _showZeroLayer = true;
-    private          bool                 _showOnlyFlagRaycast;
-    private          bool                 _showOnlyFlagVisit;
-    private          bool                 _autoRefreshInfo;
-    private          bool                 _infoInitialized;
-    private          float                _renderHorizontalDistance = DefaultCollisionRenderHorizontalDistance;
-    private          float                _renderVerticalDistance   = DefaultCollisionRenderVerticalDistance;
+    private UITree  _tree        = new();
+    private BitMask _shownLayers = new(1);
+    private BitMask _materialMask;
+    private BitMask _materialId;
+    private bool    _showZeroLayer = true;
+    private bool    _showOnlyFlagRaycast;
+    private bool    _showOnlyFlagVisit;
+    private bool    _autoRefreshInfo;
+    private bool    _infoInitialized;
+    private float   _renderHorizontalDistance = DefaultCollisionRenderHorizontalDistance;
+    private float   _renderVerticalDistance   = DefaultCollisionRenderVerticalDistance;
 
     private HashSet<nint> _streamedMeshes = [];
     private BitMask       _availableLayers;
@@ -73,16 +76,6 @@ public unsafe partial class DebugGameCollision : IDisposable
     private Hook<RaycastDelegate>? _raycastHook;
 
     private RaycastHit? _savedHit;
-
-    public DebugGameCollision
-    (
-        DebugDrawer          dd,
-        IGameInteropProvider gameInteropProvider
-    )
-    {
-        _dd                  = dd;
-        _gameInteropProvider = gameInteropProvider;
-    }
 
     public void Dispose()
     {
@@ -152,7 +145,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         {
             _meshDynamicBuilder.Dispose();
             _meshDynamicBuilder = null;
-            _dd.EffectMesh?.Draw(_dd.RenderContext, _meshDynamicData);
+            dd.EffectMesh?.Draw(dd.RenderContext, _meshDynamicData);
         }
     }
 
@@ -163,7 +156,7 @@ public unsafe partial class DebugGameCollision : IDisposable
 
         foreach (var s in Framework.Instance()->BGCollisionModule->SceneManager->Scenes)
         {
-            _raycastHook = _gameInteropProvider.HookFromAddress<RaycastDelegate>((nint)s->VirtualTable->Raycast, RaycastDetour);
+            _raycastHook = gameInteropProvider.HookFromAddress<RaycastDelegate>((nint)s->VirtualTable->Raycast, RaycastDetour);
             break;
         }
     }
@@ -177,7 +170,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         {
             var a = pathSegments[i - 1];
             var b = pathSegments[i];
-            _dd.DrawWorldLine(a.Position, b.Position, 0xFF00FFAA, 2);
+            dd.DrawWorldLine(a.Position, b.Position, 0xFF00FFAA, 2);
         }
     }
 
@@ -281,7 +274,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         if (res1 != null)
         {
             var res = res1.Value;
-            _tree.LeafNode($"射线检测：{_dd.Origin} + {res.Distance} = {res.Point}");
+            _tree.LeafNode($"射线检测：{dd.Origin} + {res.Distance} = {res.Point}");
             var ab     = res.V2 - res.V1;
             var ac     = res.V3 - res.V1;
             var normal = Vector3.Normalize(Vector3.Cross(ab, ac));
@@ -290,9 +283,9 @@ public unsafe partial class DebugGameCollision : IDisposable
             DrawCollider(res.Object);
             VisualizeCollider(res.Object, _materialId, _materialMask);
             _tree.LeafNode($"顶点：{res.V1}, {res.V2}, {res.V3}");
-            _dd.DrawWorldLine(res.V1, res.V2, 0xff0000ff, 2);
-            _dd.DrawWorldLine(res.V2, res.V3, 0xff0000ff, 2);
-            _dd.DrawWorldLine(res.V3, res.V1, 0xff0000ff, 2);
+            dd.DrawWorldLine(res.V1, res.V2, 0xff0000ff, 2);
+            dd.DrawWorldLine(res.V2, res.V3, 0xff0000ff, 2);
+            dd.DrawWorldLine(res.V3, res.V1, 0xff0000ff, 2);
         }
         else _tree.LeafNode("射线检测：无");
     }
@@ -306,17 +299,17 @@ public unsafe partial class DebugGameCollision : IDisposable
         if (_savedHit != null)
             return _savedHit;
 
-        var clipPos = new Vector3((2 * screenPos.X / _dd.ViewportSize.X) - 1, 1 - (2 * screenPos.Y / _dd.ViewportSize.Y), 1);
-        Matrix4x4.Invert(_dd.ViewProj, out var invViewProj);
+        var clipPos = new Vector3((2 * screenPos.X / dd.ViewportSize.X) - 1, 1 - (2 * screenPos.Y / dd.ViewportSize.Y), 1);
+        Matrix4x4.Invert(dd.ViewProj, out var invViewProj);
         var cameraPosAtPlaneP = Vector4.Transform(clipPos, invViewProj);
         var cameraPosAtPlane = new Vector3
             (cameraPosAtPlaneP.X / cameraPosAtPlaneP.W, cameraPosAtPlaneP.Y / cameraPosAtPlaneP.W, cameraPosAtPlaneP.Z / cameraPosAtPlaneP.W);
-        var dir = Vector3.Normalize(cameraPosAtPlane - _dd.Origin);
+        var dir = Vector3.Normalize(cameraPosAtPlane - dd.Origin);
         _tree.LeafNode($"Mouse pos: screen={screenPos}, clip={clipPos}, dir={dir}");
         float maxDist = 100000;
         var   filter  = new RaycastMaterialFilter { Mask = _materialMask.Raw, Value = _materialId.Raw };
         var   res     = new RaycastHit();
-        var   sphere  = new Vector4(_dd.Origin, 1);
+        var   sphere  = new Vector4(dd.Origin, 1);
         var   arg     = new RaycastParams { Origin = &sphere, Direction = &dir, MaxDistance = &maxDist, MaterialFilter = &filter };
 
         if (s->Raycast(&res, _shownLayers.Raw, &arg))
@@ -522,7 +515,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         if (n.SelectedOrHovered)
         {
             VisualizeColliderMeshPCBNode
-                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatInvMask, _materialId, _materialMask, _dd.WorldState.ReferencePosition);
+                (node, ref world, new(1, 1, 0, 0.7f), objMatId, objMatInvMask, _materialId, _materialMask, dd.WorldState.ReferencePosition);
         }
 
         if (!n.Opened)
@@ -630,8 +623,8 @@ public unsafe partial class DebugGameCollision : IDisposable
 
     private EffectMesh.Data.Builder GetDynamicMeshes()
     {
-        _meshDynamicData ??= new(_dd.RenderContext, 4 * 1024 * 1024, 4 * 1024 * 1024, 512 * 1024, true);
-        return _meshDynamicBuilder ??= _meshDynamicData.Map(_dd.RenderContext);
+        _meshDynamicData ??= new(dd.RenderContext, 4 * 1024 * 1024, 4 * 1024 * 1024, 512 * 1024, true);
+        return _meshDynamicBuilder ??= _meshDynamicData.Map(dd.RenderContext);
     }
 
     private bool RaycastDetour
@@ -642,7 +635,7 @@ public unsafe partial class DebugGameCollision : IDisposable
         RaycastParams* param
     )
     {
-        _dd.Log.Debug
+        dd.Log.Debug
         (
             $"射线检测 (Raycast)：层级={layerMask:X}, 算法={param->Algorithm}, 原点={*param->Origin}, 方向={*param->Direction}, 最大法线={param->MaxPlaneNormalY}, 最大距离={*param->MaxDistance}, 过滤器={param->MaterialFilter->Value:X}/{param->MaterialFilter->Mask:X}"
         );

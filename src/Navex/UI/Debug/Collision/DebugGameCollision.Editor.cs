@@ -21,7 +21,7 @@ public unsafe partial class DebugGameCollision
             module->SceneManager == null)
             return false;
 
-        var origin = new Vector4(_dd.Origin, 1);
+        var origin = new Vector4(dd.Origin, 1);
         var filter = new RaycastMaterialFilter
         {
             Mask  = _materialMask.Raw,
@@ -57,7 +57,7 @@ public unsafe partial class DebugGameCollision
         if (best.V1 != best.V2 &&
             best.V2 != best.V3 &&
             best.V3 != best.V1)
-            _dd.DrawWorldTriangle(best.V1, best.V2, best.V3, color, 3);
+            dd.DrawWorldTriangle(best.V1, best.V2, best.V3, color, 3);
 
         return true;
     }
@@ -88,7 +88,7 @@ public unsafe partial class DebugGameCollision
 
         var renderer = GetDynamicMeshes();
         var world    = instance.WorldTransform.ToGame();
-        var player   = _dd.WorldState.ReferencePosition;
+        var player   = dd.WorldState.ReferencePosition;
 
         foreach (var part in mesh.PartSpan)
         {

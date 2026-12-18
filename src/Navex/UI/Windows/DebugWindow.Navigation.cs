@@ -41,8 +41,39 @@ internal sealed partial class DebugWindow
     private string          sandboxNotice       = string.Empty;
     private int             selectedPreviewStep = -1;
 
-    private SandboxPreviewResult? sandboxPreview;
-    private bool                  sandboxRunning;
+    private SandboxPreviewResult?    sandboxPreview;
+    private CancellationTokenSource? sandboxCancelSource;
+    private long                     sandboxEpoch;
+    private long                     sandboxRunID;
+    private bool                     sandboxRunning;
+
+    private void SyncSandboxSession()
+    {
+        var currentEpoch = dataStore.SessionEpoch;
+
+        if (sandboxEpoch == currentEpoch)
+            return;
+
+        sandboxEpoch = currentEpoch;
+        ResetSandboxState();
+    }
+
+    private void ResetSandboxState()
+    {
+        Interlocked.Increment(ref sandboxRunID);
+        Volatile.Write(ref sandboxRunning, false);
+
+        var cts = Interlocked.Exchange(ref sandboxCancelSource, null);
+
+        if (cts != null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
+        ClearSandboxPreview();
+        sandboxNotice = string.Empty;
+    }
 
     private void ClearSandboxPreview()
     {
@@ -52,6 +83,8 @@ internal sealed partial class DebugWindow
 
     private void DrawSandboxPreviewOverlay()
     {
+        SyncSandboxSession();
+
         var result = Volatile.Read(ref sandboxPreview);
 
         if (result == null)
@@ -84,7 +117,10 @@ internal sealed partial class DebugWindow
 
     private void DrawPathSandboxSection()
     {
-        var scale = ImGuiHelpers.GlobalScale;
+        SyncSandboxSession();
+
+        var scale     = ImGuiHelpers.GlobalScale;
+        var isRunning = Volatile.Read(ref sandboxRunning);
 
         NavexTheme.DrawCard
         (
@@ -172,7 +208,7 @@ internal sealed partial class DebugWindow
 
                 ImGui.Spacing();
 
-                using (ImRaii.Disabled(sandboxRunning || dataStore.Current == null))
+                using (ImRaii.Disabled(isRunning || dataStore.Current == null))
                 {
                     if (NavexTheme.DrawAccentButton("预览算路"))
                         RunSandboxPlan();
@@ -206,7 +242,7 @@ internal sealed partial class DebugWindow
             "算路结果与步骤明细",
             () =>
             {
-                if (sandboxRunning)
+                if (isRunning)
                 {
                     ImGui.TextUnformatted("正在计算路径...");
                     return;
@@ -252,22 +288,37 @@ internal sealed partial class DebugWindow
         var tolerance  = sandboxTolerance;
         var startTicks = Stopwatch.GetTimestamp();
 
-        sandboxRunning      = true;
+        sandboxEpoch = dataStore.SessionEpoch;
+        var runID   = Interlocked.Increment(ref sandboxRunID);
+        var nextCts = new CancellationTokenSource();
+        var prevCts = Interlocked.Exchange(ref sandboxCancelSource, nextCts);
+
+        if (prevCts != null)
+        {
+            prevCts.Cancel();
+            prevCts.Dispose();
+        }
+
+        Volatile.Write(ref sandboxRunning, true);
         sandboxNotice       = string.Empty;
         selectedPreviewStep = -1;
 
+        var token = nextCts.Token;
         var task = mode switch
         {
-            SandboxPlanMode.GroundOnly => navigationService.PlanGroundAsync(new(start, target, tolerance)),
-            SandboxPlanMode.FlightOnly => navigationService.PlanFlightAsync(new(start, target, tolerance)),
-            _                          => navigationService.PlanHybridAsync(new(start, target, preferFly, tolerance))
+            SandboxPlanMode.GroundOnly => navigationService.PlanGroundAsync(new(start, target, tolerance), token),
+            SandboxPlanMode.FlightOnly => navigationService.PlanFlightAsync(new(start, target, tolerance), token),
+            _                          => navigationService.PlanHybridAsync(new(start, target, preferFly, tolerance), token)
         };
 
         _ = task.ContinueWith
         (
             completed =>
             {
-                sandboxRunning = false;
+                if (Volatile.Read(ref sandboxRunID) != runID)
+                    return;
+
+                Volatile.Write(ref sandboxRunning, false);
 
                 if (completed.IsCompletedSuccessfully)
                 {

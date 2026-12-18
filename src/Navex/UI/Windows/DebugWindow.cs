@@ -127,6 +127,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
 
     public void Dispose()
     {
+        ResetSandboxState();
         dataStore.Changed -= OnNavDataChanged;
         detourVisualizer?.Dispose();
     }
@@ -277,7 +278,14 @@ internal sealed partial class DebugWindow : Window, IDisposable
             {
                 ImGui.TextUnformatted($"区域：{zoneName} (TerritoryID = {territoryID})");
                 ImGui.TextUnformatted($"场景键：{sceneKey}");
-                ImGui.TextUnformatted($"参考坐标：{worldState.ReferencePosition:f2} | 并发算路：{navigationService.ActiveQueryCount} | 移动状态：{moveExecutor.GetState()}");
+                var orphans = navigationService.OrphanedQueryCount;
+                var orphanText = orphans > 0 ?
+                                     $" | 滞留线程：{orphans}" :
+                                     string.Empty;
+                ImGui.TextUnformatted
+                (
+                    $"参考坐标：{worldState.ReferencePosition:f2} | 并发算路：{navigationService.ActiveQueryCount}{orphanText} | 移动状态：{moveExecutor.GetState()}"
+                );
 
                 ImGui.Spacing();
 

@@ -14,7 +14,7 @@ public unsafe partial class DebugGameCollision
     (
         AABB bounds
     ) =>
-        IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, _dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
+        IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
 
     public bool IsSegmentWithinEditorRenderDistance
     (
@@ -23,7 +23,7 @@ public unsafe partial class DebugGameCollision
     )
     {
         var bounds = new AABB { Min = Vector3.Min(start, end), Max = Vector3.Max(start, end) };
-        return IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, _dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
+        return IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
     }
 
     public float GetHorizontalDistanceToBounds
@@ -31,7 +31,7 @@ public unsafe partial class DebugGameCollision
         AABB bounds
     )
     {
-        var playerPosition = _dd.WorldState.ReferencePosition;
+        var playerPosition = dd.WorldState.ReferencePosition;
         var closestX       = Math.Clamp(playerPosition.X, bounds.Min.X, bounds.Max.X);
         var closestZ       = Math.Clamp(playerPosition.Z, bounds.Min.Z, bounds.Max.Z);
         var dx             = playerPosition.X - closestX;
@@ -50,7 +50,7 @@ public unsafe partial class DebugGameCollision
         if (coll == null)
             return;
 
-        var playerPosition = _dd.WorldState.ReferencePosition;
+        var playerPosition = dd.WorldState.ReferencePosition;
         if (!ShouldVisualizeCollider(coll, playerPosition))
             return;
 
@@ -104,7 +104,7 @@ public unsafe partial class DebugGameCollision
                 VisualizeCylinder(ref ((ColliderCylinder*)coll)->World, 0xff0000ff);
                 break;
             case ColliderType.Sphere:
-                _dd.DrawWorldSphere(((ColliderSphere*)coll)->Translation, ((ColliderSphere*)coll)->Scale.X, 0xff0000ff);
+                dd.DrawWorldSphere(((ColliderSphere*)coll)->Translation, ((ColliderSphere*)coll)->Scale.X, 0xff0000ff);
                 break;
             case ColliderType.Plane:
             case ColliderType.PlaneTwoSided:
@@ -114,10 +114,10 @@ public unsafe partial class DebugGameCollision
                 var b    = cast->World.TransformCoordinate(new(-1, -1, 0));
                 var c    = cast->World.TransformCoordinate(new(+1, -1, 0));
                 var d    = cast->World.TransformCoordinate(new(+1, +1, 0));
-                _dd.DrawWorldLine(a, b, 0xff0000ff);
-                _dd.DrawWorldLine(b, c, 0xff0000ff);
-                _dd.DrawWorldLine(c, d, 0xff0000ff);
-                _dd.DrawWorldLine(d, a, 0xff0000ff);
+                dd.DrawWorldLine(a, b, 0xff0000ff);
+                dd.DrawWorldLine(b, c, 0xff0000ff);
+                dd.DrawWorldLine(c, d, 0xff0000ff);
+                dd.DrawWorldLine(d, a, 0xff0000ff);
             }
                 break;
         }
@@ -127,7 +127,7 @@ public unsafe partial class DebugGameCollision
 
         Vector3 trans;
         coll->GetTranslation(&trans);
-        _dd.DrawWorldLine(_dd.WorldState.ReferencePosition, trans, 0xFFFF00FF);
+        dd.DrawWorldLine(dd.WorldState.ReferencePosition, trans, 0xFFFF00FF);
     }
 
     private void VisualizeColliderMesh
@@ -226,18 +226,18 @@ public unsafe partial class DebugGameCollision
         var bab = world.TransformCoordinate(new(localBB.Max.X, localBB.Min.Y, localBB.Max.Z));
         var bba = world.TransformCoordinate(new(localBB.Max.X, localBB.Max.Y, localBB.Min.Z));
         var bbb = world.TransformCoordinate(new(localBB.Max.X, localBB.Max.Y, localBB.Max.Z));
-        _dd.DrawWorldLine(aaa, aab, color);
-        _dd.DrawWorldLine(aab, bab, color);
-        _dd.DrawWorldLine(bab, baa, color);
-        _dd.DrawWorldLine(baa, aaa, color);
-        _dd.DrawWorldLine(aba, abb, color);
-        _dd.DrawWorldLine(abb, bbb, color);
-        _dd.DrawWorldLine(bbb, bba, color);
-        _dd.DrawWorldLine(bba, aba, color);
-        _dd.DrawWorldLine(aaa, aba, color);
-        _dd.DrawWorldLine(aab, abb, color);
-        _dd.DrawWorldLine(baa, bba, color);
-        _dd.DrawWorldLine(bab, bbb, color);
+        dd.DrawWorldLine(aaa, aab, color);
+        dd.DrawWorldLine(aab, bab, color);
+        dd.DrawWorldLine(bab, baa, color);
+        dd.DrawWorldLine(baa, aaa, color);
+        dd.DrawWorldLine(aba, abb, color);
+        dd.DrawWorldLine(abb, bbb, color);
+        dd.DrawWorldLine(bbb, bba, color);
+        dd.DrawWorldLine(bba, aba, color);
+        dd.DrawWorldLine(aaa, aba, color);
+        dd.DrawWorldLine(aab, abb, color);
+        dd.DrawWorldLine(baa, bba, color);
+        dd.DrawWorldLine(bab, bbb, color);
     }
 
     private void VisualizeCylinder
@@ -255,9 +255,9 @@ public unsafe partial class DebugGameCollision
             var dir   = (i * 360.0f / numSegments).Degrees().ToDirection();
             var curr1 = world.TransformCoordinate(new(dir.X, +1, dir.Y));
             var curr2 = world.TransformCoordinate(new(dir.X, -1, dir.Y));
-            _dd.DrawWorldLine(curr1, prev1, color);
-            _dd.DrawWorldLine(curr2, prev2, color);
-            _dd.DrawWorldLine(curr1, curr2, color);
+            dd.DrawWorldLine(curr1, prev1, color);
+            dd.DrawWorldLine(curr2, prev2, color);
+            dd.DrawWorldLine(curr1, curr2, color);
             prev1 = curr1;
             prev2 = curr2;
         }
@@ -267,7 +267,7 @@ public unsafe partial class DebugGameCollision
     (
         Vector4 sphere,
         uint    color
-    ) => _dd.DrawWorldSphere(new(sphere.X, sphere.Y, sphere.Z), sphere.W, color);
+    ) => dd.DrawWorldSphere(new(sphere.X, sphere.Y, sphere.Z), sphere.W, color);
 
     private void VisualizeVertex
     (
@@ -275,8 +275,8 @@ public unsafe partial class DebugGameCollision
         uint    color
     )
     {
-        _dd.DrawWorldSphere(worldPos, 0.1f, color);
-        _dd.DrawWorldLine(_dd.WorldState.ReferencePosition, worldPos, color);
+        dd.DrawWorldSphere(worldPos, 0.1f, color);
+        dd.DrawWorldLine(dd.WorldState.ReferencePosition, worldPos, color);
     }
 
     private void VisualizeTriangle
@@ -290,9 +290,9 @@ public unsafe partial class DebugGameCollision
         var v1 = world.TransformCoordinate(node->Vertex(prim.V1));
         var v2 = world.TransformCoordinate(node->Vertex(prim.V2));
         var v3 = world.TransformCoordinate(node->Vertex(prim.V3));
-        _dd.DrawWorldLine(v1, v2, color);
-        _dd.DrawWorldLine(v2, v3, color);
-        _dd.DrawWorldLine(v3, v1, color);
+        dd.DrawWorldLine(v1, v2, color);
+        dd.DrawWorldLine(v2, v3, color);
+        dd.DrawWorldLine(v3, v1, color);
     }
 
     private void GatherMeshNodeMaterials
