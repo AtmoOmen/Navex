@@ -118,14 +118,18 @@ public sealed class NavigationMoveExecutor
 
     private int jumpFailCount;
 
+    private long observedSessionEpoch;
+
     public bool MovementAllowed { get; set; } = true;
 
     public bool IsRunning =>
-        activePath != null;
+        dataStore.SessionEpoch == observedSessionEpoch &&
+        activePath             != null;
 
     public bool IsBusy =>
-        activePath      != null ||
-        pendingPlanTask != null;
+        dataStore.SessionEpoch == observedSessionEpoch &&
+        (activePath      != null ||
+         pendingPlanTask != null);
 
     public List<Vector3> Waypoints =>
         CollectRemainingWaypoints();
@@ -237,7 +241,8 @@ public sealed class NavigationMoveExecutor
                                     configStore.Current.PathTolerance;
 
         CancelPendingPlan();
-        pendingCancelSource = new();
+        observedSessionEpoch = dataStore.SessionEpoch;
+        pendingCancelSource  = new();
 
         var hasFlight = current?.Flight != null;
         var dist      = Vector3.Distance(start, destination);
@@ -272,6 +277,7 @@ public sealed class NavigationMoveExecutor
             return false;
 
         CancelPendingPlan();
+        observedSessionEpoch = dataStore.SessionEpoch;
         BeginPath(path);
         return true;
     }
@@ -285,11 +291,13 @@ public sealed class NavigationMoveExecutor
             return;
 
         CancelPendingPlan();
+        observedSessionEpoch = dataStore.SessionEpoch;
         BeginPath(path);
     }
 
     public void Stop()
     {
+        observedSessionEpoch = dataStore.SessionEpoch;
         CancelPendingPlan();
         activePath           = null;
         activeStepIndex      = 0;
@@ -305,6 +313,12 @@ public sealed class NavigationMoveExecutor
 
     public void Update()
     {
+        if (dataStore.SessionEpoch != observedSessionEpoch)
+        {
+            Stop();
+            return;
+        }
+
         PollPendingPlan();
 
         if (activePath == null)

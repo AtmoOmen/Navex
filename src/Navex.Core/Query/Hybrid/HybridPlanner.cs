@@ -1,6 +1,7 @@
 using System.Numerics;
 using Navex.Core.Data;
 using Navex.Core.Data.Ground;
+using Navex.Core.Extensions;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
 
@@ -38,6 +39,21 @@ public sealed class HybridPlanner
     )
     {
         ArgumentNullException.ThrowIfNull(data);
+
+        if (!request.Start.IsFinite() ||
+            !request.Destination.IsFinite())
+        {
+            return NavigationPath.Failed
+            (
+                request.PreferFlight ?
+                    NavigationMode.Flight :
+                    NavigationMode.Ground,
+                request.Destination,
+                request.DestinationTolerance
+            );
+        }
+
+        cancel.ThrowIfCancellationRequested();
 
         var ground    = data.Ground;
         var flight    = data.Flight;
@@ -90,9 +106,11 @@ public sealed class HybridPlanner
 
         var flightPath = TryPlanFlightWithTransitions(ground, flight, request, null, true, cancel);
 
-        return flightPath.Succeeded ?
-                   flightPath :
-                   groundPlanner.Plan(ground, links, ToGroundRequest(request), cancel);
+        if (flightPath.Succeeded)
+            return flightPath;
+
+        cancel.ThrowIfCancellationRequested();
+        return groundPlanner.Plan(ground, links, ToGroundRequest(request), cancel);
     }
 
     private NavigationPath PlanUnderwaterToUnderwater
@@ -140,6 +158,8 @@ public sealed class HybridPlanner
 
         if (!underwaterPath.Succeeded)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        cancel.ThrowIfCancellationRequested();
 
         NavigationPath surfacePath;
 
@@ -226,6 +246,8 @@ public sealed class HybridPlanner
 
         if (!underwaterPath.Succeeded)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        cancel.ThrowIfCancellationRequested();
 
         var            surfaceStart = entryPoint + new Vector3(0f, 0.5f, 0f);
         NavigationPath surfacePath;
@@ -358,6 +380,8 @@ public sealed class HybridPlanner
             else
                 needLand = false;
         }
+
+        cancel.ThrowIfCancellationRequested();
 
         var airTolerance = needLand ?
                                0f :

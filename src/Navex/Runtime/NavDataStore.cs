@@ -8,28 +8,36 @@ public sealed class NavDataStore
 
     private NavData? current;
 
+    private long sessionEpoch;
+
     public NavData? Current =>
         Volatile.Read(ref current);
 
     public string CurrentSceneKey =>
         Current?.SceneKey ?? string.Empty;
 
+    public long SessionEpoch =>
+        Volatile.Read(ref sessionEpoch);
+
     public event Action<NavData?>? Changed;
+
+    public event Action<long>? SessionInvalidated;
 
     public void Publish
     (
         NavData data
     )
     {
-        NavData? previous;
+        long epoch;
 
         lock (transitionLock)
         {
-            previous = Interlocked.Exchange(ref current, data);
+            Interlocked.Exchange(ref current, data);
+            epoch = Interlocked.Increment(ref sessionEpoch);
         }
 
+        SessionInvalidated?.Invoke(epoch);
         Changed?.Invoke(data);
-        previous?.Release();
     }
 
     public void PublishGround
@@ -88,16 +96,19 @@ public sealed class NavDataStore
     public void Clear()
     {
         NavData? previous;
+        long     epoch;
 
         lock (transitionLock)
         {
             previous = Interlocked.Exchange(ref current, null);
+            epoch    = Interlocked.Increment(ref sessionEpoch);
         }
+
+        SessionInvalidated?.Invoke(epoch);
 
         if (previous == null)
             return;
 
         Changed?.Invoke(null);
-        previous.Release();
     }
 }

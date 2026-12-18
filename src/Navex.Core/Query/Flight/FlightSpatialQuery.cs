@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Navex.Core.Data;
 using Navex.Core.Data.Flight;
+using Navex.Core.Extensions;
 
 namespace Navex.Core.Query.Flight;
 
@@ -45,31 +46,38 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
 
     internal static Vector3? FindNearestOpenPoint
     (
-        FlightVolume volume,
-        Vector3      point,
-        Vector3      halfExtents
+        FlightVolume      volume,
+        Vector3           point,
+        Vector3           halfExtents,
+        CancellationToken cancel = default
     ) =>
-        FindNearestOpenPointCore(volume, null, point, halfExtents, -1);
+        FindNearestOpenPointCore(volume, null, point, halfExtents, -1, cancel);
 
     internal static Vector3? FindNearestOpenPointInComponent
     (
-        FlightVolume volume,
-        FlightGraph  graph,
-        Vector3      point,
-        Vector3      halfExtents,
-        int          requiredComponentId
+        FlightVolume      volume,
+        FlightGraph       graph,
+        Vector3           point,
+        Vector3           halfExtents,
+        int               requiredComponentId,
+        CancellationToken cancel = default
     ) =>
-        FindNearestOpenPointCore(volume, graph, point, halfExtents, requiredComponentId);
+        FindNearestOpenPointCore(volume, graph, point, halfExtents, requiredComponentId, cancel);
 
     private static Vector3? FindNearestOpenPointCore
     (
-        FlightVolume volume,
-        FlightGraph? graph,
-        Vector3      point,
-        Vector3      halfExtents,
-        int          requiredComponentId
+        FlightVolume      volume,
+        FlightGraph?      graph,
+        Vector3           point,
+        Vector3           halfExtents,
+        int               requiredComponentId,
+        CancellationToken cancel
     )
     {
+        if (!point.IsFinite() ||
+            !halfExtents.IsFinite())
+            return null;
+
         if (volume.TryWorldToVoxel(point, out var cx, out var cy, out var cz) &&
             IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
             return point;
@@ -91,6 +99,8 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
 
         for (var r = 1; r <= maxR; ++r)
         {
+            cancel.ThrowIfCancellationRequested();
+
             var found      = false;
             var bestDistSq = float.MaxValue;
             var bestPoint  = Vector3.Zero;
@@ -199,9 +209,14 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         FlightVolume         volume,
         Vector3              from,
         Vector3              to,
-        AvoidanceConstraint? avoidance
+        AvoidanceConstraint? avoidance,
+        CancellationToken    cancel = default
     )
     {
+        if (!from.IsFinite() ||
+            !to.IsFinite())
+            return false;
+
         if (avoidance is { IsActive: true } avoid &&
             SegmentIntersectsSphere(from, to, avoid.Center, avoid.Radius))
             return false;
@@ -220,9 +235,20 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
             return true;
 
         var delta = to - from;
-        var sx    = MathF.Sign(delta.X);
-        var sy    = MathF.Sign(delta.Y);
-        var sz    = MathF.Sign(delta.Z);
+        var sx = MathF.Abs(delta.X) > 1e-12f ?
+                     MathF.Sign(delta.X) :
+                     0;
+        var sy = MathF.Abs(delta.Y) > 1e-12f ?
+                     MathF.Sign(delta.Y) :
+                     0;
+        var sz = MathF.Abs(delta.Z) > 1e-12f ?
+                     MathF.Sign(delta.Z) :
+                     0;
+
+        if (sx == 0 &&
+            sy == 0 &&
+            sz == 0)
+            return true;
         var invDeltaX = sx != 0 ?
                             1f / delta.X :
                             0f;
@@ -274,9 +300,17 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         var nextTx         = 0f;
         var nextTy         = 0f;
         var nextTz         = 0f;
+        var maxOuterSteps  = ((volume.TotalVoxelsX + volume.TotalVoxelsY + volume.TotalVoxelsZ) * 2) + 64;
+        var outerSteps     = 0;
 
         while (t < 1f)
         {
+            if (float.IsNaN(t) ||
+                ++outerSteps > maxOuterSteps)
+                return false;
+
+            if ((outerSteps & 63) == 0)
+                cancel.ThrowIfCancellationRequested();
             var l0X   = vx >> FlightVolume.REGION_VOXEL_SHIFT;
             var l0Y   = vy >> FlightVolume.REGION_VOXEL_SHIFT;
             var l0Z   = vz >> FlightVolume.REGION_VOXEL_SHIFT;
@@ -393,8 +427,14 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 ddaInitialized = true;
             }
 
+            const int MAX_BLOCK_DDA_STEPS = (FlightVolume.BLOCK_DIM * 3) + 4;
+            var       innerSteps          = 0;
+
             while (true)
             {
+                if (++innerSteps > MAX_BLOCK_DDA_STEPS)
+                    return false;
+
                 var bitIndex = FlightVolume.GetLocalIndex(vx & FlightVolume.BLOCK_MASK, vy & FlightVolume.BLOCK_MASK, vz & FlightVolume.BLOCK_MASK);
 
                 if ((l2Bits[wordBase + (bitIndex >> 6)] & (1UL << (bitIndex & 63))) != 0UL)
@@ -507,6 +547,9 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         var boundary = step > 0 ?
                            boundsMin + ((index + 1) * cellSize) :
                            boundsMin + (index       * cellSize);
-        return (boundary - origin) * invDir;
+        var axisT = (boundary - origin) * invDir;
+        return float.IsFinite(axisT) ?
+                   axisT :
+                   float.PositiveInfinity;
     }
 }

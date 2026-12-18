@@ -1,4 +1,5 @@
 using System.Numerics;
+using Dalamud.Plugin.Services;
 using Navex.Core.Data;
 using Navex.Core.Plan;
 using Navex.Core.Query;
@@ -6,20 +7,12 @@ using Navex.Game;
 
 namespace Navex.Runtime;
 
-public sealed class NavigationService
-(
-    NavDataStore        store,
-    IGroundPlanner      groundPlanner,
-    IFlightPlanner      flightPlanner,
-    IHybridPlanner      hybridPlanner,
-    IGroundSpatialQuery groundQuery,
-    IFlightSpatialQuery flightQuery,
-    IHybridSpatialQuery hybridQuery,
-    GameWorldState      worldState,
-    GameControlService  gameControl
-)
-    : IDisposable
+public sealed class NavigationService : IDisposable
 {
+    private const int DEFAULT_QUERY_TIMEOUT_MS = 8000;
+
+    private const int MAX_CONCURRENT_QUERIES = 4;
+
     public enum FlagResolveStatus
     {
         Success,
@@ -33,38 +26,143 @@ public sealed class NavigationService
         Unresolvable
     }
 
-    private readonly Lock cancelLock = new();
+    private sealed class ActiveQuery
+    (
+        long id
+    )
+    {
+        private int remainingOwners = 2;
 
-    private CancellationTokenSource cancelSource = new();
-    private int                     activeQueryCount;
+        public Lock SyncRoot { get; } = new();
+
+        public long ID { get; } = id;
+
+        public TaskCompletionSource<NavigationPath> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public CancellationTokenSource InternalCancel { get; } = new();
+
+        public CancellationTokenRegistration ExternalRegistration { get; set; }
+
+        public CancellationTokenRegistration TimeoutRegistration { get; set; }
+
+        public bool Settled { get; set; }
+
+        public bool WorkerRunning { get; set; }
+
+        public bool CountedAsOrphan { get; set; }
+
+        public void ReleaseOwner()
+        {
+            if (Interlocked.Decrement(ref remainingOwners) != 0)
+                return;
+
+            ExternalRegistration.Dispose();
+            TimeoutRegistration.Dispose();
+            InternalCancel.Dispose();
+        }
+    }
+
+    private readonly NavDataStore                  store;
+    private readonly IGroundPlanner                groundPlanner;
+    private readonly IFlightPlanner                flightPlanner;
+    private readonly IHybridPlanner                hybridPlanner;
+    private readonly IGroundSpatialQuery           groundQuery;
+    private readonly IFlightSpatialQuery           flightQuery;
+    private readonly IHybridSpatialQuery           hybridQuery;
+    private readonly GameWorldState                worldState;
+    private readonly GameControlService            gameControl;
+    private readonly IPluginLog                    log;
+    private readonly Lock                          sessionLock     = new();
+    private readonly Dictionary<long, ActiveQuery> activeQueries   = [];
+    private readonly SemaphoreSlim                 concurrencyGate = new(MAX_CONCURRENT_QUERIES, MAX_CONCURRENT_QUERIES);
+
+    private long sessionEpoch;
+    private long nextQueryID;
+    private int  orphanedQueryCount;
+    private bool disposed;
+
+    public NavigationService
+    (
+        NavDataStore        store,
+        IGroundPlanner      groundPlanner,
+        IFlightPlanner      flightPlanner,
+        IHybridPlanner      hybridPlanner,
+        IGroundSpatialQuery groundQuery,
+        IFlightSpatialQuery flightQuery,
+        IHybridSpatialQuery hybridQuery,
+        GameWorldState      worldState,
+        GameControlService  gameControl,
+        IPluginLog          log
+    )
+    {
+        this.store         = store;
+        this.groundPlanner = groundPlanner;
+        this.flightPlanner = flightPlanner;
+        this.hybridPlanner = hybridPlanner;
+        this.groundQuery   = groundQuery;
+        this.flightQuery   = flightQuery;
+        this.hybridQuery   = hybridQuery;
+        this.worldState    = worldState;
+        this.gameControl   = gameControl;
+        this.log           = log;
+
+        this.store.SessionInvalidated += OnSessionInvalidated;
+    }
 
     public bool HasNavData =>
         store.Current != null;
 
-    public bool HasActiveQueries =>
-        Volatile.Read(ref activeQueryCount) > 0;
+    public long SessionEpoch =>
+        Volatile.Read(ref sessionEpoch);
 
-    public int ActiveQueryCount =>
-        Volatile.Read(ref activeQueryCount);
+    public bool HasActiveQueries =>
+        ActiveQueryCount > 0;
+
+    public int ActiveQueryCount
+    {
+        get
+        {
+            lock (sessionLock)
+            {
+                return activeQueries.Count;
+            }
+        }
+    }
+
+    public int OrphanedQueryCount =>
+        Volatile.Read(ref orphanedQueryCount);
 
     public void Dispose()
     {
+        lock (sessionLock)
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+        }
+
+        store.SessionInvalidated -= OnSessionInvalidated;
         CancelAll();
-        cancelSource.Dispose();
     }
 
     public void CancelAll()
     {
-        CancellationTokenSource previous;
+        ActiveQuery[] toCancel;
 
-        lock (cancelLock)
+        lock (sessionLock)
         {
-            previous     = cancelSource;
-            cancelSource = new();
+            Interlocked.Increment(ref sessionEpoch);
+
+            if (activeQueries.Count == 0)
+                return;
+
+            toCancel = [.. activeQueries.Values];
+            activeQueries.Clear();
         }
 
-        previous.Cancel();
-        previous.Dispose();
+        foreach (var query in toCancel)
+            SettleAborted(query, false);
     }
 
     public Vector3? FindNearestGroundPoint
@@ -194,38 +292,230 @@ public sealed class NavigationService
             cancel
         );
 
+    private void OnSessionInvalidated
+    (
+        long epoch
+    ) =>
+        CancelAll();
+
     private Task<NavigationPath> RunQueryAsync
     (
         Func<NavData, CancellationToken, NavigationPath> execute,
         CancellationToken                                externalCancel
     )
     {
-        var                     snapshot = store.Current ?? throw new InvalidOperationException("导航数据尚未就绪");
-        CancellationTokenSource linked;
+        if (externalCancel.IsCancellationRequested)
+            return Task.FromCanceled<NavigationPath>(externalCancel);
 
-        lock (cancelLock)
+        var snapshot = store.Current ?? throw new InvalidOperationException("导航数据尚未就绪");
+        var queryID  = Interlocked.Increment(ref nextQueryID);
+
+        ActiveQuery query;
+
+        lock (sessionLock)
         {
-            linked = CancellationTokenSource.CreateLinkedTokenSource(cancelSource.Token, externalCancel);
+            if (disposed)
+                return Task.FromCanceled<NavigationPath>(new(true));
+
+            query                  = new(queryID);
+            activeQueries[queryID] = query;
         }
 
-        Interlocked.Increment(ref activeQueryCount);
+        query.InternalCancel.CancelAfter(DEFAULT_QUERY_TIMEOUT_MS);
 
-        return Task.Run
+        if (externalCancel.CanBeCanceled)
+        {
+            query.ExternalRegistration = externalCancel.Register
+            (
+                static state =>
+                {
+                    var (service, target) = ((NavigationService, ActiveQuery))state!;
+                    service.CancelQuery(target, false);
+                },
+                (this, query)
+            );
+        }
+
+        query.TimeoutRegistration = query.InternalCancel.Token.Register
         (
-            () =>
+            static state =>
             {
-                try
-                {
-                    linked.Token.ThrowIfCancellationRequested();
-                    return execute(snapshot, linked.Token);
-                }
-                finally
-                {
-                    linked.Dispose();
-                    Interlocked.Decrement(ref activeQueryCount);
-                }
+                var (service, target) = ((NavigationService, ActiveQuery))state!;
+                service.CancelQuery(target, true);
             },
-            linked.Token
+            (this, query)
         );
+
+        _ = Task.Run(() => ExecuteWorkerAsync(query, snapshot, execute), CancellationToken.None);
+        return query.Completion.Task;
+    }
+
+    private async Task ExecuteWorkerAsync
+    (
+        ActiveQuery                                      query,
+        NavData                                          snapshot,
+        Func<NavData, CancellationToken, NavigationPath> execute
+    )
+    {
+        var gateAcquired = false;
+
+        try
+        {
+            lock (query.SyncRoot)
+            {
+                if (query.Settled)
+                    return;
+            }
+
+            await concurrencyGate.WaitAsync(query.InternalCancel.Token).ConfigureAwait(false);
+            gateAcquired = true;
+
+            lock (query.SyncRoot)
+            {
+                if (query.Settled)
+                    return;
+
+                query.WorkerRunning = true;
+            }
+
+            var result = execute(snapshot, query.InternalCancel.Token);
+            RemoveActiveQuery(query);
+            SettleSucceeded(query, result);
+        }
+        catch (OperationCanceledException)
+        {
+            RemoveActiveQuery(query);
+            SettleAborted(query, false);
+        }
+        catch (Exception ex)
+        {
+            RemoveActiveQuery(query);
+            SettleFaulted(query, ex);
+        }
+        finally
+        {
+            bool wasOrphan;
+
+            lock (query.SyncRoot)
+            {
+                query.WorkerRunning   = false;
+                wasOrphan             = query.CountedAsOrphan;
+                query.CountedAsOrphan = false;
+            }
+
+            if (wasOrphan)
+                Interlocked.Decrement(ref orphanedQueryCount);
+
+            if (gateAcquired)
+                concurrencyGate.Release();
+
+            query.ReleaseOwner();
+        }
+    }
+
+    private void CancelQuery
+    (
+        ActiveQuery query,
+        bool        isTimeout
+    )
+    {
+        RemoveActiveQuery(query);
+        SettleAborted(query, isTimeout);
+    }
+
+    private void RemoveActiveQuery
+    (
+        ActiveQuery query
+    )
+    {
+        lock (sessionLock)
+        {
+            activeQueries.Remove(query.ID);
+        }
+    }
+
+    private static void SettleSucceeded
+    (
+        ActiveQuery    query,
+        NavigationPath result
+    )
+    {
+        lock (query.SyncRoot)
+        {
+            if (query.Settled)
+                return;
+
+            query.Settled = true;
+        }
+
+        query.Completion.TrySetResult(result);
+        query.ReleaseOwner();
+    }
+
+    private static void SettleFaulted
+    (
+        ActiveQuery query,
+        Exception   exception
+    )
+    {
+        lock (query.SyncRoot)
+        {
+            if (query.Settled)
+                return;
+
+            query.Settled = true;
+        }
+
+        query.Completion.TrySetException(exception);
+        query.ReleaseOwner();
+    }
+
+    private void SettleAborted
+    (
+        ActiveQuery query,
+        bool        isTimeout
+    )
+    {
+        bool becameOrphan;
+
+        lock (query.SyncRoot)
+        {
+            if (query.Settled)
+                return;
+
+            query.Settled = true;
+            becameOrphan  = query.WorkerRunning;
+
+            if (becameOrphan)
+                query.CountedAsOrphan = true;
+        }
+
+        if (becameOrphan)
+        {
+            var orphans = Interlocked.Increment(ref orphanedQueryCount);
+
+            if (isTimeout)
+                log.Warning($"[NavigationService] 算路任务 #{query.ID} 超时且后台线程仍在运行 (滞留数={orphans})");
+            else
+                log.Debug($"[NavigationService] 算路任务 #{query.ID} 已取消，等待后台线程退出 (滞留数={orphans})");
+        }
+        else if (isTimeout)
+            log.Warning($"[NavigationService] 算路任务 #{query.ID} 超时取消");
+
+        try
+        {
+            query.InternalCancel.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // ignored
+        }
+
+        if (isTimeout)
+            query.Completion.TrySetException(new TimeoutException("算路超时"));
+        else
+            query.Completion.TrySetCanceled();
+
+        query.ReleaseOwner();
     }
 }

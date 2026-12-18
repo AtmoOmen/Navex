@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Plugin;
 using Navex.Core.Navigation.Enums;
+using Navex.Core.Plan;
 using Navex.Hosting;
 using Navex.Runtime;
 
@@ -170,11 +171,26 @@ internal sealed class PluginIPC
             return ((int)PathfindStatus.Failed, 0UL, []);
         }
 
-        var path = await navigationService.PlanHybridAsync
+        NavigationPath path;
+
+        try
+        {
+            path = await navigationService.PlanHybridAsync
                    (
                        new(from, to, fly, MathF.Max(0f, tolerance)),
                        cancel
                    );
+        }
+        catch (TimeoutException)
+        {
+            AppendEvent("Plan.Path", $"{from:f1} -> {to:f1} (算路超时)", startTicks, false);
+            return ((int)PathfindStatus.Failed, 0UL, []);
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            AppendEvent("Plan.Path", $"{from:f1} -> {to:f1} (算路已取消)", startTicks, false);
+            return ((int)PathfindStatus.Failed, 0UL, []);
+        }
 
         var planID = path.Succeeded ?
                          planStore.Store(path) :

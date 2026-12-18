@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Navex.Core.Data;
 using Navex.Core.Data.Flight;
+using Navex.Core.Extensions;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
 
@@ -269,11 +270,17 @@ public sealed class FlightPlanner : IFlightPlanner
     {
         ArgumentNullException.ThrowIfNull(data);
 
+        if (!request.Start.IsFinite() ||
+            !request.Destination.IsFinite())
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        cancel.ThrowIfCancellationRequested();
+
         var volume = data.Volume;
         var graph  = data.Graph;
 
-        var startOpt = FlightSpatialQuery.FindNearestOpenPoint(volume, request.Start,       SnapHalfExtents);
-        var endOpt   = FlightSpatialQuery.FindNearestOpenPoint(volume, request.Destination, SnapHalfExtents);
+        var startOpt = FlightSpatialQuery.FindNearestOpenPoint(volume, request.Start,       SnapHalfExtents, cancel);
+        var endOpt   = FlightSpatialQuery.FindNearestOpenPoint(volume, request.Destination, SnapHalfExtents, cancel);
 
         if (startOpt is not { } start ||
             endOpt is not { } end)
@@ -293,7 +300,7 @@ public sealed class FlightPlanner : IFlightPlanner
             );
         }
 
-        if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance))
+        if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance, cancel))
             return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
 
         if (!graph.TryFindNode(volume, start, out var startNode) ||
@@ -302,10 +309,10 @@ public sealed class FlightPlanner : IFlightPlanner
 
         if (!graph.AreConnected(startNode, endNode))
         {
-            if (!TryReconcileDisconnectedEndpoints(volume, graph, request.Start, request.Destination, ref start, ref startNode, ref end, ref endNode))
+            if (!TryReconcileDisconnectedEndpoints(volume, graph, request.Start, request.Destination, ref start, ref startNode, ref end, ref endNode, cancel))
                 return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
-            if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance))
+            if (FlightSpatialQuery.HasLineOfSight(volume, start, end, request.Avoidance, cancel))
                 return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
         }
 
@@ -343,7 +350,7 @@ public sealed class FlightPlanner : IFlightPlanner
             {
                 var segEnd = anchors[targetIndex].Position;
 
-                if (!FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance))
+                if (!FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance, cancel))
                     continue;
 
                 AppendWaypoint(rawWaypoints, segEnd);
@@ -452,7 +459,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (currentIdx       != startNode &&
                 (iterations & 7) == 0         &&
-                FlightSpatialQuery.HasLineOfSight(volume, current.Position, end, avoidance))
+                FlightSpatialQuery.HasLineOfSight(volume, current.Position, end, avoidance, cancel))
             {
                 var directEndG = current.G + Vector3.Distance(current.Position, end);
                 var endVisited = scratch.IsVisited(endNode);
@@ -519,10 +526,18 @@ public sealed class FlightPlanner : IFlightPlanner
         if (!reached)
             return anchors;
 
-        var cursor = endNode;
+        var cursor        = endNode;
+        var maxTraceSteps = graph.Nodes.Length + 1;
+        var traceSteps    = 0;
 
         while (cursor != FlightGraph.NO_NODE)
         {
+            if (++traceSteps > maxTraceSteps)
+            {
+                anchors.Clear();
+                return anchors;
+            }
+
             ref readonly var state = ref states[cursor];
             anchors.Add(new(state.Position, state.NeedsLocalBridge));
 
@@ -533,7 +548,7 @@ public sealed class FlightPlanner : IFlightPlanner
             {
                 var portalPt = !volume.IsSolidWorld(state.BridgePortalPoint) ?
                                    state.BridgePortalPoint :
-                                   FlightSpatialQuery.FindNearestOpenPoint(volume, state.BridgePortalPoint, PortalSnapHalfExtents);
+                                   FlightSpatialQuery.FindNearestOpenPoint(volume, state.BridgePortalPoint, PortalSnapHalfExtents, cancel);
 
                 if (portalPt is { } openPortalPt)
                     anchors.Add(new(openPortalPt, true));
@@ -666,20 +681,21 @@ public sealed class FlightPlanner : IFlightPlanner
 
     private static bool TryReconcileDisconnectedEndpoints
     (
-        FlightVolume volume,
-        FlightGraph  graph,
-        Vector3      requestedStart,
-        Vector3      requestedEnd,
-        ref Vector3  start,
-        ref int      startNode,
-        ref Vector3  end,
-        ref int      endNode
+        FlightVolume      volume,
+        FlightGraph       graph,
+        Vector3           requestedStart,
+        Vector3           requestedEnd,
+        ref Vector3       start,
+        ref int           startNode,
+        ref Vector3       end,
+        ref int           endNode,
+        CancellationToken cancel
     )
     {
         var endComponent   = graph.Nodes[endNode].ComponentId;
         var startComponent = graph.Nodes[startNode].ComponentId;
-        var altStart       = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedStart, SnapHalfExtents, endComponent);
-        var altEnd         = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedEnd,   SnapHalfExtents, startComponent);
+        var altStart       = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedStart, SnapHalfExtents, endComponent,   cancel);
+        var altEnd         = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedEnd,   SnapHalfExtents, startComponent, cancel);
 
         var altStartNode = FlightGraph.NO_NODE;
         var altEndNode   = FlightGraph.NO_NODE;
@@ -1049,10 +1065,15 @@ public sealed class FlightPlanner : IFlightPlanner
         List<Vector3>           path
     )
     {
-        var cursor = meetForwardIndex;
+        var cursor           = meetForwardIndex;
+        var maxForwardSteps  = forwardScratch.Nodes.Length + 1;
+        var forwardStepCount = 0;
 
         while (cursor >= 0)
         {
+            if (++forwardStepCount > maxForwardSteps)
+                break;
+
             ref readonly var node = ref forwardScratch.Nodes[cursor];
 
             if (node.ParentIndex < 0)
@@ -1074,9 +1095,14 @@ public sealed class FlightPlanner : IFlightPlanner
         var backCursor = forwardScratch.Nodes[meetForwardIndex].Key == backwardScratch.Nodes[meetBackwardIndex].Key ?
                              backwardScratch.Nodes[meetBackwardIndex].ParentIndex :
                              meetBackwardIndex;
+        var maxBackwardSteps  = backwardScratch.Nodes.Length + 1;
+        var backwardStepCount = 0;
 
         while (backCursor >= 0)
         {
+            if (++backwardStepCount > maxBackwardSteps)
+                break;
+
             ref readonly var node = ref backwardScratch.Nodes[backCursor];
 
             if (node.Key == endKey)
@@ -1143,7 +1169,7 @@ public sealed class FlightPlanner : IFlightPlanner
             var furthest = anchorIndex + 1;
 
             for (var candidate = waypoints.Count - 1; candidate > anchorIndex + 1; --candidate)
-                if (FlightSpatialQuery.HasLineOfSight(volume, anchor, waypoints[candidate], avoidance))
+                if (FlightSpatialQuery.HasLineOfSight(volume, anchor, waypoints[candidate], avoidance, cancel))
                 {
                     furthest = candidate;
                     break;
@@ -1213,7 +1239,7 @@ public sealed class FlightPlanner : IFlightPlanner
             var b = waypoints[index];
             var c = waypoints[index + 1];
 
-            if (FlightSpatialQuery.HasLineOfSight(volume, a, c, avoidance))
+            if (FlightSpatialQuery.HasLineOfSight(volume, a, c, avoidance, cancel))
             {
                 waypoints.RemoveAt(index);
                 changed = true;

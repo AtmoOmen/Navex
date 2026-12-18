@@ -11,24 +11,17 @@ using Navex.Game.Scene;
 namespace Navex.Game;
 
 public sealed unsafe class GameLayoutService
+(
+    ISigScanner    sigScanner,
+    GameWorldState worldState
+)
 {
     private delegate uint GetEnabledRequirementIndexDelegate
     (
         ExdZoneSharedGroup* instance
     );
 
-    private readonly GameWorldState                     worldState;
-    private readonly GetEnabledRequirementIndexDelegate getEnabledRequirementIndex;
-
-    public GameLayoutService
-    (
-        ISigScanner    sigScanner,
-        GameWorldState worldState
-    )
-    {
-        this.worldState            = worldState;
-        getEnabledRequirementIndex = Marshal.GetDelegateForFunctionPointer<GetEnabledRequirementIndexDelegate>(sigScanner.ScanText("E8 ?? ?? ?? ?? 0F B6 53 6C"));
-    }
+    private readonly GetEnabledRequirementIndexDelegate getEnabledRequirementIndex = Marshal.GetDelegateForFunctionPointer<GetEnabledRequirementIndexDelegate>(sigScanner.ScanText("E8 ?? ?? ?? ?? 0F B6 53 6C"));
 
     public uint[] GetZoneSharedGroupsEnabled
     (

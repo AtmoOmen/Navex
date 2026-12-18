@@ -18,6 +18,11 @@ public static class Vector3Extension
 
         public RcVec3f ToRecast() => new(v.X, v.Y, v.Z);
 
+        public bool IsFinite() =>
+            float.IsFinite(v.X) &&
+            float.IsFinite(v.Y) &&
+            float.IsFinite(v.Z);
+
         public bool TryNormalize
         (
             out Vector3 normalized,

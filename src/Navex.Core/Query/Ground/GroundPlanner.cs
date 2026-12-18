@@ -84,6 +84,12 @@ public sealed class GroundPlanner : IGroundPlanner
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(links);
 
+        if (!request.Start.IsFinite() ||
+            !request.Destination.IsFinite())
+            return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
+
+        cancel.ThrowIfCancellationRequested();
+
         var mesh  = data.Mesh;
         var query = new DtNavMeshQuery(mesh);
 
@@ -108,7 +114,7 @@ public sealed class GroundPlanner : IGroundPlanner
             );
         }
 
-        var overlayMap = BuildOverlayAdjacency(query, links, request.ActiveConditionMask);
+        var overlayMap = BuildOverlayAdjacency(query, links, request.ActiveConditionMask, cancel);
         var heuristicWeight = links.HasHeuristicSensitiveLinks ?
                                   0f :
                                   1f;
@@ -182,11 +188,13 @@ public sealed class GroundPlanner : IGroundPlanner
             }
         }
 
+        cancel.ThrowIfCancellationRequested();
+
         var trace = ReconstructTrace(nodes, bestNode);
         var targetPos = reachedGoal ?
                             endSys :
                             bestNode.Position;
-        var steps = BuildSteps(mesh, query, startSys, targetPos, trace, request.DestinationTolerance);
+        var steps = BuildSteps(mesh, query, startSys, targetPos, trace, request.DestinationTolerance, cancel);
 
         if (steps.Count == 0)
             return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
@@ -320,9 +328,10 @@ public sealed class GroundPlanner : IGroundPlanner
 
     private static Dictionary<long, List<OverlayEdge>> BuildOverlayAdjacency
     (
-        DtNavMeshQuery query,
-        LogicalLinkSet links,
-        uint           activeConditionMask
+        DtNavMeshQuery    query,
+        LogicalLinkSet    links,
+        uint              activeConditionMask,
+        CancellationToken cancel
     )
     {
         var map = new Dictionary<long, List<OverlayEdge>>();
@@ -330,8 +339,13 @@ public sealed class GroundPlanner : IGroundPlanner
         if (links.Count == 0)
             return map;
 
+        var checkedCount = 0;
+
         foreach (var link in links.Links)
         {
+            if ((checkedCount++ & 63) == 0)
+                cancel.ThrowIfCancellationRequested();
+
             if ((link.ConditionMask & ~activeConditionMask) != 0)
                 continue;
 
@@ -374,10 +388,11 @@ public sealed class GroundPlanner : IGroundPlanner
         SearchNode                   goalNode
     )
     {
-        var trace = new List<PathTraceItem>();
-        var curr  = goalNode;
+        var trace         = new List<PathTraceItem>();
+        var curr          = goalNode;
+        var maxTraceSteps = nodes.Count + 1;
 
-        while (true)
+        while (trace.Count < maxTraceSteps)
         {
             trace.Add(new(curr.PolyRef, curr.IncomingOverlay));
 
@@ -399,7 +414,8 @@ public sealed class GroundPlanner : IGroundPlanner
         Vector3             startPos,
         Vector3             endPos,
         List<PathTraceItem> trace,
-        float               destinationTolerance
+        float               destinationTolerance,
+        CancellationToken   cancel
     )
     {
         var steps        = new List<NavigationStep>();
@@ -408,6 +424,8 @@ public sealed class GroundPlanner : IGroundPlanner
 
         foreach (var item in trace)
         {
+            cancel.ThrowIfCancellationRequested();
+
             if (item.IncomingOverlay is { } overlay)
             {
                 if (corridor.Count > 0)
