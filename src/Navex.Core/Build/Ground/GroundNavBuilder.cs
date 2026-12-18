@@ -115,6 +115,10 @@ public sealed class GroundNavBuilder : IGroundBuilder
         int   TileSizeZVoxels
     );
 
+    public int MaxDegreeOfParallelism { get; init; }
+
+    public SemaphoreSlim? ConcurrencySlots { get; init; }
+
     public GroundNavData Build
     (
         string                  cacheKey,
@@ -151,38 +155,53 @@ public sealed class GroundNavBuilder : IGroundBuilder
         if (totalTiles > 0)
         {
             var nextTile = -1;
+            var maxParallelism = MaxDegreeOfParallelism > 0 ?
+                                     MaxDegreeOfParallelism :
+                                     Math.Max(1, Environment.ProcessorCount);
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
+                MaxDegreeOfParallelism = maxParallelism,
                 CancellationToken      = cancel
             };
 
             Parallel.For
             (
                 0,
-                Math.Min(totalTiles, parallelOptions.MaxDegreeOfParallelism),
+                Math.Min(totalTiles, maxParallelism),
                 parallelOptions,
                 (_, state) =>
                 {
-                    var scratch = new ThreadScratch(spec.TileSizeXVoxels * spec.TileSizeZVoxels);
+                    ConcurrencySlots?.Wait(cancel);
 
-                    while (!state.ShouldExitCurrentIteration)
+                    try
                     {
-                        var index = Interlocked.Increment(ref nextTile);
+                        if (Volatile.Read(ref nextTile) >= totalTiles - 1)
+                            return;
 
-                        if (index >= totalTiles)
-                            break;
+                        var scratch = new ThreadScratch(spec.TileSizeXVoxels * spec.TileSizeZVoxels);
 
-                        cancel.ThrowIfCancellationRequested();
-                        var tileIndex = nonEmptyTiles[index];
-                        var tileX     = tileIndex % spec.TilesPerAxis;
-                        var tileZ     = tileIndex / spec.TilesPerAxis;
-                        scratch.Reset();
+                        while (!state.ShouldExitCurrentIteration)
+                        {
+                            var index = Interlocked.Increment(ref nextTile);
 
-                        builtResults[index] = BuildTile(tileX, tileZ, tileJobs[tileIndex]!, options, spec, scratch);
+                            if (index >= totalTiles)
+                                break;
 
-                        var done = Interlocked.Increment(ref completedTiles);
-                        progress?.Report(done / (double)totalTiles);
+                            cancel.ThrowIfCancellationRequested();
+                            var tileIndex = nonEmptyTiles[index];
+                            var tileX     = tileIndex % spec.TilesPerAxis;
+                            var tileZ     = tileIndex / spec.TilesPerAxis;
+                            scratch.Reset();
+
+                            builtResults[index] = BuildTile(tileX, tileZ, tileJobs[tileIndex]!, options, spec, scratch);
+
+                            var done = Interlocked.Increment(ref completedTiles);
+                            progress?.Report(done / (double)totalTiles);
+                        }
+                    }
+                    finally
+                    {
+                        ConcurrencySlots?.Release();
                     }
                 }
             );

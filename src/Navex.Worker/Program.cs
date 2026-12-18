@@ -51,70 +51,66 @@ try
     using (var sceneReader = new BinaryReader(sceneStream, Encoding.UTF8, true))
         scene = BuildScene.Read(sceneReader);
 
-    var buildGround = target is BuildTargetKind.Ground or BuildTargetKind.All;
-    var buildFlight = target is BuildTargetKind.Flight or BuildTargetKind.All;
-
     channel.StartProgressLoop();
 
     string? builtGroundPath = null;
     string? builtFlightPath = null;
 
-    if (buildGround)
+    switch (target)
     {
-        var outputPath = manifest.GroundOutputPath ??
-                         throw new InvalidOperationException("缺少地面缓存输出路径");
-        var options = manifest.GroundOptions ?? new GroundBuildOptions();
-
-        channel.SetProgress(BuildTargetKind.Ground, 0d);
-        var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Ground, 0d, 0.99d);
-
-        var groundBuilder = new GroundNavBuilder();
-        var groundData    = groundBuilder.Build(manifest.CacheKey, scene, options, reporter);
-
-        try
+        case BuildTargetKind.All:
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
-            var codec = new GroundNavCodec();
-
-            await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
-            await using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            codec.Write(writer, groundData);
-            writer.Flush();
-            await stream.FlushAsync();
-        }
-        finally
-        {
-            groundData.Release();
+            var       totalSlots       = Math.Max(1, Environment.ProcessorCount);
+            using var concurrencySlots = new SemaphoreSlim(totalSlots, totalSlots);
+            using var cancelSource     = new CancellationTokenSource();
+            (builtGroundPath, builtFlightPath) = await BuildAllAsync(manifest, scene, channel, totalSlots, concurrencySlots, cancelSource);
+            break;
         }
 
-        builtGroundPath = outputPath;
+        case BuildTargetKind.Ground:
+        {
+            var outputPath = manifest.GroundOutputPath ??
+                             throw new InvalidOperationException("缺少地面缓存输出路径");
+            var options = manifest.GroundOptions ?? new GroundBuildOptions();
 
-        if (buildFlight)
-            await channel.CompleteStageAsync(BuildTargetKind.Ground, outputPath, BuildTargetKind.Flight);
-    }
+            channel.SetActiveStage(BuildTargetKind.Ground);
+            channel.SetProgress(BuildTargetKind.Ground, 0d);
+            var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Ground, 0d, 0.99d);
+            builtGroundPath = await BuildAndWriteGroundAsync
+                              (
+                                  manifest.CacheKey,
+                                  scene,
+                                  options,
+                                  outputPath,
+                                  reporter,
+                                  0,
+                                  null,
+                                  CancellationToken.None
+                              );
+            break;
+        }
 
-    if (buildFlight)
-    {
-        var outputPath = manifest.FlightOutputPath ??
-                         throw new InvalidOperationException("缺少飞行缓存输出路径");
-        var options = manifest.FlightOptions ?? new FlightBuildOptions();
+        case BuildTargetKind.Flight:
+        {
+            var outputPath = manifest.FlightOutputPath ??
+                             throw new InvalidOperationException("缺少飞行缓存输出路径");
+            var options = manifest.FlightOptions ?? new FlightBuildOptions();
 
-        channel.SetProgress(BuildTargetKind.Flight, 0d);
-        var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Flight, 0d, 0.99d);
-
-        var flightBuilder = new FlightNavBuilder();
-        var flightData    = flightBuilder.Build(manifest.CacheKey, scene, options, reporter);
-
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
-        var codec = new FlightNavCodec();
-
-        await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
-        await using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-        codec.Write(writer, flightData);
-        writer.Flush();
-        await stream.FlushAsync();
-
-        builtFlightPath = outputPath;
+            channel.SetActiveStage(BuildTargetKind.Flight);
+            channel.SetProgress(BuildTargetKind.Flight, 0d);
+            builtFlightPath = await BuildAndWriteFlightAsync
+                              (
+                                  manifest.CacheKey,
+                                  scene,
+                                  options,
+                                  outputPath,
+                                  channel,
+                                  0,
+                                  null,
+                                  CancellationToken.None
+                              );
+            break;
+        }
     }
 
     await channel.StopProgressLoopAsync();
@@ -145,6 +141,185 @@ catch (Exception ex)
         )
     );
     return 1;
+}
+
+static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
+(
+    WorkerBuildManifest     manifest,
+    BuildScene              scene,
+    WorkerPipeChannel       channel,
+    int                     totalSlots,
+    SemaphoreSlim           concurrencySlots,
+    CancellationTokenSource cancelSource
+)
+{
+    var groundOutputPath = manifest.GroundOutputPath ??
+                           throw new InvalidOperationException("缺少地面缓存输出路径");
+    var flightOutputPath = manifest.FlightOutputPath ??
+                           throw new InvalidOperationException("缺少飞行缓存输出路径");
+    var groundOptions = manifest.GroundOptions ?? new GroundBuildOptions();
+    var flightOptions = manifest.FlightOptions ?? new FlightBuildOptions();
+
+    var groundMaxConcurrency = totalSlots > 20 ?
+                                   Math.Max(20, totalSlots - 6) :
+                                   totalSlots;
+    var flightStartThreshold = groundMaxConcurrency < totalSlots ?
+                                   0.001d :
+                                   0.80d;
+
+    ThreadPool.GetMinThreads(out var minWorkerThreads, out var minIoThreads);
+    var desiredWorkerThreads = (totalSlots * 2) + 4;
+
+    if (minWorkerThreads < desiredWorkerThreads)
+        ThreadPool.SetMinThreads(desiredWorkerThreads, minIoThreads);
+
+    var flightToken = cancelSource.Token;
+    var flightTaskLazy = new Lazy<Task<string>>
+    (
+        () => Task.Run
+        (
+            () => BuildAndWriteFlightAsync
+            (
+                manifest.CacheKey,
+                scene,
+                flightOptions,
+                flightOutputPath,
+                channel,
+                totalSlots,
+                concurrencySlots,
+                flightToken
+            ),
+            flightToken
+        ),
+        LazyThreadSafetyMode.ExecutionAndPublication
+    );
+
+    try
+    {
+        channel.SetActiveStage(BuildTargetKind.Ground);
+        channel.SetProgress(BuildTargetKind.Ground, 0d);
+        channel.SetProgress(BuildTargetKind.Flight, 0d);
+
+        var groundReporter = new ScaledProgressReporter
+        (
+            (stage, progress) =>
+            {
+                channel.SetProgress(stage, progress);
+
+                if (progress >= flightStartThreshold)
+                    _ = flightTaskLazy.Value;
+            },
+            BuildTargetKind.Ground,
+            0d,
+            0.99d
+        );
+
+        var builtGroundPath = await BuildAndWriteGroundAsync
+                              (
+                                  manifest.CacheKey,
+                                  scene,
+                                  groundOptions,
+                                  groundOutputPath,
+                                  groundReporter,
+                                  groundMaxConcurrency,
+                                  concurrencySlots,
+                                  flightToken
+                              );
+
+        var flightTask = flightTaskLazy.Value;
+        await channel.CompleteStageAsync(BuildTargetKind.Ground, builtGroundPath, BuildTargetKind.Flight);
+
+        var builtFlightPath = await flightTask;
+        return (builtGroundPath, builtFlightPath);
+    }
+    catch
+    {
+        await cancelSource.CancelAsync();
+
+        if (flightTaskLazy.IsValueCreated)
+        {
+            try
+            {
+                await flightTaskLazy.Value;
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        throw;
+    }
+}
+
+static async Task<string> BuildAndWriteGroundAsync
+(
+    string                 cacheKey,
+    BuildScene             scene,
+    GroundBuildOptions     options,
+    string                 outputPath,
+    IBuildProgressReporter reporter,
+    int                    maxDegreeOfParallelism,
+    SemaphoreSlim?         concurrencySlots,
+    CancellationToken      cancel
+)
+{
+    var groundBuilder = new GroundNavBuilder
+    {
+        MaxDegreeOfParallelism = maxDegreeOfParallelism,
+        ConcurrencySlots       = concurrencySlots
+    };
+    var groundData = groundBuilder.Build(cacheKey, scene, options, reporter, cancel);
+
+    try
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
+        var codec = new GroundNavCodec();
+
+        await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
+        await using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
+        codec.Write(writer, groundData);
+        writer.Flush();
+        await stream.FlushAsync(cancel);
+    }
+    finally
+    {
+        groundData.Release();
+    }
+
+    return outputPath;
+}
+
+static async Task<string> BuildAndWriteFlightAsync
+(
+    string             cacheKey,
+    BuildScene         scene,
+    FlightBuildOptions options,
+    string             outputPath,
+    WorkerPipeChannel  channel,
+    int                maxDegreeOfParallelism,
+    SemaphoreSlim?     concurrencySlots,
+    CancellationToken  cancel
+)
+{
+    var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Flight, 0d, 0.99d);
+    var flightBuilder = new FlightNavBuilder
+    {
+        MaxDegreeOfParallelism = maxDegreeOfParallelism,
+        ConcurrencySlots       = concurrencySlots
+    };
+    var flightData = flightBuilder.Build(cacheKey, scene, options, reporter, cancel);
+
+    Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
+    var codec = new FlightNavCodec();
+
+    await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
+    await using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
+    codec.Write(writer, flightData);
+    writer.Flush();
+    await stream.FlushAsync(cancel);
+
+    return outputPath;
 }
 
 static BuildTargetKind ResolveTarget

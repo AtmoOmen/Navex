@@ -58,7 +58,9 @@ internal static class FlightGraphBuilder
     (
         FlightVolume            volume,
         IBuildProgressReporter? progress,
-        CancellationToken       cancel
+        CancellationToken       cancel,
+        int                     maxDegreeOfParallelism = 0,
+        SemaphoreSlim?          concurrencySlots       = null
     )
     {
         var l0Total       = volume.L0Cells.Length;
@@ -103,33 +105,48 @@ internal static class FlightGraphBuilder
         if (mixedL0Coords.Count > 0)
         {
             var nextMixed = -1;
+            var maxParallelism = maxDegreeOfParallelism > 0 ?
+                                     maxDegreeOfParallelism :
+                                     Math.Max(1, Environment.ProcessorCount);
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
+                MaxDegreeOfParallelism = maxParallelism,
                 CancellationToken      = cancel
             };
 
             Parallel.For
             (
                 0,
-                Math.Min(mixedL0Coords.Count, parallelOptions.MaxDegreeOfParallelism),
+                Math.Min(mixedL0Coords.Count, maxParallelism),
                 parallelOptions,
                 (_, state) =>
                 {
-                    var buffers      = new int[FlightVolume.BLOCK_CELL_COUNT][];
-                    var seenStamp    = Array.Empty<int>();
-                    var currentStamp = 0;
+                    concurrencySlots?.Wait(cancel);
 
-                    while (!state.ShouldExitCurrentIteration)
+                    try
                     {
-                        var i = Interlocked.Increment(ref nextMixed);
+                        if (Volatile.Read(ref nextMixed) >= mixedL0Coords.Count - 1)
+                            return;
 
-                        if (i >= mixedL0Coords.Count)
-                            break;
+                        var buffers      = new int[FlightVolume.BLOCK_CELL_COUNT][];
+                        var seenStamp    = Array.Empty<int>();
+                        var currentStamp = 0;
 
-                        cancel.ThrowIfCancellationRequested();
-                        var item = mixedL0Coords[i];
-                        mixedResults[i] = ExtractMixedRegion(volume, item, buffers, ref seenStamp, ref currentStamp);
+                        while (!state.ShouldExitCurrentIteration)
+                        {
+                            var i = Interlocked.Increment(ref nextMixed);
+
+                            if (i >= mixedL0Coords.Count)
+                                break;
+
+                            cancel.ThrowIfCancellationRequested();
+                            var item = mixedL0Coords[i];
+                            mixedResults[i] = ExtractMixedRegion(volume, item, buffers, ref seenStamp, ref currentStamp);
+                        }
+                    }
+                    finally
+                    {
+                        concurrencySlots?.Release();
                     }
                 }
             );
@@ -197,7 +214,17 @@ internal static class FlightGraphBuilder
         var splitRangeArray = l2SplitRanges.ToArray();
         var splitSeedArray  = l2SplitSeeds.ToArray();
 
-        var portalAcc = BuildCrossRegionPortals(volume, l0NodeLookup, l1NodeLookup, splitRangeArray, splitSeedArray, cancel);
+        var portalAcc = BuildCrossRegionPortals
+        (
+            volume,
+            l0NodeLookup,
+            l1NodeLookup,
+            splitRangeArray,
+            splitSeedArray,
+            cancel,
+            maxDegreeOfParallelism,
+            concurrencySlots
+        );
         progress?.Report(0.93d);
 
         var nodeCount   = tempNodes.Count;
@@ -724,11 +751,16 @@ internal static class FlightGraphBuilder
         int[]                    l1NodeLookup,
         FlightGraph.SplitRange[] l2SplitRanges,
         FlightGraph.SplitSeed[]  l2SplitSeeds,
-        CancellationToken        cancel
+        CancellationToken        cancel,
+        int                      maxDegreeOfParallelism = 0,
+        SemaphoreSlim?           concurrencySlots       = null
     )
     {
-        var totalRows   = volume.L0CountY * volume.L0CountZ;
-        var concurrency = Math.Min(totalRows, Math.Max(1, Environment.ProcessorCount));
+        var totalRows = volume.L0CountY * volume.L0CountZ;
+        var maxParallelism = maxDegreeOfParallelism > 0 ?
+                                 maxDegreeOfParallelism :
+                                 Math.Max(1, Environment.ProcessorCount);
+        var concurrency = Math.Min(totalRows, maxParallelism);
 
         if (concurrency <= 1)
         {
@@ -747,7 +779,7 @@ internal static class FlightGraphBuilder
             return singlePortals;
         }
 
-        var localMaps = new Dictionary<NodePairKey, PortalCandidate>[concurrency];
+        var localMaps = new Dictionary<NodePairKey, PortalCandidate>?[concurrency];
         var nextRow   = -1;
         var parallelOptions = new ParallelOptions
         {
@@ -762,36 +794,52 @@ internal static class FlightGraphBuilder
             parallelOptions,
             (workerIdx, state) =>
             {
-                var localPortals = new Dictionary<NodePairKey, PortalCandidate>();
-                var decodedA     = new int[FlightVolume.BLOCK_CELL_COUNT];
-                var decodedB     = new int[FlightVolume.BLOCK_CELL_COUNT];
+                concurrencySlots?.Wait(cancel);
 
-                while (!state.ShouldExitCurrentIteration)
+                try
                 {
-                    var row = Interlocked.Increment(ref nextRow);
+                    if (Volatile.Read(ref nextRow) >= totalRows - 1)
+                        return;
 
-                    if (row >= totalRows)
-                        break;
+                    var localPortals = new Dictionary<NodePairKey, PortalCandidate>();
+                    var decodedA     = new int[FlightVolume.BLOCK_CELL_COUNT];
+                    var decodedB     = new int[FlightVolume.BLOCK_CELL_COUNT];
 
-                    cancel.ThrowIfCancellationRequested();
-                    var y = row / volume.L0CountZ;
-                    var z = row % volume.L0CountZ;
-                    ProcessCrossRegionRow(volume, y, z, l0NodeLookup, l1NodeLookup, l2SplitRanges, l2SplitSeeds, decodedA, decodedB, localPortals);
+                    while (!state.ShouldExitCurrentIteration)
+                    {
+                        var row = Interlocked.Increment(ref nextRow);
+
+                        if (row >= totalRows)
+                            break;
+
+                        cancel.ThrowIfCancellationRequested();
+                        var y = row / volume.L0CountZ;
+                        var z = row % volume.L0CountZ;
+                        ProcessCrossRegionRow(volume, y, z, l0NodeLookup, l1NodeLookup, l2SplitRanges, l2SplitSeeds, decodedA, decodedB, localPortals);
+                    }
+
+                    localMaps[workerIdx] = localPortals;
                 }
-
-                localMaps[workerIdx] = localPortals;
+                finally
+                {
+                    concurrencySlots?.Release();
+                }
             }
         );
 
         var totalEstimated = 0;
 
         foreach (var map in localMaps)
-            totalEstimated += map.Count;
+            if (map != null)
+                totalEstimated += map.Count;
 
         var portals = new Dictionary<NodePairKey, PortalCandidate>(totalEstimated);
 
         foreach (var map in localMaps)
         {
+            if (map == null)
+                continue;
+
             foreach (var (key, candidate) in map)
             {
                 if (portals.TryGetValue(key, out var existing))

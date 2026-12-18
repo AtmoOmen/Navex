@@ -65,7 +65,9 @@ internal static class FlightVoxelizer
     (
         BuildScene              scene,
         IBuildProgressReporter? progress,
-        CancellationToken       cancel
+        CancellationToken       cancel,
+        int                     maxDegreeOfParallelism = 0,
+        SemaphoreSlim?          concurrencySlots       = null
     )
     {
         var spec    = CreateGridSpec();
@@ -86,36 +88,51 @@ internal static class FlightVoxelizer
         if (activeRegions.Count > 0)
         {
             var nextRegion = -1;
+            var maxParallelism = maxDegreeOfParallelism > 0 ?
+                                     maxDegreeOfParallelism :
+                                     Math.Max(1, Environment.ProcessorCount);
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
+                MaxDegreeOfParallelism = maxParallelism,
                 CancellationToken      = cancel
             };
 
             Parallel.For
             (
                 0,
-                Math.Min(activeRegions.Count, parallelOptions.MaxDegreeOfParallelism),
+                Math.Min(activeRegions.Count, maxParallelism),
                 parallelOptions,
                 (_, state) =>
                 {
-                    var bricks     = new ulong[FlightVolume.BLOCK_CELL_COUNT * FlightVolume.LEAF_WORDS_PER_BRICK];
-                    var worldVerts = Array.Empty<Vector3>();
+                    concurrencySlots?.Wait(cancel);
 
-                    while (!state.ShouldExitCurrentIteration)
+                    try
                     {
-                        var index = Interlocked.Increment(ref nextRegion);
+                        if (Volatile.Read(ref nextRegion) >= activeRegions.Count - 1)
+                            return;
 
-                        if (index >= activeRegions.Count)
-                            break;
+                        var bricks     = new ulong[FlightVolume.BLOCK_CELL_COUNT * FlightVolume.LEAF_WORDS_PER_BRICK];
+                        var worldVerts = Array.Empty<Vector3>();
 
-                        cancel.ThrowIfCancellationRequested();
-                        var l0Index = activeRegions[index];
-                        DecodeL0Index(l0Index, spec.L0CountX, spec.L0CountZ, out var l0X, out var l0Y, out var l0Z);
-                        results[index] = BuildRegion(l0X, l0Y, l0Z, buckets[l0Index]!, spec, bricks, ref worldVerts);
+                        while (!state.ShouldExitCurrentIteration)
+                        {
+                            var index = Interlocked.Increment(ref nextRegion);
 
-                        var done = Interlocked.Increment(ref completed);
-                        progress?.Report(done / (double)activeRegions.Count * 0.75d);
+                            if (index >= activeRegions.Count)
+                                break;
+
+                            cancel.ThrowIfCancellationRequested();
+                            var l0Index = activeRegions[index];
+                            DecodeL0Index(l0Index, spec.L0CountX, spec.L0CountZ, out var l0X, out var l0Y, out var l0Z);
+                            results[index] = BuildRegion(l0X, l0Y, l0Z, buckets[l0Index]!, spec, bricks, ref worldVerts);
+
+                            var done = Interlocked.Increment(ref completed);
+                            progress?.Report(done / (double)activeRegions.Count * 0.75d);
+                        }
+                    }
+                    finally
+                    {
+                        concurrencySlots?.Release();
                     }
                 }
             );

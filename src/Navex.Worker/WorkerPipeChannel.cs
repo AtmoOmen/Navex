@@ -17,9 +17,13 @@ internal sealed class WorkerPipeChannel
 
     private int progressDone;
 
-    private BuildTargetKind progressStage;
+    private BuildTargetKind activeStage;
 
-    private int progressPermille = -1;
+    private bool hasActiveStage;
+
+    private int groundPermille = -1;
+
+    private int flightPermille = -1;
 
     private BuildTargetKind progressSentStage;
 
@@ -29,6 +33,18 @@ internal sealed class WorkerPipeChannel
 
     public void StartProgressLoop() =>
         reporterTask = Task.Run(RunProgressLoopAsync);
+
+    public void SetActiveStage
+    (
+        BuildTargetKind stage
+    )
+    {
+        lock (stateLock)
+        {
+            activeStage    = stage;
+            hasActiveStage = true;
+        }
+    }
 
     public void SetProgress
     (
@@ -40,8 +56,22 @@ internal sealed class WorkerPipeChannel
 
         lock (stateLock)
         {
-            progressStage    = stage;
-            progressPermille = permille;
+            switch (stage)
+            {
+                case BuildTargetKind.Ground:
+                    groundPermille = permille;
+                    break;
+
+                case BuildTargetKind.Flight:
+                    flightPermille = permille;
+                    break;
+            }
+
+            if (!hasActiveStage)
+            {
+                activeStage    = stage;
+                hasActiveStage = true;
+            }
         }
     }
 
@@ -60,13 +90,25 @@ internal sealed class WorkerPipeChannel
             {
                 if (nextStage is { } next)
                 {
-                    progressStage     = next;
-                    progressPermille  = 0;
+                    activeStage    = next;
+                    hasActiveStage = true;
+
+                    switch (next)
+                    {
+                        case BuildTargetKind.Ground:
+                            groundPermille = Math.Max(groundPermille, 0);
+                            break;
+
+                        case BuildTargetKind.Flight:
+                            flightPermille = Math.Max(flightPermille, 0);
+                            break;
+                    }
+
                     progressSentStage = next;
                     progressSentValue = -1;
                 }
                 else
-                    progressPermille = -1;
+                    hasActiveStage = false;
             }
 
             await WriteMessageCoreAsync
@@ -159,8 +201,16 @@ internal sealed class WorkerPipeChannel
 
             lock (stateLock)
             {
-                stage   = progressStage;
-                current = progressPermille;
+                if (!hasActiveStage)
+                    return;
+
+                stage = activeStage;
+                current = stage switch
+                {
+                    BuildTargetKind.Ground => groundPermille,
+                    BuildTargetKind.Flight => flightPermille,
+                    _                      => -1
+                };
 
                 if (current < 0 ||
                     (stage   == progressSentStage &&
