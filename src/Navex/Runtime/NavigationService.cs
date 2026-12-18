@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Plugin.Services;
 using Navex.Core.Data;
+using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
 using Navex.Core.Query;
 using Navex.Game;
@@ -191,6 +192,31 @@ public sealed class NavigationService : IDisposable
             groundQuery.FindPointOnFloor(ground, point, halfExtentXZ) :
             null;
 
+    public bool IsGroundConnected
+    (
+        Vector3 from,
+        Vector3 to
+    ) =>
+        store.Current?.Ground is { } ground &&
+        groundQuery.IsConnected(ground, from, to);
+
+    public bool HasGroundLineOfSight
+    (
+        Vector3 from,
+        Vector3 to
+    ) =>
+        store.Current?.Ground is { } ground &&
+        groundQuery.HasLineOfSight(ground, from, to);
+
+    public Vector3? FindRandomGroundPoint
+    (
+        Vector3 center,
+        float   maxRadius
+    ) =>
+        store.Current?.Ground is { } ground ?
+            groundQuery.FindRandomPointAroundCircle(ground, center, maxRadius) :
+            null;
+
     public Vector3? FindNearestFlightPoint
     (
         Vector3 point,
@@ -200,11 +226,12 @@ public sealed class NavigationService : IDisposable
             flightQuery.FindNearestOpenPoint(flight, point, halfExtents) :
             null;
 
-    public bool IsUnderWater
+    public bool IsPointInFlightSpace
     (
-        Vector3 position
+        Vector3 point
     ) =>
-        store.Current?.Ground?.DiveLayer.IsUnderwater(position) == true;
+        store.Current?.Flight is { } flight &&
+        flightQuery.IsPointInOpenSpace(flight, point);
 
     public bool IsFlightReachable
     (
@@ -213,6 +240,78 @@ public sealed class NavigationService : IDisposable
     ) =>
         store.Current?.Flight is { } flight &&
         flightQuery.IsConnected(flight, from, to);
+
+    public bool HasFlightLineOfSight
+    (
+        Vector3 from,
+        Vector3 to
+    ) =>
+        store.Current?.Flight is { } flight &&
+        flightQuery.HasLineOfSight(flight, from, to);
+
+    public Vector3? FindAirPoint
+    (
+        Vector3 point,
+        float   halfExtentXZ = 5f
+    ) =>
+        store.Current?.Flight is { } flight ?
+            flightQuery.FindAirPoint(flight, point, halfExtentXZ) :
+            null;
+
+    public Vector3? FindRandomFlightPoint
+    (
+        Vector3 center,
+        float   maxRadius
+    ) =>
+        store.Current?.Flight is { } flight ?
+            flightQuery.FindRandomPointAroundSphere(flight, center, maxRadius) :
+            null;
+
+    public bool IsUnderWater
+    (
+        Vector3 position
+    ) =>
+        store.Current?.Ground?.DiveLayer.IsUnderwater(position) == true;
+
+    public bool IsOpenSky
+    (
+        Vector3 position
+    ) =>
+        store.Current?.Flight is { } flight &&
+        flightQuery.IsOpenSky(flight, position);
+
+    public Vector3? ResolveWorldXZ
+    (
+        Vector2 worldXZ
+    )
+    {
+        if (store.Current is not { } navData)
+            return null;
+
+        var referencePos    = worldState.ReferencePosition;
+        var isRefUnderwater = navData.Ground?.DiveLayer.IsUnderwater(referencePos) == true;
+        var useFlight = (isRefUnderwater || gameControl.IsFlightZoneAllowed()) &&
+                        navData.Flight != null;
+
+        if (navData.Ground == null &&
+            !useFlight)
+            return null;
+
+        return hybridQuery.ResolveMapPoint
+        (
+            navData,
+            new(worldXZ, referencePos, useFlight)
+        );
+    }
+
+    public Vector3? ResolveFlag()
+    {
+        if (!worldState.TryGetFlagMarker(out var marker) ||
+            marker.TerritoryID != worldState.CurrentTerritoryID)
+            return null;
+
+        return ResolveWorldXZ(marker.Position);
+    }
 
     public FlagResolveStatus TryResolveFlagPoint
     (
@@ -291,6 +390,39 @@ public sealed class NavigationService : IDisposable
             (data, token) => hybridPlanner.Plan(data, request, token),
             cancel
         );
+
+    public Task<NavigationPath> PlanAsync
+    (
+        Vector3            from,
+        Vector3            to,
+        NavigationPlanMode mode,
+        float              tolerance,
+        CancellationToken  cancel = default
+    )
+    {
+        var resolvedTol = MathF.Max(0f, tolerance);
+
+        return mode switch
+        {
+            NavigationPlanMode.Ground => PlanGroundAsync(new(from, to, resolvedTol), cancel),
+            NavigationPlanMode.Flight => PlanFlightAsync(new(from, to, resolvedTol), cancel),
+            _ => PlanHybridAsync
+            (
+                new
+                (
+                    from,
+                    to,
+                    gameControl.IsFlightZoneAllowed(),
+                    resolvedTol,
+                    null,
+                    0,
+                    gameControl.IsDiveUnlocked(),
+                    gameControl.IsDiving()
+                ),
+                cancel
+            )
+        };
+    }
 
     private void OnSessionInvalidated
     (

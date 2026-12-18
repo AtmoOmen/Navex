@@ -32,4 +32,18 @@ public interface IGroundSpatialQuery
         Vector3       point,
         float         halfExtentY = 5f
     );
+
+    bool IsConnected
+    (
+        GroundNavData data,
+        Vector3       from,
+        Vector3       to
+    );
+
+    bool HasLineOfSight
+    (
+        GroundNavData data,
+        Vector3       from,
+        Vector3       to
+    );
 }

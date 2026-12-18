@@ -207,4 +207,121 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
         return (dx * dx) + (dz * dz)          <= 0.35f * 0.35f &&
                MathF.Abs(nearest.Y - point.Y) <= halfExtentY;
     }
+
+    public bool IsConnected
+    (
+        GroundNavData data,
+        Vector3       from,
+        Vector3       to
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        if (!from.IsFinite() ||
+            !to.IsFinite())
+            return false;
+
+        var query         = new DtNavMeshQuery(data.Mesh);
+        var searchExtents = new RcVec3f(2f, 5f, 2f);
+
+        var fromStatus = query.FindNearestPoly
+        (
+            from.ToRecast(),
+            searchExtents,
+            GroundOnlyFilter,
+            out var fromRef,
+            out _,
+            out _
+        );
+
+        if (fromStatus.Failed() ||
+            fromRef == 0)
+            return false;
+
+        var toStatus = query.FindNearestPoly
+        (
+            to.ToRecast(),
+            searchExtents,
+            GroundOnlyFilter,
+            out var toRef,
+            out _,
+            out _
+        );
+
+        if (toStatus.Failed() ||
+            toRef == 0)
+            return false;
+
+        return fromRef == toRef ||
+               data.Connectivity.AreConnected(fromRef, toRef);
+    }
+
+    public bool HasLineOfSight
+    (
+        GroundNavData data,
+        Vector3       from,
+        Vector3       to
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        if (!from.IsFinite() ||
+            !to.IsFinite())
+            return false;
+
+        var query         = new DtNavMeshQuery(data.Mesh);
+        var searchExtents = new RcVec3f(1f, 5f, 1f);
+
+        var fromStatus = query.FindNearestPoly
+        (
+            from.ToRecast(),
+            searchExtents,
+            GroundOnlyFilter,
+            out var fromRef,
+            out var startPos,
+            out _
+        );
+
+        if (fromStatus.Failed() ||
+            fromRef == 0)
+            return false;
+
+        var toStatus = query.FindNearestPoly
+        (
+            to.ToRecast(),
+            searchExtents,
+            GroundOnlyFilter,
+            out var toRef,
+            out var endPos,
+            out _
+        );
+
+        if (toStatus.Failed() ||
+            toRef == 0)
+            return false;
+
+        if (fromRef == toRef)
+            return true;
+
+        Span<long> path = stackalloc long[256];
+        var rayStatus = query.Raycast
+        (
+            fromRef,
+            startPos,
+            endPos,
+            GroundOnlyFilter,
+            out var t,
+            out _,
+            path,
+            out var pathCount,
+            path.Length
+        );
+
+        if (rayStatus.Failed() ||
+            t         < 1f     ||
+            pathCount <= 0)
+            return false;
+
+        return path[pathCount - 1] == toRef;
+    }
 }

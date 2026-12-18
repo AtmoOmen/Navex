@@ -82,11 +82,19 @@ public sealed class NavigationMoveExecutor
 
     private NavigationPath? activePath;
 
+    private ulong currentPlanID;
+
+    private long pendingPlanEpoch;
+
+    private bool pendingIsRepath;
+
+    private bool isPaused;
+
     private int activeStepIndex;
 
     private Task<NavigationPath>? pendingPlanTask;
 
-    private CancellationTokenSource? pendingCancelSource;
+    private CancellationTokenSource? pendingRepathCancelSource;
 
     private Vector3? previousPosition;
 
@@ -120,7 +128,16 @@ public sealed class NavigationMoveExecutor
 
     private long observedSessionEpoch;
 
-    public bool MovementAllowed { get; set; } = true;
+    public bool MovementAllowed
+    {
+        get => !isPaused;
+        set => SetPaused(!value);
+    }
+
+    public ulong CurrentPlanID =>
+        dataStore.SessionEpoch == observedSessionEpoch ?
+            currentPlanID :
+            0UL;
 
     public bool IsRunning =>
         dataStore.SessionEpoch == observedSessionEpoch &&
@@ -193,12 +210,42 @@ public sealed class NavigationMoveExecutor
         if (!IsBusy)
             return NavigationMoveState.Idle;
 
-        if (!MovementAllowed)
+        if (isPaused)
             return NavigationMoveState.Paused;
 
         return pendingPlanTask != null ?
                    NavigationMoveState.Planning :
                    NavigationMoveState.Moving;
+    }
+
+    public void SetPaused
+    (
+        bool paused
+    )
+    {
+        if (!IsBusy)
+        {
+            isPaused = false;
+            return;
+        }
+
+        if (isPaused == paused)
+            return;
+
+        isPaused = paused;
+
+        if (currentPlanID != 0UL &&
+            activePath    != null)
+        {
+            planStore.UpdateExecution
+            (
+                currentPlanID,
+                activeStepIndex,
+                isPaused ?
+                    NavigationPlanState.Paused :
+                    NavigationPlanState.Moving
+            );
+        }
     }
 
     public bool MoveTo
@@ -240,17 +287,6 @@ public sealed class NavigationMoveExecutor
                                     tolerance :
                                     configStore.Current.PathTolerance;
 
-        CancelPendingPlan();
-        observedSessionEpoch = dataStore.SessionEpoch;
-        pendingCancelSource  = new();
-
-        var hasFlight = current?.Flight != null;
-        var dist      = Vector3.Distance(start, destination);
-        log.Debug
-        (
-            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={dist:f1}, PreferFlight={preferFlight}, HasFlight={hasFlight}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
-        );
-
         var request = new HybridQueryRequest
         (
             start,
@@ -263,8 +299,64 @@ public sealed class NavigationMoveExecutor
             IsDiving
         );
 
-        pendingPlanTask = navigationService.PlanHybridAsync(request, pendingCancelSource.Token);
-        return true;
+        return StartManagedMovePlan
+               (
+                   destination,
+                   cancel => navigationService.PlanHybridAsync(request, cancel),
+                   $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, PreferFlight={preferFlight}, HasFlight={current?.Flight != null}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
+               ) !=
+               0UL;
+    }
+
+    public ulong MoveTo
+    (
+        Vector3            destination,
+        NavigationPlanMode mode,
+        float              tolerance = 0f
+    )
+    {
+        var start     = worldState.ReferencePosition;
+        var current   = dataStore.Current;
+        var diveLayer = current?.Ground?.DiveLayer;
+        var startUnderwater = IsDiving ||
+                              diveLayer?.IsUnderwater(start) == true;
+        var endUnderwater = diveLayer?.IsUnderwater(destination) == true;
+        var involvesDive = startUnderwater ||
+                           endUnderwater;
+        var allowDive = gameControl.IsDiveUnlocked();
+
+        if (mode != NavigationPlanMode.Ground &&
+            involvesDive                      &&
+            !allowDive)
+        {
+            log.Warning("[NavigationMoveExecutor] 尚未解锁潜水，拒绝水下或跨水面寻路请求");
+            return 0UL;
+        }
+
+        var pureUnderwater = startUnderwater &&
+                             endUnderwater;
+
+        if (mode == NavigationPlanMode.Flight &&
+            !pureUnderwater                   &&
+            !gameControl.IsFlightZoneAllowed())
+        {
+            log.Warning($"[NavigationMoveExecutor] 当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
+            return 0UL;
+        }
+
+        if (!navigationService.HasNavData)
+            return 0UL;
+
+        var resolvedTolerance = tolerance > 0f ?
+                                    tolerance :
+                                    configStore.Current.PathTolerance;
+
+        return StartManagedMovePlan
+        (
+            destination,
+            cancel => navigationService.PlanAsync(start, destination, mode, resolvedTolerance, cancel),
+            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current?.Flight != null}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
+        );
     }
 
     public bool ExecutePlan
@@ -272,12 +364,14 @@ public sealed class NavigationMoveExecutor
         ulong planID
     )
     {
-        if (!planStore.TryConsume(planID, out var path) ||
+        if (!planStore.TryBeginExecution(planID, out var path) ||
             path is not { Succeeded: true })
             return false;
 
-        CancelPendingPlan();
+        StopInternal(NavigationPlanState.Canceled);
         observedSessionEpoch = dataStore.SessionEpoch;
+        currentPlanID        = planID;
+        isPaused             = false;
         BeginPath(path);
         return true;
     }
@@ -290,32 +384,20 @@ public sealed class NavigationMoveExecutor
         if (!path.Succeeded)
             return;
 
-        CancelPendingPlan();
+        StopInternal(NavigationPlanState.Canceled);
         observedSessionEpoch = dataStore.SessionEpoch;
+        isPaused             = false;
         BeginPath(path);
     }
 
-    public void Stop()
-    {
-        observedSessionEpoch = dataStore.SessionEpoch;
-        CancelPendingPlan();
-        activePath           = null;
-        activeStepIndex      = 0;
-        previousPosition     = null;
-        takeoffGroundY       = null;
-        recoveryClimbTargetY = null;
-        takeoffFailCount     = 0;
-        stuckRetryCount      = 0;
-        bestStepDistanceSq   = null;
-        ResetJumpState();
-        ResetHooks();
-    }
+    public void Stop() =>
+        StopInternal(NavigationPlanState.Canceled);
 
     public void Update()
     {
         if (dataStore.SessionEpoch != observedSessionEpoch)
         {
-            Stop();
+            StopInternal(NavigationPlanState.Invalid);
             return;
         }
 
@@ -330,13 +412,13 @@ public sealed class NavigationMoveExecutor
         if (configStore.Current.CancelMoveOnUserInput &&
             movement.UserInput)
         {
-            Stop();
+            StopInternal(NavigationPlanState.UserCanceled);
             return;
         }
 
         var currentPos = worldState.ReferencePosition;
 
-        if (!MovementAllowed ||
+        if (isPaused ||
             IsExecutionGated())
         {
             ResetHooks();
@@ -353,7 +435,7 @@ public sealed class NavigationMoveExecutor
         if (activePath      == null ||
             activeStepIndex >= activePath.Steps.Count)
         {
-            Stop();
+            StopInternal(NavigationPlanState.Arrived);
             return;
         }
 
@@ -379,6 +461,69 @@ public sealed class NavigationMoveExecutor
         CheckStuckAndRepath(step, currentPos);
     }
 
+    private ulong StartManagedMovePlan
+    (
+        Vector3                                       destination,
+        Func<CancellationToken, Task<NavigationPath>> startPlan,
+        string                                        logMessage
+    )
+    {
+        StopInternal(NavigationPlanState.Canceled);
+        observedSessionEpoch = dataStore.SessionEpoch;
+        isPaused             = false;
+        pendingIsRepath      = false;
+
+        var cancelSource = new CancellationTokenSource();
+        var planID       = planStore.CreatePending(cancelSource, destination, out var epoch);
+        currentPlanID    = planID;
+        pendingPlanEpoch = epoch;
+        log.Debug(logMessage);
+
+        try
+        {
+            pendingPlanTask = startPlan(cancelSource.Token);
+        }
+        catch (Exception ex)
+        {
+            log.Warning($"[NavigationMoveExecutor] 启动算路失败: {ex.Message}");
+            planStore.FailPlanning(planID, epoch);
+            currentPlanID    = 0UL;
+            pendingPlanEpoch = 0L;
+            return 0UL;
+        }
+
+        return planID;
+    }
+
+    private void StopInternal
+    (
+        NavigationPlanState terminalState
+    )
+    {
+        var previousPlanID = currentPlanID;
+        observedSessionEpoch = dataStore.SessionEpoch;
+        CancelPendingRepath();
+        pendingPlanTask      = null;
+        pendingIsRepath      = false;
+        pendingPlanEpoch     = 0L;
+        currentPlanID        = 0UL;
+        activePath           = null;
+        activeStepIndex      = 0;
+        isPaused             = false;
+        previousPosition     = null;
+        takeoffGroundY       = null;
+        recoveryClimbTargetY = null;
+        takeoffFailCount     = 0;
+        stuckRetryCount      = 0;
+        bestStepDistanceSq   = null;
+        ResetJumpState();
+        ResetHooks();
+
+        if (previousPlanID != 0UL &&
+            terminalState  != NavigationPlanState.Invalid)
+            planStore.CompleteExecution(previousPlanID, terminalState);
+    }
+
     private bool IsExecutionGated() =>
         !worldState.IsTerritoryFullyLoaded      ||
         worldState.IsInCutscene                 ||
@@ -392,9 +537,18 @@ public sealed class NavigationMoveExecutor
         if (pendingPlanTask is not { IsCompleted: true } completedTask)
             return;
 
-        var cancelSource = pendingCancelSource;
-        pendingPlanTask     = null;
-        pendingCancelSource = null;
+        var isRepath = pendingIsRepath;
+        var cancelSource = isRepath ?
+                               pendingRepathCancelSource :
+                               null;
+        var planID    = currentPlanID;
+        var planEpoch = pendingPlanEpoch;
+
+        pendingPlanTask = null;
+        pendingIsRepath = false;
+
+        if (isRepath)
+            pendingRepathCancelSource = null;
 
         try
         {
@@ -408,7 +562,19 @@ public sealed class NavigationMoveExecutor
                     (
                         $"[NavigationMoveExecutor] 算路完成: Mode={result.RequestedMode}, Status={result.Status}, Steps={result.Steps.Count}, Target={result.FinalDestination:f2}"
                     );
-                    BeginPath(result);
+
+                    if (isRepath)
+                    {
+                        if (planID != 0UL)
+                            planStore.ReplaceActivePath(planID, result);
+
+                        BeginPath(result);
+                    }
+                    else if (planID == 0UL ||
+                             planStore.TryBeginDirectExecution(planID, planEpoch, result))
+                        BeginPath(result);
+                    else
+                        currentPlanID = 0UL;
                 }
                 else
                 {
@@ -416,10 +582,29 @@ public sealed class NavigationMoveExecutor
                     (
                         $"[NavigationMoveExecutor] 算路未找到路径: Mode={result.RequestedMode}, Status={result.Status}, Target={result.RequestedDestination:f2}"
                     );
+
+                    if (!isRepath &&
+                        planID != 0UL)
+                    {
+                        planStore.CompletePlanning(planID, planEpoch, result);
+                        currentPlanID = 0UL;
+                    }
                 }
             }
             else if (completedTask.IsFaulted)
+            {
                 log.Warning($"[NavigationMoveExecutor] 算路任务失败: {completedTask.Exception?.GetBaseException().Message}");
+
+                if (!isRepath &&
+                    planID != 0UL)
+                {
+                    planStore.FailPlanning(planID, planEpoch);
+                    currentPlanID = 0UL;
+                }
+            }
+            else if (!isRepath &&
+                     planID != 0UL)
+                currentPlanID = 0UL;
         }
         finally
         {
@@ -452,6 +637,8 @@ public sealed class NavigationMoveExecutor
         Vector3 prevPos
     )
     {
+        var previousStepIndex = activeStepIndex;
+
         while (activePath      != null &&
                activeStepIndex < activePath.Steps.Count)
         {
@@ -469,6 +656,19 @@ public sealed class NavigationMoveExecutor
             bestStepDistanceSq   = null;
             ResetJumpState();
             ResetStuckClock(currentPos);
+        }
+
+        if (activeStepIndex != previousStepIndex &&
+            currentPlanID   != 0UL)
+        {
+            planStore.UpdateExecution
+            (
+                currentPlanID,
+                activeStepIndex,
+                isPaused ?
+                    NavigationPlanState.Paused :
+                    NavigationPlanState.Moving
+            );
         }
     }
 
@@ -1240,7 +1440,7 @@ public sealed class NavigationMoveExecutor
         if (stuckRetryCount > MAX_STUCK_RETRIES)
         {
             log.Warning($"[NavigationMoveExecutor] 连续卡死重算已达上限 ({MAX_STUCK_RETRIES} 次)，停止导航");
-            Stop();
+            StopInternal(NavigationPlanState.StuckAborted);
             return;
         }
 
@@ -1306,8 +1506,9 @@ public sealed class NavigationMoveExecutor
             IsDiving
         );
 
-        pendingCancelSource = new();
-        pendingPlanTask     = navigationService.PlanHybridAsync(request, pendingCancelSource.Token);
+        pendingRepathCancelSource = new();
+        pendingIsRepath           = true;
+        pendingPlanTask           = navigationService.PlanHybridAsync(request, pendingRepathCancelSource.Token);
     }
 
     private void ResetStuckClock
@@ -1333,13 +1534,24 @@ public sealed class NavigationMoveExecutor
         return result;
     }
 
-    private void CancelPendingPlan()
+    private void CancelPendingRepath()
     {
-        var cts = pendingCancelSource;
-        pendingCancelSource = null;
-        pendingPlanTask     = null;
-        cts?.Cancel();
-        cts?.Dispose();
+        var cts = pendingRepathCancelSource;
+        pendingRepathCancelSource = null;
+
+        if (cts == null)
+            return;
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // ignored
+        }
+
+        cts.Dispose();
     }
 
     private void ResetHooks() =>

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Plugin;
 using Navex.Core.Navigation.Enums;
-using Navex.Core.Plan;
 using Navex.Hosting;
 using Navex.Runtime;
 
@@ -11,6 +10,7 @@ namespace Navex.Integration;
 internal sealed class PluginIPC
 (
     IDalamudPluginInterface pluginInterface,
+    NavDataStore            dataStore,
     NavDataLoader           dataLoader,
     NavigationService       navigationService,
     NavigationPlanStore     planStore,
@@ -37,88 +37,152 @@ internal sealed class PluginIPC
 
     public void Start()
     {
-        RegisterFunc("Mesh.IsReady",            () => TracePolling("Mesh.IsReady",            () => dataLoader.IsReady));
-        RegisterFunc("Mesh.IsGroundReady",      () => TracePolling("Mesh.IsGroundReady",      () => dataLoader.IsGroundReady));
-        RegisterFunc("Mesh.IsFlightReady",      () => TracePolling("Mesh.IsFlightReady",      () => dataLoader.IsFlightReady));
-        RegisterFunc("Mesh.GroundLoadProgress", () => TracePolling("Mesh.GroundLoadProgress", () => dataLoader.GroundLoadProgress));
-        RegisterFunc("Mesh.FlightLoadProgress", () => TracePolling("Mesh.FlightLoadProgress", () => dataLoader.FlightLoadProgress));
-        RegisterFunc("Mesh.Reload",             () => TraceCall("Mesh.Reload",  "cache=true",  () => dataLoader.Reload(true)));
-        RegisterFunc("Mesh.Rebuild",            () => TraceCall("Mesh.Rebuild", "cache=false", () => dataLoader.Reload(false)));
+        RegisterFunc("Nav.SessionEpoch",      () => TracePolling("Nav.SessionEpoch",      () => dataStore.SessionEpoch));
+        RegisterFunc("Nav.IsReady",           () => TracePolling("Nav.IsReady",           () => dataLoader.IsReady));
+        RegisterFunc("Nav.IsGroundReady",     () => TracePolling("Nav.IsGroundReady",     () => dataLoader.IsGroundReady));
+        RegisterFunc("Nav.IsFlightReady",     () => TracePolling("Nav.IsFlightReady",     () => dataLoader.IsFlightReady));
+        RegisterFunc("Nav.IsFlightSupported", () => TracePolling("Nav.IsFlightSupported", () => dataLoader.IsFlightSupported));
+        RegisterFunc("Nav.IsBuilding",        () => TracePolling("Nav.IsBuilding",        () => dataLoader.IsBuilding));
+        RegisterFunc("Nav.GroundProgress",    () => TracePolling("Nav.GroundProgress",    () => dataLoader.GroundLoadProgress));
+        RegisterFunc("Nav.FlightProgress",    () => TracePolling("Nav.FlightProgress",    () => dataLoader.FlightLoadProgress));
+        RegisterFunc("Nav.Reload",            () => TraceCall("Nav.Reload",  "cache=true",  () => dataLoader.Reload(true)));
+        RegisterFunc("Nav.Rebuild",           () => TraceCall("Nav.Rebuild", "cache=false", () => dataLoader.Reload(false)));
 
         RegisterFunc
         (
-            "Query.Mesh.NearestPoint",
+            "Query.Ground.NearestPoint",
             (Vector3 p, Vector3 halfExtents) => TraceCall
-                ("Query.Mesh.NearestPoint", $"{p:f1}", () => navigationService.FindNearestGroundPoint(p, halfExtents))
+                ("Query.Ground.NearestPoint", $"{p:f1}", () => navigationService.FindNearestGroundPoint(p, halfExtents))
         );
         RegisterFunc
         (
-            "Query.Mesh.Contains",
-            (Vector3 p, float halfExtentY) => TraceCall("Query.Mesh.Contains", $"{p:f1}", () => navigationService.IsPointOnGroundMesh(p, halfExtentY))
+            "Query.Ground.Contains",
+            (Vector3 p, float halfExtentY) => TraceCall
+                ("Query.Ground.Contains", $"{p:f1}", () => navigationService.IsPointOnGroundMesh(p, halfExtentY))
         );
         RegisterFunc
         (
-            "Query.Mesh.FloorPoint",
-            (Vector3 p, float halfExtentXZ) => TraceCall("Query.Mesh.FloorPoint", $"{p:f1}", () => navigationService.FindPointOnFloor(p, halfExtentXZ))
+            "Query.Ground.IsConnected",
+            (Vector3 from, Vector3 to) => TraceCall
+                ("Query.Ground.IsConnected", $"{from:f1} -> {to:f1}", () => navigationService.IsGroundConnected(from, to))
         );
         RegisterFunc
         (
-            "Query.Volume.NearestPoint",
+            "Query.Ground.HasLineOfSight",
+            (Vector3 from, Vector3 to) => TraceCall
+                ("Query.Ground.HasLineOfSight", $"{from:f1} -> {to:f1}", () => navigationService.HasGroundLineOfSight(from, to))
+        );
+        RegisterFunc
+        (
+            "Query.Ground.RandomPoint",
+            (Vector3 center, float maxRadius) => TraceCall
+                ("Query.Ground.RandomPoint", $"{center:f1} r={maxRadius:f1}", () => navigationService.FindRandomGroundPoint(center, maxRadius))
+        );
+        RegisterFunc
+        (
+            "Query.Ground.FloorPoint",
+            (Vector3 p, float halfExtentXZ) => TraceCall
+                ("Query.Ground.FloorPoint", $"{p:f1}", () => navigationService.FindPointOnFloor(p, halfExtentXZ))
+        );
+
+        RegisterFunc
+        (
+            "Query.Flight.NearestPoint",
             (Vector3 p, Vector3 halfExtents) => TraceCall
-                ("Query.Volume.NearestPoint", $"{p:f1}", () => navigationService.FindNearestFlightPoint(p, halfExtents))
+                ("Query.Flight.NearestPoint", $"{p:f1}", () => navigationService.FindNearestFlightPoint(p, halfExtents))
         );
         RegisterFunc
         (
-            "Query.Volume.IsReachable",
-            (Vector3 from, Vector3 to) => TraceCall("Query.Volume.IsReachable", $"{from:f1} -> {to:f1}", () => navigationService.IsFlightReachable(from, to))
+            "Query.Flight.Contains",
+            (Vector3 p) => TraceCall
+                ("Query.Flight.Contains", $"{p:f1}", () => navigationService.IsPointInFlightSpace(p))
         );
         RegisterFunc
         (
-            "Query.IsUnderWater",
-            (Vector3 p) => TraceCall("Query.IsUnderWater", $"{p:f1}", () => navigationService.IsUnderWater(p))
+            "Query.Flight.IsConnected",
+            (Vector3 from, Vector3 to) => TraceCall
+                ("Query.Flight.IsConnected", $"{from:f1} -> {to:f1}", () => navigationService.IsFlightReachable(from, to))
         );
         RegisterFunc
         (
-            "Query.FlagPoint",
-            () => TraceCall
+            "Query.Flight.HasLineOfSight",
+            (Vector3 from, Vector3 to) => TraceCall
+                ("Query.Flight.HasLineOfSight", $"{from:f1} -> {to:f1}", () => navigationService.HasFlightLineOfSight(from, to))
+        );
+        RegisterFunc
+        (
+            "Query.Flight.RandomPoint",
+            (Vector3 center, float maxRadius) => TraceCall
+                ("Query.Flight.RandomPoint", $"{center:f1} r={maxRadius:f1}", () => navigationService.FindRandomFlightPoint(center, maxRadius))
+        );
+        RegisterFunc
+        (
+            "Query.Flight.AirPoint",
+            (Vector3 p, float halfExtentXZ) => TraceCall
+                ("Query.Flight.AirPoint", $"{p:f1}", () => navigationService.FindAirPoint(p, halfExtentXZ))
+        );
+
+        RegisterFunc
+        (
+            "Query.IsUnderwater",
+            (Vector3 p) => TraceCall("Query.IsUnderwater", $"{p:f1}", () => navigationService.IsUnderWater(p))
+        );
+        RegisterFunc
+        (
+            "Query.IsOpenSky",
+            (Vector3 p) => TraceCall("Query.IsOpenSky", $"{p:f1}", () => navigationService.IsOpenSky(p))
+        );
+        RegisterFunc
+        (
+            "Query.ResolveWorldXZ",
+            (Vector2 xz) => TraceCall("Query.ResolveWorldXZ", $"{xz:f1}", () => navigationService.ResolveWorldXZ(xz))
+        );
+        RegisterFunc
+        (
+            "Query.ResolveFlag",
+            () => TraceCall("Query.ResolveFlag", string.Empty, navigationService.ResolveFlag)
+        );
+
+        RegisterFunc
+        (
+            "Plan.Create",
+            (Vector3 from, Vector3 to, int mode, float tolerance) => TraceCall
             (
-                "Query.FlagPoint",
-                string.Empty,
-                () => navigationService.TryResolveFlagPoint(out var position) == NavigationService.FlagResolveStatus.Success ?
-                          position :
-                          (Vector3?)null
+                "Plan.Create",
+                $"{from:f1} -> {to:f1} mode={(NavigationPlanMode)mode} tol={tolerance:f2}",
+                () => CreatePlan(from, to, (NavigationPlanMode)mode, tolerance)
             )
         );
+        RegisterFunc
+        (
+            "Plan.Cancel",
+            (ulong planID) => TraceCall("Plan.Cancel", $"id={planID}", () => CancelPlan(planID))
+        );
+        RegisterFunc
+        (
+            "Plan.GetInfo",
+            (ulong planID) => TracePolling("Plan.GetInfo", () => GetPlanInfo(planID))
+        );
+        RegisterAction<ulong>("Plan.Release", id => TraceAction("Plan.Release", $"id={id}", () => ReleasePlan(id)));
 
-        RegisterFunc
-        (
-            "Plan.Path",
-            (Vector3 from, Vector3 to, bool fly, float tolerance, CancellationToken cancel) => PlanPathAsync(from, to, fly, tolerance, cancel)
-        );
-        RegisterAction<ulong>("Plan.Release", id => TraceAction("Plan.Release", $"id={id}",   () => planStore.Release(id)));
-        RegisterAction("Plan.CancelAll", () => TraceAction("Plan.CancelAll",    string.Empty, navigationService.CancelAll));
-
-        RegisterFunc
-        (
-            "Move.To",
-            (Vector3 dest, bool fly, float tolerance) => TraceCall
-                ("Move.To", $"{dest:f1} fly={fly} tol={tolerance:f2}", () => moveExecutor.MoveTo(dest, fly, tolerance))
-        );
-        RegisterFunc
-        (
-            "Move.ToFlag",
-            (bool fly, float tolerance) => TraceCall("Move.ToFlag", $"fly={fly} tol={tolerance:f2}", () => MoveToFlag(fly, tolerance))
-        );
         RegisterFunc
         (
             "Move.Execute",
             (ulong planID) => TraceCall("Move.Execute", $"id={planID}", () => moveExecutor.ExecutePlan(planID))
         );
-        RegisterAction("Move.Stop", () => TraceAction("Move.Stop", string.Empty, moveExecutor.Stop));
-        RegisterFunc("Move.IsBusy",   () => TracePolling("Move.IsBusy",   () => moveExecutor.IsBusy));
-        RegisterFunc("Move.GetState", () => TracePolling("Move.GetState", () => (int)moveExecutor.GetState()));
-        RegisterAction<bool>("Move.SetPaused", paused => TraceAction("Move.SetPaused", $"paused={paused}", () => moveExecutor.MovementAllowed = !paused));
-        RegisterFunc("Move.GetWaypoints", () => TracePolling("Move.GetWaypoints", () => moveExecutor.Waypoints));
+        RegisterFunc
+        (
+            "Move.To",
+            (Vector3 dest, int mode, float tolerance) => TraceCall
+            (
+                "Move.To",
+                $"{dest:f1} mode={(NavigationPlanMode)mode} tol={tolerance:f2}",
+                () => moveExecutor.MoveTo(dest, (NavigationPlanMode)mode, tolerance)
+            )
+        );
+        RegisterFunc("Move.CurrentPlanID", () => TracePolling("Move.CurrentPlanID", () => moveExecutor.CurrentPlanID));
+        RegisterAction("Move.Stop", () => TraceAction("Move.Stop",                     string.Empty,       moveExecutor.Stop));
+        RegisterAction<bool>("Move.SetPaused", paused => TraceAction("Move.SetPaused", $"paused={paused}", () => moveExecutor.SetPaused(paused)));
     }
 
     public void Stop()
@@ -145,70 +209,95 @@ internal sealed class PluginIPC
         }
     }
 
-    private bool MoveToFlag
+    private ulong CreatePlan
     (
-        bool  fly,
-        float tolerance
-    ) =>
-        navigationService.TryResolveFlagPoint(out var destination, fly, tolerance) == NavigationService.FlagResolveStatus.Success &&
-        moveExecutor.MoveTo(destination, fly, tolerance);
-
-    private async Task<(int Status, ulong PlanID, List<Vector3> Waypoints)> PlanPathAsync
-    (
-        Vector3           from,
-        Vector3           to,
-        bool              fly,
-        float             tolerance,
-        CancellationToken cancel
+        Vector3            from,
+        Vector3            to,
+        NavigationPlanMode mode,
+        float              tolerance
     )
     {
-        var startTicks = Stopwatch.GetTimestamp();
-        Interlocked.Increment(ref totalCallCount);
-
         if (!navigationService.HasNavData)
-        {
-            AppendEvent("Plan.Path", $"{from:f1} -> {to:f1} (无导航数据)", startTicks, false);
-            return ((int)PathfindStatus.Failed, 0UL, []);
-        }
+            return 0UL;
 
-        NavigationPath path;
+        var cancelSource = new CancellationTokenSource();
+        var planID       = planStore.CreatePending(cancelSource, to, out var epoch);
 
+        _ = RunPlanAsync(planID, epoch, from, to, mode, tolerance, cancelSource.Token);
+        return planID;
+    }
+
+    private async Task RunPlanAsync
+    (
+        ulong              planID,
+        long               epoch,
+        Vector3            from,
+        Vector3            to,
+        NavigationPlanMode mode,
+        float              tolerance,
+        CancellationToken  cancel
+    )
+    {
         try
         {
-            path = await navigationService.PlanHybridAsync
-                   (
-                       new(from, to, fly, MathF.Max(0f, tolerance)),
-                       cancel
-                   );
+            var path = await navigationService.PlanAsync(from, to, mode, tolerance, cancel).ConfigureAwait(false);
+            planStore.CompletePlanning(planID, epoch, path);
         }
-        catch (TimeoutException)
+        catch (OperationCanceledException)
         {
-            AppendEvent("Plan.Path", $"{from:f1} -> {to:f1} (算路超时)", startTicks, false);
-            return ((int)PathfindStatus.Failed, 0UL, []);
+            // ignored
         }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        catch (Exception)
         {
-            AppendEvent("Plan.Path", $"{from:f1} -> {to:f1} (算路已取消)", startTicks, false);
-            return ((int)PathfindStatus.Failed, 0UL, []);
+            planStore.FailPlanning(planID, epoch);
         }
+    }
 
-        var planID = path.Succeeded ?
-                         planStore.Store(path) :
-                         0UL;
-        var waypoints = new List<Vector3>(path.Steps.Count);
+    private bool CancelPlan
+    (
+        ulong planID
+    )
+    {
+        var canceled = planStore.TryCancel(planID, out var wasExecuting);
 
-        foreach (var step in path.Steps)
-            waypoints.Add(step.End);
+        if (wasExecuting &&
+            moveExecutor.CurrentPlanID == planID)
+            moveExecutor.Stop();
 
-        AppendEvent
-        (
-            "Plan.Path",
-            $"{from:f1} -> {to:f1} fly={fly} => {path.Status} ({waypoints.Count} 步)",
-            startTicks,
-            path.Succeeded
-        );
+        return canceled;
+    }
 
-        return ((int)path.Status, planID, waypoints);
+    private void ReleasePlan
+    (
+        ulong planID
+    )
+    {
+        if (moveExecutor.CurrentPlanID == planID)
+            moveExecutor.Stop();
+
+        planStore.Release(planID);
+    }
+
+    private (int State, int PathStatus, int CurrentStep, int TotalSteps, int CurrentAction, Vector3? Destination, List<Vector3> Waypoints) GetPlanInfo
+    (
+        ulong planID
+    )
+    {
+        var info = planStore.GetInfo(planID);
+        return
+            (
+                (int)info.State,
+                info.PathStatus.HasValue ?
+                    (int)info.PathStatus.Value :
+                    -1,
+                info.CurrentStep,
+                info.TotalSteps,
+                info.CurrentAction.HasValue ?
+                    (int)info.CurrentAction.Value :
+                    -1,
+                info.Destination,
+                info.Waypoints
+            );
     }
 
     private TResult TracePolling<TResult>
@@ -343,13 +432,13 @@ internal sealed class PluginIPC
         unregisterActions.Add(provider.UnregisterFunc);
     }
 
-    private void RegisterFunc<TRet, T1, T2, T3, T4, T5>
+    private void RegisterFunc<TRet, T1, T2, T3, T4>
     (
-        string                         name,
-        Func<T1, T2, T3, T4, T5, TRet> func
+        string                     name,
+        Func<T1, T2, T3, T4, TRet> func
     )
     {
-        var provider = pluginInterface.GetIpcProvider<T1, T2, T3, T4, T5, TRet>(IPC_PREFIX + name);
+        var provider = pluginInterface.GetIpcProvider<T1, T2, T3, T4, TRet>(IPC_PREFIX + name);
         provider.RegisterFunc(func);
         unregisterActions.Add(provider.UnregisterFunc);
     }

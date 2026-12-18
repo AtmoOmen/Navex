@@ -53,6 +53,13 @@ public sealed class NavDataLoader
     public bool IsFlightReady =>
         dataStore.Current?.HasFlight == true;
 
+    public bool IsFlightSupported =>
+        Volatile.Read(ref isFlightSupported);
+
+    public bool IsBuilding =>
+        GroundLoadProgress >= 0f ||
+        FlightLoadProgress >= 0f;
+
     public string ActiveLayoutKey { get; private set; } = string.Empty;
 
     public void Dispose() =>
@@ -91,7 +98,7 @@ public sealed class NavDataLoader
         CancelAndClear();
 
         if (ActiveLayoutKey.Length == 0)
-            return true;
+            return false;
 
         var cts = new CancellationTokenSource();
 

@@ -44,6 +44,220 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                data.Graph.AreConnected(nodeA, nodeB);
     }
 
+    public bool IsPointInOpenSpace
+    (
+        FlightNavData data,
+        Vector3       point
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        if (!point.IsFinite())
+            return false;
+
+        return data.Volume.TryWorldToVoxel(point, out var vx, out var vy, out var vz) &&
+               !data.Volume.IsSolidVoxel(vx, vy, vz);
+    }
+
+    public Vector3? FindAirPoint
+    (
+        FlightNavData data,
+        Vector3       point,
+        float         halfExtentXZ = 5f
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        if (!point.IsFinite() ||
+            !float.IsFinite(halfExtentXZ))
+            return null;
+
+        var volume   = data.Volume;
+        var clampedX = Math.Clamp(point.X, volume.BoundsMin.X, volume.BoundsMax.X);
+        var clampedY = Math.Clamp(point.Y, volume.BoundsMin.Y, volume.BoundsMax.Y);
+        var clampedZ = Math.Clamp(point.Z, volume.BoundsMin.Z, volume.BoundsMax.Z);
+
+        var cx = Math.Clamp((int)MathF.Floor((clampedX - volume.BoundsMin.X) * volume.InvLeafCellSize),   0, volume.TotalVoxelsX - 1);
+        var cy = Math.Clamp((int)MathF.Floor((clampedY - volume.BoundsMin.Y) * volume.InvLeafCellHeight), 0, volume.TotalVoxelsY - 1);
+        var cz = Math.Clamp((int)MathF.Floor((clampedZ - volume.BoundsMin.Z) * volume.InvLeafCellSize),   0, volume.TotalVoxelsZ - 1);
+
+        var totalY = volume.TotalVoxelsY;
+
+        for (var vy = cy; vy < totalY; ++vy)
+        {
+            if (volume.IsSolidVoxel(cx, vy, cz))
+                continue;
+
+            var candidate = volume.VoxelToWorldCenter(cx, vy, cz);
+
+            if (vy          == cy &&
+                candidate.Y < point.Y)
+                candidate.Y = point.Y;
+
+            return candidate;
+        }
+
+        var maxRx = Math.Max(0, (int)MathF.Ceiling(MathF.Max(0f, halfExtentXZ) * volume.InvLeafCellSize));
+
+        if (maxRx == 0)
+            return null;
+
+        var minX = Math.Max(0, cx               - maxRx);
+        var maxX = Math.Min(volume.TotalVoxelsX - 1, cx + maxRx);
+        var minZ = Math.Max(0, cz               - maxRx);
+        var maxZ = Math.Min(volume.TotalVoxelsZ - 1, cz + maxRx);
+
+        var found          = false;
+        var bestHorizSq    = float.MaxValue;
+        var bestY          = float.PositiveInfinity;
+        var bestPoint      = Vector3.Zero;
+        var maxHorizDistSq = halfExtentXZ * halfExtentXZ;
+
+        for (var vz = minZ; vz <= maxZ; ++vz)
+        {
+            for (var vx = minX; vx <= maxX; ++vx)
+            {
+                if (vx == cx &&
+                    vz == cz)
+                    continue;
+
+                var colCenter = volume.VoxelToWorldCenter(vx, cy, vz);
+                var dx        = colCenter.X - point.X;
+                var dz        = colCenter.Z - point.Z;
+                var horizSq   = (dx * dx)   + (dz * dz);
+
+                if (horizSq > maxHorizDistSq)
+                    continue;
+
+                if (found &&
+                    horizSq > bestHorizSq + 0.01f)
+                    continue;
+
+                for (var vy = cy; vy < totalY; ++vy)
+                {
+                    if (volume.IsSolidVoxel(vx, vy, vz))
+                        continue;
+
+                    var candidate = volume.VoxelToWorldCenter(vx, vy, vz);
+
+                    if (!found                        ||
+                        horizSq < bestHorizSq - 0.01f ||
+                        (MathF.Abs(horizSq - bestHorizSq) <= 0.01f &&
+                         candidate.Y                      < bestY))
+                    {
+                        found       = true;
+                        bestHorizSq = horizSq;
+                        bestY       = candidate.Y;
+                        bestPoint   = candidate;
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return found ?
+                   bestPoint :
+                   null;
+    }
+
+    public Vector3? FindRandomPointAroundSphere
+    (
+        FlightNavData data,
+        Vector3       center,
+        float         maxRadius
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        if (!center.IsFinite() ||
+            !float.IsFinite(maxRadius))
+            return null;
+
+        var radius = MathF.Max(0.1f, maxRadius);
+        var volume = data.Volume;
+        var graph  = data.Graph;
+
+        var anchor = FindNearestOpenPoint(volume, center, new(5f, 10f, 5f));
+
+        if (anchor is not { } validCenter)
+            return null;
+
+        var hasComponent = graph.TryFindNode(volume, validCenter, out var anchorNode);
+        var componentID = hasComponent ?
+                              graph.Nodes[anchorNode].ComponentId :
+                              -1;
+
+        var random = Random.Shared;
+
+        for (var attempt = 0; attempt < 64; ++attempt)
+        {
+            var u         = (random.NextSingle() * 2f) - 1f;
+            var theta     = random.NextSingle()             * MathF.Tau;
+            var radial    = MathF.Cbrt(random.NextSingle()) * radius;
+            var sinPhi    = MathF.Sqrt(MathF.Max(0f, 1f - (u * u)));
+            var offset    = new Vector3(sinPhi * MathF.Cos(theta), u, sinPhi * MathF.Sin(theta)) * radial;
+            var candidate = validCenter + offset;
+
+            if (!volume.TryWorldToVoxel(candidate, out var vx, out var vy, out var vz))
+                continue;
+
+            if (!IsMatchingOpenVoxel
+                (
+                    volume,
+                    hasComponent ?
+                        graph :
+                        null,
+                    vx,
+                    vy,
+                    vz,
+                    componentID
+                ))
+                continue;
+
+            return candidate;
+        }
+
+        return validCenter;
+    }
+
+    public bool IsOpenSky
+    (
+        FlightNavData data,
+        Vector3       point
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        if (!point.IsFinite())
+            return false;
+
+        const float OPEN_SKY_START_OFFSET_Y = 2f;
+        const float OPEN_SKY_CHECK_HEIGHT   = 24f;
+
+        var volume = data.Volume;
+        var start  = point + new Vector3(0f, OPEN_SKY_START_OFFSET_Y, 0f);
+
+        if (!volume.TryWorldToVoxel(start, out var vx, out var startVy, out var vz))
+            return false;
+
+        var maxCheckY = MathF.Min(volume.BoundsMax.Y - 0.1f, point.Y + OPEN_SKY_CHECK_HEIGHT);
+        var endVy = Math.Clamp
+        (
+            (int)MathF.Floor((maxCheckY - volume.BoundsMin.Y) * volume.InvLeafCellHeight),
+            startVy,
+            volume.TotalVoxelsY - 1
+        );
+
+        for (var vy = startVy; vy <= endVy; ++vy)
+        {
+            if (volume.IsSolidVoxel(vx, vy, vz))
+                return false;
+        }
+
+        return true;
+    }
+
     internal static Vector3? FindNearestOpenPoint
     (
         FlightVolume      volume,
