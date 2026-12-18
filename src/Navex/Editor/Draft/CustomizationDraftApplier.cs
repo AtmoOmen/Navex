@@ -186,6 +186,25 @@ internal static class CustomizationDraftApplier
                     (link.Start, link.End, link.Radius, link.Bidirectional, link.UserId, link.Area, link.Flags, link.Kind, link.TraversalProfile);
             }
         }
+
+        foreach (var link in draft.MeshLinks)
+        {
+            if (!link.Enabled)
+                continue;
+
+            switch (link.Kind)
+            {
+                case DraftMeshLinkKind.Points:
+                    builder.AddTeleportConnection(link.Start, link.End, bidirectional: link.Bidirectional, traversalProfile: link.TraversalProfile);
+                    break;
+                case DraftMeshLinkKind.Shortcut:
+                    builder.AddShortcutConnection(link.Start, link.End, bidirectional: link.Bidirectional, traversalProfile: link.TraversalProfile);
+                    break;
+                case DraftMeshLinkKind.ClientPath:
+                    builder.AddClientPathConnection(link.Start, link.End, bidirectional: link.Bidirectional, traversalProfile: link.TraversalProfile);
+                    break;
+            }
+        }
     }
 
     public static void ApplyCollider(SceneExtractor scene, DraftSceneColliderInsertion item)

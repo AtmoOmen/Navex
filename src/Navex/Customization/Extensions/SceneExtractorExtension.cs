@@ -1,5 +1,6 @@
 using System.Numerics;
 using Navex.Core.Build.Enums;
+using Navex.Core.Build.Models;
 using Navex.Game.Scene;
 using AABB = Navex.Core.Geometry.AABB;
 using Matrix4x3 = Navex.Core.Geometry.Matrix4x3;
@@ -8,6 +9,124 @@ namespace Navex.Customization.Extensions;
 
 public static class SceneExtractorExtension
 {
+    extension
+    (
+        Mesh mesh
+    )
+    {
+        public MeshInstance? ResolveInstance
+        (
+            ulong instanceId,
+            int   fallbackIndex
+        )
+        {
+            var index = mesh.ResolveInstanceIndex(instanceId, fallbackIndex);
+            return index >= 0 ?
+                       mesh.Instances[index] :
+                       null;
+        }
+
+        public int ResolveInstanceIndex
+        (
+            ulong instanceId,
+            int   fallbackIndex
+        )
+        {
+            if (instanceId != 0)
+            {
+                for (var i = 0; i < mesh.Instances.Count; ++i)
+                {
+                    if (mesh.Instances[i].ID == instanceId)
+                        return i;
+                }
+            }
+
+            return fallbackIndex >= 0 && fallbackIndex < mesh.Instances.Count ?
+                       fallbackIndex :
+                       -1;
+        }
+
+        public void RecalculateBounds()
+        {
+            var localBounds = new AABB
+            {
+                Min = new(float.MaxValue),
+                Max = new(float.MinValue)
+            };
+
+            foreach (var part in mesh.Parts)
+            {
+                part.LocalBounds = CalculatePartBounds(part.Vertices);
+                localBounds.Min  = Vector3.Min(localBounds.Min, part.LocalBounds.Min);
+                localBounds.Max  = Vector3.Max(localBounds.Max, part.LocalBounds.Max);
+            }
+
+            mesh.LocalBounds = localBounds;
+
+            foreach (var instance in mesh.Instances)
+                instance.WorldBounds = TransformBounds(mesh.LocalBounds, instance.WorldTransform);
+        }
+
+        public void UpdateInstanceTransform
+        (
+            MeshInstance instance,
+            Matrix4x3    transform
+        )
+        {
+            instance.WorldTransform = transform;
+            instance.WorldBounds    = TransformBounds(mesh.LocalBounds, transform);
+        }
+
+        public void AppendBoxPart
+        (
+            Vector3 scale,
+            Vector3 offset
+        )
+        {
+            var box = SceneExtractor.BuildBoxMesh()[0];
+
+            for (var i = 0; i < box.Vertices.Count; ++i)
+                box.Vertices[i] = (box.Vertices[i] * scale) + offset;
+
+            mesh.Parts.Add(box);
+            mesh.RecalculateBounds();
+        }
+    }
+
+    public static AABB TransformBounds
+    (
+        AABB      bounds,
+        Matrix4x3 transform
+    )
+    {
+        var center = transform.TransformCoordinate((bounds.Min + bounds.Max) * 0.5f);
+        var half   = (bounds.Max - bounds.Min) * 0.5f;
+        var extent = (Vector3.Abs(transform.Row0) * half.X) +
+                     (Vector3.Abs(transform.Row1) * half.Y) +
+                     (Vector3.Abs(transform.Row2) * half.Z);
+        return new(center - extent, center + extent);
+    }
+
+    private static AABB CalculatePartBounds
+    (
+        List<Vector3> vertices
+    )
+    {
+        var bounds = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
+
+        foreach (var vertex in vertices)
+        {
+            bounds.Min = Vector3.Min(bounds.Min, vertex);
+            bounds.Max = Vector3.Max(bounds.Max, vertex);
+        }
+
+        return bounds;
+    }
+
     extension
     (
         SceneExtractor scene

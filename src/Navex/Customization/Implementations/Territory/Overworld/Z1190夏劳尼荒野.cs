@@ -6,7 +6,7 @@ using Navex.Core.Build.Enums;
 namespace Navex.Customization.Implementations.Territory.Overworld;
 
 [CustomizationTerritory(1190)]
-public class Z1190夏劳尼荒野 : NavmeshCustomization
+internal class Z1190夏劳尼荒野 : NavmeshCustomization
 {
     public override int Version => 1;
 

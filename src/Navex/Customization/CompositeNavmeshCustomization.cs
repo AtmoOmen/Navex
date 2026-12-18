@@ -1,4 +1,3 @@
-using Navex.Core.Build;
 using Navex.Core.Build.Abstractions;
 using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
@@ -13,6 +12,8 @@ internal sealed class CompositeNavmeshCustomization
 )
     : NavmeshCustomization
 {
+    private readonly bool[] overridesFlying = [.. customizations.Select(IsFlyingOverridden)];
+
     public override int Version
     {
         get
@@ -48,10 +49,13 @@ internal sealed class CompositeNavmeshCustomization
         SceneDefinition definition
     )
     {
-        var result = false;
+        var result = customizations.Count > 0 && customizations[0].IsFlyingSupported(definition);
 
-        foreach (var customization in customizations)
-            result = customization.IsFlyingSupported(definition);
+        for (var i = 1; i < customizations.Count; ++i)
+        {
+            if (overridesFlying[i])
+                result = customizations[i].IsFlyingSupported(definition);
+        }
 
         return result;
     }
@@ -74,14 +78,13 @@ internal sealed class CompositeNavmeshCustomization
             customization.CustomizeOffMeshConnections(builder);
     }
 
-    public override void CustomizeMesh
+    private static bool IsFlyingOverridden
     (
-        Navmesh    mesh,
-        List<uint> festivalLayers
+        NavmeshCustomization customization
     )
     {
-        foreach (var customization in customizations)
-            customization.CustomizeMesh(mesh, festivalLayers);
+        var method = customization.GetType().GetMethod(nameof(IsFlyingSupported), [typeof(SceneDefinition)]);
+        return method?.DeclaringType != typeof(NavmeshCustomization);
     }
 
     private static uint Fnv1A

@@ -3,7 +3,6 @@ using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
 using Navex.Customization.Extensions;
 using Navex.Game.Scene;
-using Navex.Core.Build;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Models;
 using AABB = Navex.Core.Geometry.AABB;
@@ -14,7 +13,7 @@ namespace Navex.Customization.Implementations.Territory.FieldOperation;
 [CustomizationTerritory(1346)]
 internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
 {
-    public override int Version => 5;
+    public override int Version => 6;
 
     public override void CustomizeScene
     (
@@ -24,16 +23,19 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
         if (scene.Meshes.TryGetValue("bg/ex5/03_ocn_o6/btl/o6b2/collision/o6b2_t1_wal06.pcb", out var mesh0))
         {
             // 美杜莎实例1
-            if (ResolveInstance(mesh0, 0xBCFC0C00000000ul, 41) is { } instance0)
+            if (mesh0.ResolveInstance(0xBCFC0C00000000ul, 41) is { } instance0)
             {
-                instance0.WorldTransform = new()
-                {
-                    Row0 = new(-0.34325063f, 3.0007918E-08f, -0.9392439f),
-                    Row1 = new(1.593441E-08f, 3f, 9.0023754E-08f),
-                    Row2 = new(0.9392439f, 5.3114695E-09f, -0.34325063f),
-                    Row3 = new(-723.8348f, 72.907f, -199.6791f)
-                };
-                instance0.WorldBounds = TransformBounds(instance0.WorldTransform, mesh0.LocalBounds);
+                mesh0.UpdateInstanceTransform
+                (
+                    instance0,
+                    new()
+                    {
+                        Row0 = new(-0.34325063f, 3.0007918E-08f, -0.9392439f),
+                        Row1 = new(1.593441E-08f, 3f, 9.0023754E-08f),
+                        Row2 = new(0.9392439f, 5.3114695E-09f, -0.34325063f),
+                        Row3 = new(-723.8348f, 72.907f, -199.6791f)
+                    }
+                );
             }
         }
 
@@ -144,7 +146,12 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
         );
 
 
-        // 中心湖区周边的空气墙
+        // 中心湖区与右上角湖区周边的空气墙
+        const float LAKE_MIN_X = 300f;
+        const float LAKE_MIN_Z = -1000f;
+        const float LAKE_MAX_X = 1000f;
+        const float LAKE_MAX_Z = -380f;
+
         var blockers = new MeshPart();
 
         foreach (var (path, mesh) in scene.Meshes)
@@ -154,47 +161,9 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
                 continue;
 
             foreach (var part in mesh.Parts)
+            {
                 AddWallBlockers(part, blockers, 1f, 1f);
-        }
 
-        if (blockers.Primitives.Count != 0)
-        {
-            blockers.LocalBounds = CalculateLocalBounds(blockers.Vertices);
-            var blockerMesh = new Mesh
-            {
-                MeshType    = MeshType.FileMesh,
-                LocalBounds = blockers.LocalBounds,
-                Parts       = [blockers]
-            };
-            blockerMesh.Instances.Add
-            (
-                new
-                (
-                    0xBAADF00D13460001ul,
-                    Matrix4x3.Identity,
-                    blockerMesh.LocalBounds,
-                    0,
-                    PrimitiveFlags.ForceUnwalkable,
-                    PrimitiveFlags.None
-                )
-            );
-            scene.Meshes["<z1346 invisible wall blockers>"] = blockerMesh;
-        }
-
-        // 右上角湖区周边的空气墙
-        const float LAKE_MIN_X = 300f;
-        const float LAKE_MIN_Z = -1000f;
-        const float LAKE_MAX_X = 1000f;
-        const float LAKE_MAX_Z = -380f;
-
-        foreach (var (path, mesh) in scene.Meshes)
-        {
-            if (mesh.MeshType != MeshType.Terrain ||
-                !path.StartsWith("bg/ex5/03_ocn_o6/btl/o6b2/collision/tr", StringComparison.Ordinal))
-                continue;
-
-            foreach (var part in mesh.Parts)
-            {
                 if (part.LocalBounds.Min.X > LAKE_MAX_X ||
                     part.LocalBounds.Max.X < LAKE_MIN_X ||
                     part.LocalBounds.Min.Z > LAKE_MAX_Z ||
@@ -212,82 +181,46 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
                 }
             }
         }
+
+        if (blockers.Primitives.Count != 0)
+        {
+            var blockerMesh = new Mesh
+            {
+                MeshType = MeshType.FileMesh,
+                Parts    = [blockers]
+            };
+            blockerMesh.Instances.Add
+            (
+                new
+                (
+                    0xBAADF00D13460001ul,
+                    Matrix4x3.Identity,
+                    default,
+                    0,
+                    PrimitiveFlags.ForceUnwalkable,
+                    PrimitiveFlags.None
+                )
+            );
+            blockerMesh.RecalculateBounds();
+            scene.Meshes["<z1346 invisible wall blockers>"] = blockerMesh;
+        }
     }
 
-    public override void CustomizeMesh
+    public override void CustomizeOffMeshConnections
     (
-        Navmesh    mesh,
-        List<uint> festivalLayers
+        OffMeshConnectionBuilder builder
     )
     {
         // 东侧浮岛
-        LinkClientPath(mesh, new(-471.645f, 96.432f, 885.058f),  new(-502.403f, 158.678f, 880.735f));
-        LinkClientPath(mesh, new(-502.411f, 158.576f, 894.453f), new(-452.72f, 96.33f, 886.656f));
+        builder.AddClientPathConnection(new(-471.645f, 96.432f, 885.058f),  new(-502.403f, 158.678f, 880.735f));
+        builder.AddClientPathConnection(new(-502.411f, 158.576f, 894.453f), new(-452.72f, 96.33f, 886.656f));
+
         // 西侧浮岛
-        LinkClientPath(mesh, new(-833.534f, 97.623f, 553.106f),  new(-912.932f, 157.793f, 630.335f));
-        LinkClientPath(mesh, new(-900.858f, 157.8f, 629.249f),   new(-823.331f, 94.5f, 543.053f));
+        builder.AddClientPathConnection(new(-833.534f, 97.623f, 553.106f), new(-912.932f, 157.793f, 630.335f));
+        builder.AddClientPathConnection(new(-900.858f, 157.8f, 629.249f),  new(-823.331f, 94.5f, 543.053f));
 
         // 沉没圣堂宝箱塔连接地面
-        LinkShortcut(mesh, new(289.216f, 143f, -366.471f), new(326.546f, 10.368f, -411.02f));
-    }
-
-    private static AABB TransformBounds
-    (
-        Matrix4x3 worldTransform,
-        AABB      localBounds
-    )
-    {
-        var localCenter = (localBounds.Min + localBounds.Max) * 0.5f;
-        var localExtent = (localBounds.Max - localBounds.Min) * 0.5f;
-        var axisX       = worldTransform.Row0;
-        var axisY       = worldTransform.Row1;
-        var axisZ       = worldTransform.Row2;
-        var center      = (axisX      * localCenter.X) + (axisY      * localCenter.Y) + (axisZ      * localCenter.Z) + worldTransform.Row3;
-        var extent      = (Abs(axisX) * localExtent.X) + (Abs(axisY) * localExtent.Y) + (Abs(axisZ) * localExtent.Z);
-        return new()
-        {
-            Min = center - extent,
-            Max = center + extent
-        };
-    }
-
-    private static Vector3 Abs
-    (
-        Vector3 value
-    ) =>
-        new(MathF.Abs(value.X), MathF.Abs(value.Y), MathF.Abs(value.Z));
-
-    private static MeshInstance? ResolveInstance
-    (
-        Mesh  mesh,
-        ulong instanceId,
-        int   instanceIndex
-    )
-    {
-        var index = ResolveInstanceIndex(mesh, instanceId, instanceIndex);
-        return index >= 0 ?
-                   mesh.Instances[index] :
-                   null;
-    }
-
-    private static int ResolveInstanceIndex
-    (
-        Mesh  mesh,
-        ulong instanceId,
-        int   instanceIndex
-    )
-    {
-        if (instanceIndex >= 0 && instanceIndex < mesh.Instances.Count && (instanceId == 0 || mesh.Instances[instanceIndex].ID == instanceId))
-            return instanceIndex;
-
-        if (instanceId != 0)
-        {
-            for (var i = 0; i < mesh.Instances.Count; ++i)
-                if (mesh.Instances[i].ID == instanceId)
-                    return i;
-        }
-
-        return -1;
+        builder.AddShortcutConnection(new(289.216f, 143f, -366.471f), new(326.546f, 10.368f, -411.02f));
     }
 
     private static void AddWallBlockers
@@ -367,25 +300,5 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
         var vertex3 = part.Vertices[primitive.V3];
         return MathF.Abs(vertex1.Y - vertex2.Y) <= 0.02f &&
                MathF.Abs(vertex2.Y - vertex3.Y) <= 0.02f;
-    }
-
-    private static AABB CalculateLocalBounds
-    (
-        List<Vector3> vertices
-    )
-    {
-        var bounds = new AABB
-        {
-            Min = new(float.MaxValue),
-            Max = new(float.MinValue)
-        };
-
-        foreach (var vertex in vertices)
-        {
-            bounds.Min = Vector3.Min(bounds.Min, vertex);
-            bounds.Max = Vector3.Max(bounds.Max, vertex);
-        }
-
-        return bounds;
     }
 }

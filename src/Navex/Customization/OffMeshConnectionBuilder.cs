@@ -55,6 +55,50 @@ public sealed class OffMeshConnectionBuilder
             traversalProfile
         );
 
+    public void AddTeleportConnection
+    (
+        Vector3                      ptA,
+        Vector3                      ptB,
+        float                        radius           = 0.5f,
+        bool                         bidirectional    = false,
+        int                          userID           = 0,
+        NavmeshLinkTraversalProfile? traversalProfile = null
+    ) =>
+        AddOffMeshConnection
+        (
+            ptA,
+            ptB,
+            radius,
+            bidirectional,
+            userID,
+            NavmeshArea.Teleport,
+            NavmeshPolyFlags.Teleport,
+            NavmeshOffMeshKind.Teleport,
+            traversalProfile
+        );
+
+    public void AddClientPathConnection
+    (
+        Vector3                      ptA,
+        Vector3                      ptB,
+        float                        radius           = 0.5f,
+        bool                         bidirectional    = false,
+        int                          userID           = 0,
+        NavmeshLinkTraversalProfile? traversalProfile = null
+    ) =>
+        AddOffMeshConnection
+        (
+            ptA,
+            ptB,
+            radius,
+            bidirectional,
+            userID,
+            NavmeshArea.ClientPath,
+            NavmeshPolyFlags.ClientPath,
+            NavmeshOffMeshKind.ClientPath,
+            traversalProfile
+        );
+
     public void AddOffMeshConnection
     (
         Vector3                      ptA,

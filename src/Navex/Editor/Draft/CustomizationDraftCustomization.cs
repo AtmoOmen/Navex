@@ -1,4 +1,3 @@
-using Navex.Core.Build;
 using Navex.Core.Build.Abstractions;
 using Navex.Customization;
 using Navex.Customization.Abstractions;
@@ -65,34 +64,6 @@ public class CustomizationDraftCustomization
     {
         BaseCustomization.CustomizeOffMeshConnections(builder);
         CustomizationDraftApplier.ApplyOffMeshConnections(builder, Draft);
-    }
-
-    public override void CustomizeMesh
-    (
-        Navmesh    mesh,
-        List<uint> festivalLayers
-    )
-    {
-        BaseCustomization.CustomizeMesh(mesh, festivalLayers);
-
-        foreach (var link in Draft.MeshLinks)
-        {
-            if (!link.Enabled)
-                continue;
-
-            switch (link.Kind)
-            {
-                case DraftMeshLinkKind.Points:
-                    LinkPoints(mesh, link.Start, link.End, link.Bidirectional, link.TraversalProfile);
-                    break;
-                case DraftMeshLinkKind.Shortcut:
-                    LinkShortcut(mesh, link.Start, link.End, link.Bidirectional, link.TraversalProfile);
-                    break;
-                case DraftMeshLinkKind.ClientPath:
-                    LinkClientPath(mesh, link.Start, link.End, link.Bidirectional, link.TraversalProfile);
-                    break;
-            }
-        }
     }
 
     private static uint Fnv1A

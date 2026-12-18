@@ -2,9 +2,7 @@ using Navex.Customization.Abstractions;
 using Navex.Customization.Attributes;
 using Navex.Customization.Extensions;
 using Navex.Game.Scene;
-using Navex.Core.Build;
 using Navex.Core.Build.Enums;
-using Navex.Core.Build.Ground.Enums;
 using AABB = Navex.Core.Geometry.AABB;
 
 namespace Navex.Customization.Implementations.Territory.Alexandar;
@@ -12,7 +10,7 @@ namespace Navex.Customization.Implementations.Territory.Alexandar;
 [CustomizationTerritory(444)]
 internal class Z0444启动之章3 : NavmeshCustomization
 {
-    public override int Version => 4;
+    public override int Version => 5;
 
     public override void CustomizeScene
     (
@@ -51,33 +49,19 @@ internal class Z0444启动之章3 : NavmeshCustomization
     public override void CustomizeOffMeshConnections
     (
         OffMeshConnectionBuilder builder
-    ) =>
-        // 下落2
-        builder.AddOffMeshConnection
-        (
-            new(16.790548f, 18f, -18.193995f),
-            new(20.274364f, 8.826821f, -23.925808f),
-            2f,
-            false,
-            0,
-            NavmeshArea.GeneratedDropDown,
-            NavmeshPolyFlags.GeneratedDropDown | NavmeshPolyFlags.ManualOffMesh,
-            NavmeshOffMeshKind.ManualOffMesh
-        );
-
-    public override void CustomizeMesh
-    (
-        Navmesh    mesh,
-        List<uint> festivalLayers
     )
     {
         // 下落1
-        LinkPoints(mesh, new(20.97561f, 35.141724f, -15.054151f),     new(24.470856f, 23.111866f, -19.177319f));
-        // 门前2
-        LinkPoints(mesh, new(38.509922f, -9.536743E-07f, -0.274802f), new(48.962902f, 0f, -0.06897486f), true);
+        builder.AddOffMeshConnection(new(20.97561f, 35.141724f, -15.054151f), new(24.470856f, 23.111866f, -19.177319f));
+
+        // 下落2
+        builder.AddOffMeshConnection(new(16.790548f, 18f, -18.193995f), new(20.274364f, 8.826821f, -23.925808f), 2f);
+
         // 传送带
-        LinkPoints(mesh, new(58.524216f, 0.011983752f, -21.014153f),  new(58.992924f, -9f, -42.920166f));
-        // 门前1
-        LinkPoints(mesh, new(35.091225f, 9.536743E-07f, -6.1722064f), new(38.528137f, 9.536743E-07f, 0.020476937f), true);
+        builder.AddTeleportConnection(new(58.524216f, 0.011983752f, -21.014153f), new(58.992924f, -9f, -42.920166f));
+
+        // 门前1 / 门前2
+        builder.AddTeleportConnection(new(35.091225f, 9.536743E-07f, -6.1722064f), new(38.528137f, 9.536743E-07f, 0.020476937f), bidirectional: true);
+        builder.AddTeleportConnection(new(38.509922f, -9.536743E-07f, -0.274802f), new(48.962902f, 0f, -0.06897486f),            bidirectional: true);
     }
 }

@@ -60,28 +60,6 @@ internal static class CustomizationDraftSeedBuilder
             );
         }
 
-        foreach (var link in links.Links)
-        {
-            if (link.Kind is not (LogicalLinkKind.Shortcut or LogicalLinkKind.ClientPath or LogicalLinkKind.Teleport))
-                continue;
-
-            draft.MeshLinks.Add
-            (
-                new()
-                {
-                    Kind = link.Kind switch
-                    {
-                        LogicalLinkKind.Shortcut   => DraftMeshLinkKind.Shortcut,
-                        LogicalLinkKind.ClientPath => DraftMeshLinkKind.ClientPath,
-                        _                          => DraftMeshLinkKind.Points
-                    },
-                    Start         = link.Start,
-                    End           = link.End,
-                    Bidirectional = link.Bidirectional
-                }
-            );
-        }
-
         var original = new SceneExtractor(scene, dataManager);
         defaults.CustomizeScene(original);
         if (customized.Meshes.Keys.Except(original.Meshes.Keys).FirstOrDefault() is { } added)

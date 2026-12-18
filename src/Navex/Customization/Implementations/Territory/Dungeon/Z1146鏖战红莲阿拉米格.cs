@@ -17,21 +17,15 @@ internal class Z1146鏖战红莲阿拉米格 : NavmeshCustomization
         SceneExtractor scene
     )
     {
-        if (scene.Meshes.TryGetValue("bg/ex2/01_gyr_g3/dun/g3d2/collision/tr1117.pcb", out var mesh0))
+        if (scene.Meshes.TryGetValue("bg/ex2/01_gyr_g3/dun/g3d2/collision/tr1117.pcb", out var mesh0) &&
+            29 < mesh0.Parts.Count)
         {
-            if (29 < mesh0.Parts.Count)
-            {
-                var part = mesh0.Parts[29];
-                if (9 < part.Primitives.Count)
-                    part.Primitives[9] = new(0, 0, 0, PrimitiveFlags.None, 0x4000ul);
-            }
+            var part = mesh0.Parts[29];
+            if (9 < part.Primitives.Count)
+                part.Primitives[9] = new(0, 0, 0, PrimitiveFlags.None, 0x4000ul);
 
-            if (29 < mesh0.Parts.Count)
-            {
-                var part = mesh0.Parts[29];
-                if (7 < part.Primitives.Count)
-                    part.Primitives[7] = new(0, 0, 0, PrimitiveFlags.None, 0x4000ul);
-            }
+            if (7 < part.Primitives.Count)
+                part.Primitives[7] = new(0, 0, 0, PrimitiveFlags.None, 0x4000ul);
         }
 
         scene.InsertAABoxCollider
