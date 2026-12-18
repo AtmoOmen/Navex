@@ -47,23 +47,23 @@ internal sealed class PluginIPC
         RegisterFunc
         (
             "Query.Mesh.NearestPoint",
-            (Vector3 p, Vector3 halfExtents, bool _) => TraceCall
+            (Vector3 p, Vector3 halfExtents) => TraceCall
                 ("Query.Mesh.NearestPoint", $"{p:f1}", () => navigationService.FindNearestGroundPoint(p, halfExtents))
         );
         RegisterFunc
         (
             "Query.Mesh.Contains",
-            (Vector3 p, Vector3 halfExtents, bool _) => TraceCall("Query.Mesh.Contains", $"{p:f1}", () => navigationService.IsPointOnGroundMesh(p, halfExtents.Y))
+            (Vector3 p, float halfExtentY) => TraceCall("Query.Mesh.Contains", $"{p:f1}", () => navigationService.IsPointOnGroundMesh(p, halfExtentY))
         );
         RegisterFunc
         (
             "Query.Mesh.FloorPoint",
-            (Vector3 p, float halfExtentXZ, bool _) => TraceCall("Query.Mesh.FloorPoint", $"{p:f1}", () => navigationService.FindPointOnFloor(p, halfExtentXZ))
+            (Vector3 p, float halfExtentXZ) => TraceCall("Query.Mesh.FloorPoint", $"{p:f1}", () => navigationService.FindPointOnFloor(p, halfExtentXZ))
         );
         RegisterFunc
         (
             "Query.Volume.NearestPoint",
-            (Vector3 p, Vector3 halfExtents, bool _) => TraceCall
+            (Vector3 p, Vector3 halfExtents) => TraceCall
                 ("Query.Volume.NearestPoint", $"{p:f1}", () => navigationService.FindNearestFlightPoint(p, halfExtents))
         );
         RegisterFunc
