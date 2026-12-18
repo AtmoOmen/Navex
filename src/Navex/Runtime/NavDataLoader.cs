@@ -1,5 +1,4 @@
 using Dalamud.Plugin.Services;
-using Navex.Core.Build;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Data;
@@ -136,20 +135,75 @@ public sealed class NavDataLoader
                                         cancel
                                     );
 
-            var         customization  = customizationSource.ResolveForScene(scene);
-            var         groundOptions  = CreateGroundOptions(scene, customization);
-            var         groundSig      = groundOptions.ComputeBuildSignature();
-            var         links          = BuildLogicalLinks(customization);
-            var         groundFile     = cacheStore.GetGroundCacheFile(cacheKey);
-            BuildScene? extractedScene = null;
+            var customization   = customizationSource.ResolveForScene(scene);
+            var groundOptions   = CreateGroundOptions(scene, customization);
+            var groundSig       = groundOptions.ComputeBuildSignature();
+            var links           = BuildLogicalLinks(customization);
+            var groundFile      = cacheStore.GetGroundCacheFile(cacheKey);
+            var flightSupported = customization.IsFlyingSupported(scene);
 
             var groundResult = allowCache ?
                                    cacheStore.TryReadGround(groundFile, groundOptions.CustomizationVersion, groundSig, cancel) :
                                    null;
 
+            var flightOptions = flightSupported ?
+                                    new FlightBuildOptions
+                                    {
+                                        CustomizationVersion = customization.Version
+                                    } :
+                                    null;
+            var flightSig = flightSupported ?
+                                FlightBuildOptions.ComputeBuildSignature() :
+                                null;
+            var flightFile = flightSupported ?
+                                 cacheStore.GetFlightCacheFile(cacheKey) :
+                                 null;
+            var flightResult = flightSupported &&
+                               allowCache ?
+                                   cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) :
+                                   null;
+
+            if (flightSupported      &&
+                groundResult == null &&
+                flightResult == null)
+            {
+                var extractedScene = ExtractBuildScene(scene, customization, cancel);
+                var builtFlightFile = await workerClient.BuildAllAsync
+                                      (
+                                          cacheKey,
+                                          extractedScene,
+                                          groundOptions,
+                                          flightOptions!,
+                                          p => Volatile.Write(ref groundProgress, (float)p),
+                                          builtGroundFile =>
+                                          {
+                                              cancel.ThrowIfCancellationRequested();
+                                              cacheStore.MoveToCache(builtGroundFile, groundFile);
+                                              var builtGround = cacheStore.TryReadGround(groundFile, groundOptions.CustomizationVersion, groundSig, cancel) ??
+                                                                throw new InvalidOperationException("地面缓存写入后读取失败");
+                                              Volatile.Write(ref isFlightSupported, true);
+                                              dataStore.PublishGround(cacheKey, builtGround.Data, links);
+                                              Volatile.Write(ref groundProgress, -1f);
+                                              Volatile.Write(ref flightProgress, 0f);
+                                              log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
+                                          },
+                                          p => Volatile.Write(ref flightProgress, (float)p),
+                                          cancel
+                                      );
+
+                cacheStore.MoveToCache(builtFlightFile, flightFile!);
+                flightResult = cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) ??
+                               throw new InvalidOperationException("飞行缓存写入后读取失败");
+
+                cancel.ThrowIfCancellationRequested();
+                dataStore.TryAttachFlight(cacheKey, flightResult.Data);
+                log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey}");
+                return;
+            }
+
             if (groundResult == null)
             {
-                extractedScene = ExtractBuildScene(scene, customization, cancel);
+                var extractedScene = ExtractBuildScene(scene, customization, cancel);
                 var builtFile = await workerClient.BuildGroundAsync
                                 (
                                     cacheKey,
@@ -162,8 +216,6 @@ public sealed class NavDataLoader
                 groundResult = cacheStore.TryReadGround(groundFile, groundOptions.CustomizationVersion, groundSig, cancel) ??
                                throw new InvalidOperationException("地面缓存写入后读取失败");
             }
-
-            var flightSupported = customization.IsFlyingSupported(scene);
 
             cancel.ThrowIfCancellationRequested();
             Volatile.Write(ref isFlightSupported, flightSupported);
@@ -178,30 +230,20 @@ public sealed class NavDataLoader
             }
 
             Volatile.Write(ref flightProgress, 0f);
-            var flightOptions = new FlightBuildOptions
-            {
-                CustomizationVersion = customization.Version
-            };
-            var flightSig  = FlightBuildOptions.ComputeBuildSignature();
-            var flightFile = cacheStore.GetFlightCacheFile(cacheKey);
-
-            var flightResult = allowCache ?
-                                   cacheStore.TryReadFlight(flightFile, flightOptions.CustomizationVersion, flightSig, cancel) :
-                                   null;
 
             if (flightResult == null)
             {
-                extractedScene ??= ExtractBuildScene(scene, customization, cancel);
+                var extractedScene = ExtractBuildScene(scene, customization, cancel);
                 var builtFile = await workerClient.BuildFlightAsync
                                 (
                                     cacheKey,
                                     extractedScene,
-                                    flightOptions,
+                                    flightOptions!,
                                     p => Volatile.Write(ref flightProgress, (float)p),
                                     cancel
                                 );
-                cacheStore.MoveToCache(builtFile, flightFile);
-                flightResult = cacheStore.TryReadFlight(flightFile, flightOptions.CustomizationVersion, flightSig, cancel) ??
+                cacheStore.MoveToCache(builtFile, flightFile!);
+                flightResult = cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) ??
                                throw new InvalidOperationException("飞行缓存写入后读取失败");
             }
 

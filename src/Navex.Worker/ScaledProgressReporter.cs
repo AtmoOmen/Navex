@@ -1,12 +1,14 @@
 using Navex.Core.Build.Abstractions;
+using Navex.Core.Build.Worker;
 
 namespace Navex.Worker;
 
 internal sealed class ScaledProgressReporter
 (
-    Action<double> onReport,
-    double         startProgress,
-    double         spanProgress
+    Action<BuildTargetKind, double> onReport,
+    BuildTargetKind                 stage,
+    double                          startProgress,
+    double                          spanProgress
 ) : IBuildProgressReporter
 {
     public void Report
@@ -15,6 +17,6 @@ internal sealed class ScaledProgressReporter
     )
     {
         var clamped = Math.Clamp(progress, 0d, 1d);
-        onReport(startProgress + (clamped * spanProgress));
+        onReport(stage, startProgress + (clamped * spanProgress));
     }
 }

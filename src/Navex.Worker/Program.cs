@@ -51,24 +51,22 @@ try
     using (var sceneReader = new BinaryReader(sceneStream, Encoding.UTF8, true))
         scene = BuildScene.Read(sceneReader);
 
-    channel.SetProgress(0d);
+    var buildGround = target is BuildTargetKind.Ground or BuildTargetKind.All;
+    var buildFlight = target is BuildTargetKind.Flight or BuildTargetKind.All;
+
     channel.StartProgressLoop();
 
     string? builtGroundPath = null;
     string? builtFlightPath = null;
-
-    var buildGround = target is BuildTargetKind.Ground or BuildTargetKind.All;
-    var buildFlight = target is BuildTargetKind.Flight or BuildTargetKind.All;
 
     if (buildGround)
     {
         var outputPath = manifest.GroundOutputPath ??
                          throw new InvalidOperationException("缺少地面缓存输出路径");
         var options = manifest.GroundOptions ?? new GroundBuildOptions();
-        var span = buildFlight ?
-                       0.55d :
-                       0.99d;
-        var reporter = new ScaledProgressReporter(channel.SetProgress, 0d, span);
+
+        channel.SetProgress(BuildTargetKind.Ground, 0d);
+        var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Ground, 0d, 0.99d);
 
         var groundBuilder = new GroundNavBuilder();
         var groundData    = groundBuilder.Build(manifest.CacheKey, scene, options, reporter);
@@ -90,6 +88,9 @@ try
         }
 
         builtGroundPath = outputPath;
+
+        if (buildFlight)
+            await channel.CompleteStageAsync(BuildTargetKind.Ground, outputPath, BuildTargetKind.Flight);
     }
 
     if (buildFlight)
@@ -97,13 +98,9 @@ try
         var outputPath = manifest.FlightOutputPath ??
                          throw new InvalidOperationException("缺少飞行缓存输出路径");
         var options = manifest.FlightOptions ?? new FlightBuildOptions();
-        var start = buildGround ?
-                        0.55d :
-                        0d;
-        var span = buildGround ?
-                       0.44d :
-                       0.99d;
-        var reporter = new ScaledProgressReporter(channel.SetProgress, start, span);
+
+        channel.SetProgress(BuildTargetKind.Flight, 0d);
+        var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Flight, 0d, 0.99d);
 
         var flightBuilder = new FlightNavBuilder();
         var flightData    = flightBuilder.Build(manifest.CacheKey, scene, options, reporter);
@@ -128,6 +125,7 @@ try
         (
             "final",
             null,
+            null,
             new(true, builtGroundPath, builtFlightPath, null, timer.Elapsed.TotalMilliseconds)
         )
     );
@@ -141,6 +139,7 @@ catch (Exception ex)
         new
         (
             "final",
+            null,
             null,
             new(false, null, null, ex.ToString(), timer.Elapsed.TotalMilliseconds)
         )

@@ -13,9 +13,15 @@ internal sealed class WorkerPipeChannel
 {
     private readonly SemaphoreSlim writeGate = new(1, 1);
 
+    private readonly Lock stateLock = new();
+
     private int progressDone;
 
-    private int progressPermille;
+    private BuildTargetKind progressStage;
+
+    private int progressPermille = -1;
+
+    private BuildTargetKind progressSentStage;
 
     private int progressSentValue = -1;
 
@@ -26,9 +32,59 @@ internal sealed class WorkerPipeChannel
 
     public void SetProgress
     (
-        double progress
-    ) =>
-        Interlocked.Exchange(ref progressPermille, (int)Math.Clamp(Math.Round(progress * 1000d), 0, 999));
+        BuildTargetKind stage,
+        double          progress
+    )
+    {
+        var permille = (int)Math.Clamp(Math.Round(progress * 1000d), 0, 999);
+
+        lock (stateLock)
+        {
+            progressStage    = stage;
+            progressPermille = permille;
+        }
+    }
+
+    public async Task CompleteStageAsync
+    (
+        BuildTargetKind  completedStage,
+        string           outputPath,
+        BuildTargetKind? nextStage
+    )
+    {
+        await writeGate.WaitAsync();
+
+        try
+        {
+            lock (stateLock)
+            {
+                if (nextStage is { } next)
+                {
+                    progressStage     = next;
+                    progressPermille  = 0;
+                    progressSentStage = next;
+                    progressSentValue = -1;
+                }
+                else
+                    progressPermille = -1;
+            }
+
+            await WriteMessageCoreAsync
+            (
+                new
+                (
+                    "stage_completed",
+                    null,
+                    new(completedStage, outputPath),
+                    null
+                )
+            );
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
 
     public async Task StopProgressLoopAsync()
     {
@@ -53,12 +109,7 @@ internal sealed class WorkerPipeChannel
 
         try
         {
-            var payload = JsonSerializer.SerializeToUtf8Bytes(message, jsonOptions);
-            var length  = new byte[sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(length, payload.Length);
-            await pipe.WriteAsync(length);
-            await pipe.WriteAsync(payload);
-            await pipe.FlushAsync();
+            await WriteMessageCoreAsync(message);
         }
         finally
         {
@@ -71,6 +122,19 @@ internal sealed class WorkerPipeChannel
         await StopProgressLoopAsync();
         writeGate.Dispose();
         await pipe.DisposeAsync();
+    }
+
+    private async Task WriteMessageCoreAsync
+    (
+        WorkerBuildMessage message
+    )
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(message, jsonOptions);
+        var length  = new byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(length, payload.Length);
+        await pipe.WriteAsync(length);
+        await pipe.WriteAsync(payload);
+        await pipe.FlushAsync();
     }
 
     private async Task RunProgressLoopAsync()
@@ -86,11 +150,32 @@ internal sealed class WorkerPipeChannel
 
     private async Task ReportProgressIfNeededAsync()
     {
-        var current = Volatile.Read(ref progressPermille);
-        if (current == progressSentValue)
-            return;
+        await writeGate.WaitAsync();
 
-        progressSentValue = current;
-        await WriteMessageAsync(new("progress", new(current / 1000d), null));
+        try
+        {
+            BuildTargetKind stage;
+            int             current;
+
+            lock (stateLock)
+            {
+                stage   = progressStage;
+                current = progressPermille;
+
+                if (current < 0 ||
+                    (stage   == progressSentStage &&
+                     current == progressSentValue))
+                    return;
+
+                progressSentStage = stage;
+                progressSentValue = current;
+            }
+
+            await WriteMessageCoreAsync(new("progress", new(stage, current / 1000d), null, null));
+        }
+        finally
+        {
+            writeGate.Release();
+        }
     }
 }

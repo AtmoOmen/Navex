@@ -2,5 +2,6 @@ namespace Navex.Core.Build.Worker;
 
 public sealed record WorkerBuildProgress
 (
-    double Progress
+    BuildTargetKind Stage,
+    double          Progress
 );

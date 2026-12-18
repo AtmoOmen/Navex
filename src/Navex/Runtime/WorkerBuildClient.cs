@@ -60,11 +60,15 @@ public sealed class WorkerBuildClient
                            null,
                            options,
                            null,
-                           onProgress,
+                           onProgress == null ?
+                               null :
+                               (_, progress) => onProgress(progress),
+                           null,
                            cancel
                        );
 
-        return string.IsNullOrWhiteSpace(response.GroundOutputPath) || !File.Exists(response.GroundOutputPath) ?
+        return string.IsNullOrWhiteSpace(response.GroundOutputPath) ||
+               !File.Exists(response.GroundOutputPath) ?
                    throw new InvalidOperationException("外置构建未生成地面缓存文件") :
                    new(response.GroundOutputPath);
     }
@@ -88,26 +92,77 @@ public sealed class WorkerBuildClient
                            outputPath,
                            null,
                            options,
-                           onProgress,
+                           onProgress == null ?
+                               null :
+                               (_, progress) => onProgress(progress),
+                           null,
                            cancel
                        );
 
-        return string.IsNullOrWhiteSpace(response.FlightOutputPath) || !File.Exists(response.FlightOutputPath) ?
+        return string.IsNullOrWhiteSpace(response.FlightOutputPath) ||
+               !File.Exists(response.FlightOutputPath) ?
+                   throw new InvalidOperationException("外置构建未生成飞行缓存文件") :
+                   new(response.FlightOutputPath);
+    }
+
+    public async Task<FileInfo> BuildAllAsync
+    (
+        string             cacheKey,
+        BuildScene         scene,
+        GroundBuildOptions groundOptions,
+        FlightBuildOptions flightOptions,
+        Action<double>?    onGroundProgress,
+        Action<FileInfo>?  onGroundReady,
+        Action<double>?    onFlightProgress,
+        CancellationToken  cancel
+    )
+    {
+        var groundOutputPath = CreateTempPath(cacheKey, "ground.nvx");
+        var flightOutputPath = CreateTempPath(cacheKey, "flight.nvx");
+        var response = await RunWorkerAsync
+                       (
+                           cacheKey,
+                           scene,
+                           BuildTargetKind.All,
+                           groundOutputPath,
+                           flightOutputPath,
+                           groundOptions,
+                           flightOptions,
+                           (stage, progress) =>
+                           {
+                               switch (stage)
+                               {
+                                   case BuildTargetKind.Ground:
+                                       onGroundProgress?.Invoke(progress);
+                                       break;
+
+                                   case BuildTargetKind.Flight:
+                                       onFlightProgress?.Invoke(progress);
+                                       break;
+                               }
+                           },
+                           onGroundReady,
+                           cancel
+                       );
+
+        return string.IsNullOrWhiteSpace(response.FlightOutputPath) ||
+               !File.Exists(response.FlightOutputPath) ?
                    throw new InvalidOperationException("外置构建未生成飞行缓存文件") :
                    new(response.FlightOutputPath);
     }
 
     private async Task<WorkerBuildResponse> RunWorkerAsync
     (
-        string              cacheKey,
-        BuildScene          scene,
-        BuildTargetKind     target,
-        string?             groundOutputPath,
-        string?             flightOutputPath,
-        GroundBuildOptions? groundOptions,
-        FlightBuildOptions? flightOptions,
-        Action<double>?     onProgress,
-        CancellationToken   cancel
+        string                           cacheKey,
+        BuildScene                       scene,
+        BuildTargetKind                  target,
+        string?                          groundOutputPath,
+        string?                          flightOutputPath,
+        GroundBuildOptions?              groundOptions,
+        FlightBuildOptions?              flightOptions,
+        Action<BuildTargetKind, double>? onProgress,
+        Action<FileInfo>?                onGroundReady,
+        CancellationToken                cancel
     )
     {
         paths.WorkerStateDirectory.Create();
@@ -166,7 +221,22 @@ public sealed class WorkerBuildClient
                 {
                     case "progress":
                         if (message.Progress != null)
-                            onProgress?.Invoke(message.Progress.Progress);
+                            onProgress?.Invoke(message.Progress.Stage, message.Progress.Progress);
+
+                        break;
+
+                    case "stage_completed":
+                        if (message.StageResult == null)
+                            throw new InvalidOperationException("外置构建阶段结果为空");
+
+                        if (message.StageResult.Target == BuildTargetKind.Ground)
+                        {
+                            if (string.IsNullOrWhiteSpace(message.StageResult.OutputPath) ||
+                                !File.Exists(message.StageResult.OutputPath))
+                                throw new InvalidOperationException("外置构建未生成地面缓存文件");
+
+                            onGroundReady?.Invoke(new(message.StageResult.OutputPath));
+                        }
 
                         break;
 
@@ -240,7 +310,7 @@ public sealed class WorkerBuildClient
         startInfo.Environment["DOTNET_gcServer"]        = "1";
 
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("无法启动 Navex.Worker.exe");
-        process.PriorityClass = ProcessPriorityClass.BelowNormal;
+        process.PriorityClass = ProcessPriorityClass.Normal;
         return process;
     }
 
