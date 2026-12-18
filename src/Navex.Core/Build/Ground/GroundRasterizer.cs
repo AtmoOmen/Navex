@@ -143,6 +143,9 @@ internal static class GroundRasterizer
         if (flags.HasFlag(PrimitiveFlags.ForceWalkable))
             return (int)NavmeshArea.Ground;
 
+        if (flags.HasFlag(PrimitiveFlags.Unlandable))
+            return RcRecast.RC_NULL_AREA;
+
         if (crossY          <= 0f ||
             crossY * crossY < walkableNormalThresholdSq * lenSq)
             return RcRecast.RC_NULL_AREA;

@@ -4,6 +4,7 @@ using Navex.Core.Data.Ground;
 using Navex.Core.Extensions;
 using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
+using Navex.Core.Query.Flight;
 
 namespace Navex.Core.Query.Hybrid;
 
@@ -29,7 +30,7 @@ public sealed class HybridPlanner
 
     private const float DIVE_TRANSITION_SEARCH_RADIUS = 160f;
 
-    private static readonly Vector3 OpenProbeHalfExtents = new(4f, 6f, 4f);
+    private static readonly Vector3 OpenProbeHalfExtents = new(2.5f, 1.5f, 2.5f);
 
     public NavigationPath Plan
     (
@@ -475,7 +476,14 @@ public sealed class HybridPlanner
             return bestPoint;
 
         var fallbackProbe = groundPoint + new Vector3(0f, MathF.Min(1.5f, desiredClearanceY), 0f);
-        return flightQuery.FindNearestOpenPoint(flight, fallbackProbe, OpenProbeHalfExtents);
+        var fallbackPoint = flightQuery.FindNearestOpenPoint(flight, fallbackProbe, OpenProbeHalfExtents);
+
+        if (fallbackPoint is not { } validFallback ||
+            validFallback.Y < groundPoint.Y        ||
+            !FlightSpatialQuery.CanExitSolidToPoint(volume, groundPoint, validFallback))
+            return null;
+
+        return validFallback;
     }
 
     private static GroundQueryRequest ToGroundRequest

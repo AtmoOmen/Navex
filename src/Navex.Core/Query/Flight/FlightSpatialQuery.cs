@@ -8,6 +8,8 @@ namespace Navex.Core.Query.Flight;
 
 public sealed class FlightSpatialQuery : IFlightSpatialQuery
 {
+    private const float DOWNWARD_SNAP_PENALTY = 1.5f;
+
     public Vector3? FindNearestOpenPoint
     (
         FlightNavData data,
@@ -202,18 +204,23 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         if (IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
             return volume.VoxelToWorldCenter(cx, cy, cz);
 
-        var maxRx = Math.Max(0,     (int)MathF.Ceiling(halfExtents.X * volume.InvLeafCellSize));
-        var maxRy = Math.Max(0,     (int)MathF.Ceiling(halfExtents.Y * volume.InvLeafCellHeight));
-        var maxRz = Math.Max(0,     (int)MathF.Ceiling(halfExtents.Z * volume.InvLeafCellSize));
-        var maxR  = Math.Max(maxRx, Math.Max(maxRy, maxRz));
+        var maxRx       = Math.Max(0,     (int)MathF.Ceiling(halfExtents.X * volume.InvLeafCellSize));
+        var maxRy       = Math.Max(0,     (int)MathF.Ceiling(halfExtents.Y * volume.InvLeafCellHeight));
+        var maxRz       = Math.Max(0,     (int)MathF.Ceiling(halfExtents.Z * volume.InvLeafCellSize));
+        var maxR        = Math.Max(maxRx, Math.Max(maxRy, maxRz));
+        var minCellSize = MathF.Min(volume.LeafCellSize, volume.LeafCellHeight);
+
+        var found     = false;
+        var bestScore = float.MaxValue;
+        var bestPoint = Vector3.Zero;
 
         for (var r = 1; r <= maxR; ++r)
         {
             cancel.ThrowIfCancellationRequested();
 
-            var found      = false;
-            var bestDistSq = float.MaxValue;
-            var bestPoint  = Vector3.Zero;
+            if (found &&
+                (r - 1) * minCellSize >= bestScore)
+                break;
 
             var minX = Math.Max(0, cx               - Math.Min(r,         maxRx));
             var maxX = Math.Min(volume.TotalVoxelsX - 1, cx + Math.Min(r, maxRx));
@@ -239,13 +246,13 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                                 continue;
 
                             var candidate = volume.VoxelToWorldCenter(x, y, z);
-                            var distSq    = Vector3.DistanceSquared(point, candidate);
+                            var score     = ComputeSnapScore(point, candidate);
 
-                            if (distSq < bestDistSq)
+                            if (score < bestScore)
                             {
-                                bestDistSq = distSq;
-                                bestPoint  = candidate;
-                                found      = true;
+                                bestScore = score;
+                                bestPoint = candidate;
+                                found     = true;
                             }
                         }
                     }
@@ -257,13 +264,13 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                             IsMatchingOpenVoxel(volume, graph, leftX, y, z, requiredComponentId))
                         {
                             var candidate = volume.VoxelToWorldCenter(leftX, y, z);
-                            var distSq    = Vector3.DistanceSquared(point, candidate);
+                            var score     = ComputeSnapScore(point, candidate);
 
-                            if (distSq < bestDistSq)
+                            if (score < bestScore)
                             {
-                                bestDistSq = distSq;
-                                bestPoint  = candidate;
-                                found      = true;
+                                bestScore = score;
+                                bestPoint = candidate;
+                                found     = true;
                             }
                         }
 
@@ -273,24 +280,67 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                             IsMatchingOpenVoxel(volume, graph, rightX, y, z, requiredComponentId))
                         {
                             var candidate = volume.VoxelToWorldCenter(rightX, y, z);
-                            var distSq    = Vector3.DistanceSquared(point, candidate);
+                            var score     = ComputeSnapScore(point, candidate);
 
-                            if (distSq < bestDistSq)
+                            if (score < bestScore)
                             {
-                                bestDistSq = distSq;
-                                bestPoint  = candidate;
-                                found      = true;
+                                bestScore = score;
+                                bestPoint = candidate;
+                                found     = true;
                             }
                         }
                     }
                 }
             }
-
-            if (found)
-                return bestPoint;
         }
 
-        return null;
+        return found ?
+                   bestPoint :
+                   null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float ComputeSnapScore
+    (
+        Vector3 origin,
+        Vector3 candidate
+    )
+    {
+        var dist = Vector3.Distance(origin, candidate);
+        return candidate.Y < origin.Y ?
+                   dist + DOWNWARD_SNAP_PENALTY :
+                   dist;
+    }
+
+    internal static bool CanExitSolidToPoint
+    (
+        FlightVolume volume,
+        Vector3      from,
+        Vector3      to
+    )
+    {
+        if (!from.IsFinite() ||
+            !to.IsFinite()   ||
+            volume.IsSolidWorld(to))
+            return false;
+
+        var delta    = to - from;
+        var dist     = delta.Length();
+        var stepSize = MathF.Min(volume.LeafCellSize, volume.LeafCellHeight) * 0.5f;
+        var steps    = Math.Max(1, (int)MathF.Ceiling(dist / stepSize));
+        var seenOpen = !volume.IsSolidWorld(from);
+
+        for (var i = 1; i <= steps; ++i)
+        {
+            var sample = Vector3.Lerp(from, to, i / (float)steps);
+
+            if (!volume.IsSolidWorld(sample))
+                seenOpen = true;
+            else if (seenOpen)
+                return false;
+        }
+
+        return seenOpen;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

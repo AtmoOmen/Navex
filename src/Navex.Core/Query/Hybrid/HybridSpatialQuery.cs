@@ -129,8 +129,10 @@ public sealed class HybridSpatialQuery
             if (candidate.Tier >= 2)
                 return candidate.Position;
 
-            if (fallbackTinyCandidate == null ||
-                candidate.Score       < fallbackTinyCandidate.Value.Score)
+            if (fallbackTinyCandidate == null                            ||
+                candidate.Tier        > fallbackTinyCandidate.Value.Tier ||
+                (candidate.Tier  == fallbackTinyCandidate.Value.Tier &&
+                 candidate.Score < fallbackTinyCandidate.Value.Score))
                 fallbackTinyCandidate = candidate;
         }
 
@@ -226,13 +228,15 @@ public sealed class HybridSpatialQuery
 
             if (isReachable)
                 tier = 3;
-            else if (componentArea >= MIN_MAJOR_COMPONENT_AREA ||
-                     (useFlightContext  &&
-                      isFlightConnected &&
-                      componentArea >= MIN_FLIGHT_LANDING_COMPONENT_AREA))
+            else if (useFlightContext    &&
+                     hasPlayerFlightNode &&
+                     isFlightConnected   &&
+                     componentArea >= MIN_FLIGHT_LANDING_COMPONENT_AREA)
                 tier = 2;
-            else
+            else if (componentArea >= MIN_MAJOR_COMPONENT_AREA)
                 tier = 1;
+            else
+                tier = 0;
 
             var score = ComputeCandidateScore
             (

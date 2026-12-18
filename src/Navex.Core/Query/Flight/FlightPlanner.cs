@@ -36,6 +36,8 @@ public sealed class FlightPlanner : IFlightPlanner
 
     private static readonly Vector3 SnapHalfExtents = new(8f, 12f, 8f);
 
+    private static readonly Vector3 ReconcileSolidHalfExtents = new(2.5f, 4f, 2.5f);
+
     private static readonly Vector3 PortalSnapHalfExtents = new(8f, 16f, 8f);
 
     private static readonly int[] NeighborDX = [1, -1, 0, 0, 0, 0];
@@ -694,16 +696,22 @@ public sealed class FlightPlanner : IFlightPlanner
     {
         var endComponent   = graph.Nodes[endNode].ComponentId;
         var startComponent = graph.Nodes[startNode].ComponentId;
-        var altStart       = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedStart, SnapHalfExtents, endComponent,   cancel);
-        var altEnd         = FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedEnd,   SnapHalfExtents, startComponent, cancel);
+        var altStart = volume.IsSolidWorld(requestedStart) ?
+                           FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedStart, ReconcileSolidHalfExtents, endComponent, cancel) :
+                           null;
+        var altEnd = volume.IsSolidWorld(requestedEnd) ?
+                         FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedEnd, ReconcileSolidHalfExtents, startComponent, cancel) :
+                         null;
 
         var altStartNode = FlightGraph.NO_NODE;
         var altEndNode   = FlightGraph.NO_NODE;
-        var hasAltStart = altStart is { } s                              &&
-                          graph.TryFindNode(volume, s, out altStartNode) &&
+        var hasAltStart = altStart is { } s                                                 &&
+                          FlightSpatialQuery.CanExitSolidToPoint(volume, requestedStart, s) &&
+                          graph.TryFindNode(volume, s, out altStartNode)                    &&
                           graph.AreConnected(altStartNode, endNode);
-        var hasAltEnd = altEnd is { } e                              &&
-                        graph.TryFindNode(volume, e, out altEndNode) &&
+        var hasAltEnd = altEnd is { } e                                                 &&
+                        FlightSpatialQuery.CanExitSolidToPoint(volume, requestedEnd, e) &&
+                        graph.TryFindNode(volume, e, out altEndNode)                    &&
                         graph.AreConnected(startNode, altEndNode);
 
         if (hasAltStart &&
