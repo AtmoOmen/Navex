@@ -21,7 +21,6 @@ jobs:
     runs-on: windows-latest
     env:
       DALAMUD_HOME: ${{ github.workspace }}\dalamud
-      NUGET_PACKAGES: ${{ runner.temp }}\nuget-packages
 
     steps:
       - name: Checkout with submodules
@@ -64,7 +63,7 @@ jobs:
       - name: Cache NuGet packages
         uses: actions/cache@v4
         with:
-          path: ${{ env.NUGET_PACKAGES }}
+          path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj', 'src/**/packages.lock.json') }}
           restore-keys: |
             nuget-${{ runner.os }}-
