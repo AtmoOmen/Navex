@@ -1,7 +1,7 @@
 <div align="center">
 
   <h1>Navex</h1>
-  <h5>自动寻路与避障导航引擎</h5>
+  <h5>强大、高性能、低占用且设计现代化的自动导航寻路插件</h5>
   <img src="Resources/icon.png" alt="Navex Logo" width="180" />
 
 <p>
@@ -14,7 +14,7 @@
 
 ## 下载使用
 
-1. 打开 **Dalamud 设置 - 插件 - 第三方插件** 页面，填入以下仓库链接并保存：
+1. 打开 **Dalamud 设置 - 插件 - 插件仓库** 页面，填入以下仓库链接并保存：
    ```text
    https://plugins.atmoomen.top/pluginmaster.json
    ```
