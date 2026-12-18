@@ -1,0 +1,109 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '*'
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: windows-latest
+    env:
+      DALAMUD_HOME: ${{ github.workspace }}\dalamud
+      NUGET_PACKAGES: ${{ runner.temp }}\nuget-packages
+
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve Dalamud version
+        id: dalamud
+        shell: pwsh
+        run: |
+          $version = (Invoke-RestMethod "https://dalamud-dis.atmoomen.top/RELEASE").ToString().Trim()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+          Write-Host "Resolved Dalamud version: $version"
+
+      - name: Cache Dalamud runtime
+        id: dalamud-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.DALAMUD_HOME }}
+          key: dalamud-${{ runner.os }}-${{ steps.dalamud.outputs.version }}
+
+      - name: Download and extract Dalamud runtime
+        if: steps.dalamud-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.dalamud.outputs.version }}"
+          $url = "https://dalamud-dis.atmoomen.top/$version/latest.7z"
+          Write-Host "Downloading $url"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\dalamud.7z"
+          New-Item -ItemType Directory -Path "$env:DALAMUD_HOME" -Force | Out-Null
+          & 7z x "$env:RUNNER_TEMP\dalamud.7z" -o"$env:DALAMUD_HOME" -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj', 'src/**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore dependencies
+        run: dotnet restore src/Navex.slnx
+
+      - name: Build (Release)
+        run: dotnet build src/Navex.slnx -c Release --no-restore
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: navex-release
+          path: src/Navex/bin/x64/Release/Navex/latest.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: navex-release
+          path: dist
+
+      - name: Create Release
+        run: >
+          gh release create "${{ github.ref_name }}"
+          dist/latest.zip
+          --repo "${{ github.repository }}"
+          --title "${{ github.ref_name }}"
+          --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
