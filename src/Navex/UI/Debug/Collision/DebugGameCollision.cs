@@ -307,10 +307,20 @@ public unsafe partial class DebugGameCollision
         var dir = Vector3.Normalize(cameraPosAtPlane - dd.Origin);
         _tree.LeafNode($"Mouse pos: screen={screenPos}, clip={clipPos}, dir={dir}");
         float maxDist = 100000;
-        var   filter  = new RaycastMaterialFilter { Mask = _materialMask.Raw, Value = _materialId.Raw };
-        var   res     = new RaycastHit();
-        var   sphere  = new Vector4(dd.Origin, 1);
-        var   arg     = new RaycastParams { Origin = &sphere, Direction = &dir, MaxDistance = &maxDist, MaterialFilter = &filter };
+        var filter = new RaycastMaterialFilter
+        {
+            Mask  = _materialMask.Raw,
+            Value = _materialId.Raw
+        };
+        var res    = new RaycastHit();
+        var sphere = new Vector4(dd.Origin, 1);
+        var arg = new RaycastParams
+        {
+            Origin         = &sphere,
+            Direction      = &dir,
+            MaxDistance    = &maxDist,
+            MaterialFilter = &filter
+        };
 
         if (s->Raycast(&res, _shownLayers.Raw, &arg))
         {

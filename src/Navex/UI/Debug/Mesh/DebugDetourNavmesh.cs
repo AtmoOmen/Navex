@@ -464,7 +464,10 @@ public class DebugDetourNavmesh
             var instance = query != null && query.IsInClosedList(polyRef) ? InstanceID.ClosedList :
                            !colorByArea                                   ? InstanceID.Tile :
                                                                             InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
-            var mesh = visu.Meshes[poly.index] with { FirstInstance = (int)instance };
+            var mesh = visu.Meshes[poly.index] with
+            {
+                FirstInstance = (int)instance
+            };
             visu.DrawManual(dd.RenderContext, mesh);
 
             // edges
@@ -585,7 +588,10 @@ public class DebugDetourNavmesh
         var instance = query != null && query.IsInClosedList(polyRef) ? InstanceID.ClosedList :
                        !colorByArea                                   ? InstanceID.Tile :
                                                                         InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
-        var mesh = visu.Meshes[poly.index] with { FirstInstance = (int)instance };
+        var mesh = visu.Meshes[poly.index] with
+        {
+            FirstInstance = (int)instance
+        };
         visu.DrawManual(dd.RenderContext, mesh);
 
         // edges

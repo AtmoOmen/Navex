@@ -69,8 +69,14 @@ internal static class NavexTheme
         var pos  = ImGui.GetCursorScreenPos();
         var draw = ImGui.GetWindowDrawList();
         var max  = new Vector2(pos.X + width, pos.Y + height);
-        var bg   = color with { W = 0.16f };
-        var bd   = color with { W = 0.45f };
+        var bg = color with
+        {
+            W = 0.16f
+        };
+        var bd = color with
+        {
+            W = 0.45f
+        };
 
         draw.AddRectFilled(pos, max, ImGui.GetColorU32(bg), height * 0.5f);
         draw.AddRect(pos, max, ImGui.GetColorU32(bd), height       * 0.5f, ImDrawFlags.None, 1f);
@@ -106,7 +112,10 @@ internal static class NavexTheme
             draw.AddRectFilled(pos, max, ImGui.GetColorU32(AccentSoft), 6f * scale);
             draw.AddRectFilled
             (
-                pos with { Y = pos.Y + (6f * scale) },
+                pos with
+                {
+                    Y = pos.Y + (6f * scale)
+                },
                 new(pos.X + (3f * scale), max.Y - (6f * scale)),
                 ImGui.GetColorU32(AccentHover),
                 2f * scale
@@ -136,7 +145,15 @@ internal static class NavexTheme
         var textPos      = new Vector2(pos.X + (40f * scale), pos.Y + ((height - textSize.Y) * 0.5f));
         var textClipMaxX = max.X - (8f * scale);
 
-        draw.PushClipRect(pos, max with { X = textClipMaxX }, true);
+        draw.PushClipRect
+        (
+            pos,
+            max with
+            {
+                X = textClipMaxX
+            },
+            true
+        );
         draw.AddText(textPos, ImGui.GetColorU32(textColor), label);
         draw.PopClipRect();
 
@@ -200,7 +217,13 @@ internal static class NavexTheme
         draw.AddRect(startPos, rectMax, ImGui.GetColorU32(Border), 8f          * scale, ImDrawFlags.None, 1f);
         draw.ChannelsMerge();
 
-        ImGui.SetCursorScreenPos(startPos with { Y = rectMax.Y });
+        ImGui.SetCursorScreenPos
+        (
+            startPos with
+            {
+                Y = rectMax.Y
+            }
+        );
         ImGui.Dummy(new(0f, 1f * scale));
     }
 
@@ -225,7 +248,14 @@ internal static class NavexTheme
         using var normal = ImRaii.PushColor(ImGuiCol.Button,        DangerSoft);
         using var hover  = ImRaii.PushColor(ImGuiCol.ButtonHovered, DangerSoftHover);
         using var active = ImRaii.PushColor(ImGuiCol.ButtonActive,  Danger);
-        using var border = ImRaii.PushColor(ImGuiCol.Border,        Danger with { W = 0.55f });
+        using var border = ImRaii.PushColor
+        (
+            ImGuiCol.Border,
+            Danger with
+            {
+                W = 0.55f
+            }
+        );
         return ImGui.Button(label, size);
     }
 

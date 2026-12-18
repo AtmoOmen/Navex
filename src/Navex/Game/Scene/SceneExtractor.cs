@@ -237,7 +237,11 @@ public class SceneExtractor : BuildScene
         List<MeshPart> parts
     )
     {
-        var res = new AABB { Min = new(float.MaxValue), Max = new(float.MinValue) };
+        var res = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
 
         foreach (var part in parts)
         {
@@ -253,7 +257,11 @@ public class SceneExtractor : BuildScene
         List<Vector3> vertices
     )
     {
-        var res = new AABB { Min = new(float.MaxValue), Max = new(float.MinValue) };
+        var res = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
 
         foreach (var v in vertices)
         {
@@ -281,7 +289,11 @@ public class SceneExtractor : BuildScene
         ref Matrix4x3 world
     )
     {
-        var res = new AABB { Min = new(float.MaxValue), Max = new(float.MinValue) };
+        var res = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
 
         for (var i = 0; i < 8; ++i)
         {
@@ -313,7 +325,11 @@ public class SceneExtractor : BuildScene
             new Vector3(world.Row0.Y, world.Row1.Y, world.Row2.Y).Length(),
             new Vector3(world.Row0.Z, world.Row1.Z, world.Row2.Z).Length()
         );
-        return new AABB { Min = world.Row3 - extent, Max = world.Row3 + extent };
+        return new AABB
+        {
+            Min = world.Row3 - extent,
+            Max = world.Row3 + extent
+        };
     }
 
     private static AABB CalculateMeshBounds
@@ -329,7 +345,11 @@ public class SceneExtractor : BuildScene
         ref Matrix4x3 world
     )
     {
-        var res = new AABB { Min = new(float.MaxValue), Max = new(float.MinValue) };
+        var res = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
 
         for (var i = 0; i < 8; ++i)
         {
@@ -358,7 +378,11 @@ public class SceneExtractor : BuildScene
         ref Matrix4x3 world
     )
     {
-        var res = new AABB { Min = new(float.MaxValue), Max = new(float.MinValue) };
+        var res = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
 
         for (var i = 0; i < 4; ++i)
         {

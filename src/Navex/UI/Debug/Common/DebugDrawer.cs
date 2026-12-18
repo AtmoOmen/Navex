@@ -103,7 +103,16 @@ public unsafe class DebugDrawer : IDisposable
             ViewportSize.Y <= 0f)
             return;
 
-        EffectMesh?.UpdateConstants(RenderContext, new() { ViewProj = ViewProj, CameraPos = Origin, LightingWorldYThreshold = 55.Degrees().Cos() });
+        EffectMesh?.UpdateConstants
+        (
+            RenderContext,
+            new()
+            {
+                ViewProj                = ViewProj,
+                CameraPos               = Origin,
+                LightingWorldYThreshold = 55.Degrees().Cos()
+            }
+        );
 
         if (RenderTarget      == null ||
             RenderTarget.Size != ViewportSize)
@@ -228,7 +237,11 @@ public unsafe class DebugDrawer : IDisposable
         var numSegments = Math.Max(24, CalculateCircleSegments(radius, 360.Degrees(), 0.08f));
         var prevBottom  = origin + new Vector3(halfSize.X, -halfSize.Y, 0);
         var prevMid     = origin + new Vector3(halfSize.X, 0,           0);
-        var prevTop     = origin + halfSize with { Z = 0 };
+        var prevTop = origin +
+                      halfSize with
+                      {
+                          Z = 0
+                      };
 
         for (var i = 1; i <= numSegments; ++i)
         {

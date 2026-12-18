@@ -21,7 +21,8 @@ public sealed unsafe class GameLayoutService
         ExdZoneSharedGroup* instance
     );
 
-    private readonly GetEnabledRequirementIndexDelegate getEnabledRequirementIndex = Marshal.GetDelegateForFunctionPointer<GetEnabledRequirementIndexDelegate>(sigScanner.ScanText("E8 ?? ?? ?? ?? 0F B6 53 6C"));
+    private readonly GetEnabledRequirementIndexDelegate getEnabledRequirementIndex = Marshal.GetDelegateForFunctionPointer<GetEnabledRequirementIndexDelegate>
+        (sigScanner.ScanText("E8 ?? ?? ?? ?? 0F B6 53 6C"));
 
     public uint[] GetZoneSharedGroupsEnabled
     (

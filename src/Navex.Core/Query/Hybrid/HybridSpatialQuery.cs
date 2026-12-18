@@ -311,7 +311,10 @@ public sealed class HybridSpatialQuery
             !connectivity.TryGetComponent(refPolyRef, out var refComponentID, out _, out _))
             return null;
 
-        var reachable = new HashSet<int> { refComponentID };
+        var reachable = new HashSet<int>
+        {
+            refComponentID
+        };
 
         if (links.Count == 0)
             return reachable;
@@ -517,7 +520,10 @@ public sealed class HybridSpatialQuery
         float firstRadius
     )
     {
-        var radii = new List<float>(3) { firstRadius };
+        var radii = new List<float>(3)
+        {
+            firstRadius
+        };
 
         if (firstRadius < MEDIUM_SEARCH_RADIUS)
             radii.Add(MEDIUM_SEARCH_RADIUS);

@@ -22,7 +22,11 @@ public unsafe partial class DebugGameCollision
         Vector3 end
     )
     {
-        var bounds = new AABB { Min = Vector3.Min(start, end), Max = Vector3.Max(start, end) };
+        var bounds = new AABB
+        {
+            Min = Vector3.Min(start, end),
+            Max = Vector3.Max(start, end)
+        };
         return IsBoundsWithinRenderDistance(bounds.Min, bounds.Max, dd.WorldState.ReferencePosition, _renderHorizontalDistance, _renderVerticalDistance);
     }
 

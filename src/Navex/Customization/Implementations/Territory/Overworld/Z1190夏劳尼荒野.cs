@@ -26,7 +26,10 @@ public class Z1190夏劳尼荒野 : NavmeshCustomization
                         var prim = part.Primitives[i];
                         // big skyfishing surface on W side of map extends pretty far inland, mark it as unwalkable so we don't get bogus tiles underground
                         if (prim.Material == 0x8000)
-                            part.Primitives[i] = prim with { Flags = prim.Flags | PrimitiveFlags.ForceUnwalkable };
+                            part.Primitives[i] = prim with
+                            {
+                                Flags = prim.Flags | PrimitiveFlags.ForceUnwalkable
+                            };
                     }
                 }
             }

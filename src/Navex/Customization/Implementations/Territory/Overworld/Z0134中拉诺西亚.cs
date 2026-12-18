@@ -28,7 +28,10 @@ public class Z0134中拉诺西亚 : NavmeshCustomization
                         var v2   = part.Vertices[prim.V2];
                         var v3   = part.Vertices[prim.V3];
                         if (v1.Y < 2 && v2.Y < 2 && v3.Y < 2)
-                            part.Primitives[i] = prim with { Flags = prim.Flags | PrimitiveFlags.ForceUnwalkable };
+                            part.Primitives[i] = prim with
+                            {
+                                Flags = prim.Flags | PrimitiveFlags.ForceUnwalkable
+                            };
                     }
                 }
             }

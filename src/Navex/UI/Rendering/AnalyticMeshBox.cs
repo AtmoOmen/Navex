@@ -56,7 +56,19 @@ public class AnalyticMeshBox
     {
         var center = (max + min) * 0.5f;
         var extent = (max - min) * 0.5f;
-        return new(new() { M11 = extent.X, M22 = extent.Y, M33 = extent.Z, M41 = center.X, M42 = center.Y, M43 = center.Z }, color);
+        return new
+        (
+            new()
+            {
+                M11 = extent.X,
+                M22 = extent.Y,
+                M33 = extent.Z,
+                M41 = center.X,
+                M42 = center.Y,
+                M43 = center.Z
+            },
+            color
+        );
     }
 
     public void Add

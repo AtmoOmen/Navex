@@ -27,7 +27,11 @@ public static class SceneExtractorExtension
             transform.Row1 = new(0, scale.Y, 0);
             transform.Row2 = new(0, 0, scale.Z);
             transform.Row3 = worldTransform;
-            var aabb = new AABB { Min = transform.Row3 - scale, Max = transform.Row3 + scale };
+            var aabb = new AABB
+            {
+                Min = transform.Row3 - scale,
+                Max = transform.Row3 + scale
+            };
             scene.InsertCollider(meshKey, transform, aabb, forceSetFlags, forceClearFlags);
         }
 
@@ -66,8 +70,12 @@ public static class SceneExtractorExtension
             var extent = (Vector3.Abs(transform.Row0) * localExtent.X) +
                          (Vector3.Abs(transform.Row1) * localExtent.Y) +
                          (Vector3.Abs(transform.Row2) * localExtent.Z);
-            var bounds = new AABB { Min = center - extent, Max = center + extent };
-            var id     = 0xbaadf00d10000001ul + (uint)mesh.Instances.Count;
+            var bounds = new AABB
+            {
+                Min = center - extent,
+                Max = center + extent
+            };
+            var id = 0xbaadf00d10000001ul + (uint)mesh.Instances.Count;
             mesh.Instances.Insert(0, new(id, transform, bounds, material, forceSetFlags, forceClearFlags));
         }
 
@@ -226,7 +234,11 @@ public static class SceneExtractorExtension
             var extent = Vector3.Abs(transform.Row0) +
                          Vector3.Abs(transform.Row1) +
                          Vector3.Abs(transform.Row2);
-            var bounds = new AABB { Min = transform.Row3 - extent, Max = transform.Row3 + extent };
+            var bounds = new AABB
+            {
+                Min = transform.Row3 - extent,
+                Max = transform.Row3 + extent
+            };
             scene.InsertCollider("<cylinder>", transform, bounds, forceSetFlags, forceClearFlags);
         }
 
@@ -264,7 +276,11 @@ public static class SceneExtractorExtension
 
             var transform = SceneExtractor.ToCommon(matrix);
             var extent    = Vector3.Max(Vector3.Abs(transform.Row0) + Vector3.Abs(transform.Row1), new Vector3(0.005f));
-            var bounds    = new AABB { Min = center                 - extent, Max = center + extent };
+            var bounds = new AABB
+            {
+                Min = center - extent,
+                Max = center + extent
+            };
             scene.InsertCollider
             (
                 doubleSided ?
@@ -299,7 +315,11 @@ public static class SceneExtractorExtension
             var extent = Vector3.Abs(transform.Row0) +
                          Vector3.Abs(transform.Row1) +
                          Vector3.Abs(transform.Row2);
-            var bounds = new AABB { Min = center - extent, Max = center + extent };
+            var bounds = new AABB
+            {
+                Min = center - extent,
+                Max = center + extent
+            };
             scene.InsertCollider("<ramp>", transform, bounds, forceSetFlags, forceClearFlags);
         }
 
@@ -323,7 +343,11 @@ public static class SceneExtractorExtension
 
             var transform = SceneExtractor.ToCommon(matrix);
             var extent    = Vector3.Max(Vector3.Abs(transform.Row0) + Vector3.Abs(transform.Row2), new Vector3(0.005f));
-            var bounds    = new AABB { Min = center                 - extent, Max = center + extent };
+            var bounds = new AABB
+            {
+                Min = center - extent,
+                Max = center + extent
+            };
             scene.InsertCollider("<walkable floor>", transform, bounds, forceSetFlags, forceClearFlags);
         }
 
@@ -345,7 +369,11 @@ public static class SceneExtractorExtension
             var extent = Vector3.Abs(transform.Row0) +
                          Vector3.Abs(transform.Row1) +
                          Vector3.Abs(transform.Row2);
-            var bounds = new AABB { Min = center - extent, Max = center + extent };
+            var bounds = new AABB
+            {
+                Min = center - extent,
+                Max = center + extent
+            };
             scene.InsertCollider("<box>", transform, bounds, forceSetFlags, forceClearFlags);
         }
     }

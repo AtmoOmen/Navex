@@ -196,7 +196,13 @@ public sealed class HybridPlanner
         combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart, 0f));
 
         foreach (var step in underwaterPath.Steps)
-            combinedSteps.Add(step with { Action = NavigationActionKind.DiveMove });
+            combinedSteps.Add
+            (
+                step with
+                {
+                    Action = NavigationActionKind.DiveMove
+                }
+            );
 
         return new
         (
@@ -254,7 +260,10 @@ public sealed class HybridPlanner
 
         if (request.PreferFlight)
         {
-            var surfaceRequest = request with { Start = surfaceStart };
+            var surfaceRequest = request with
+            {
+                Start = surfaceStart
+            };
             surfacePath = ground != null ?
                               TryPlanFlightWithTransitions(ground, flight, surfaceRequest, false, true, cancel) :
                               flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
@@ -278,7 +287,13 @@ public sealed class HybridPlanner
         var combinedSteps = new List<NavigationStep>(underwaterPath.Steps.Count + surfacePath.Steps.Count + 1);
 
         foreach (var step in underwaterPath.Steps)
-            combinedSteps.Add(step with { Action = NavigationActionKind.DiveMove });
+            combinedSteps.Add
+            (
+                step with
+                {
+                    Action = NavigationActionKind.DiveMove
+                }
+            );
 
         combinedSteps.Add(new(NavigationActionKind.ExitDive, underwaterExit, surfaceStart, 0f));
         combinedSteps.AddRange(surfacePath.Steps);
@@ -335,7 +350,13 @@ public sealed class HybridPlanner
         var steps = new List<NavigationStep>(rawPath.Steps.Count);
 
         foreach (var step in rawPath.Steps)
-            steps.Add(step with { Action = NavigationActionKind.DiveMove });
+            steps.Add
+            (
+                step with
+                {
+                    Action = NavigationActionKind.DiveMove
+                }
+            );
 
         return new
         (

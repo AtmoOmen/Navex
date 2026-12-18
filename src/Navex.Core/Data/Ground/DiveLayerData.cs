@@ -98,8 +98,14 @@ public sealed class DiveLayerData
 
         if (TryGetTransitionAt(referencePosition.X, referencePosition.Z, out var directEntryY, out var directExitY))
         {
-            entryPoint = referencePosition with { Y = directEntryY };
-            exitPoint  = referencePosition with { Y = directExitY };
+            entryPoint = referencePosition with
+            {
+                Y = directEntryY
+            };
+            exitPoint = referencePosition with
+            {
+                Y = directExitY
+            };
             return true;
         }
 

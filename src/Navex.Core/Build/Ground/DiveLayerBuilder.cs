@@ -168,13 +168,11 @@ internal static class DiveLayerBuilder
         var hasAnyExit = false;
 
         for (var i = 0; i < totalCells; ++i)
-        {
             if (!float.IsNaN(exitHeights[i]))
             {
                 hasAnyExit = true;
                 break;
             }
-        }
 
         return hasAnyExit ?
                    new(originX, originZ, CELL_SIZE, countX, countZ, entryHeights, exitHeights) :

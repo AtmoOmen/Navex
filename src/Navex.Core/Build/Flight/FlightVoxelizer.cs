@@ -339,10 +339,13 @@ internal static class FlightVoxelizer
 
         bricks.Clear();
 
-        var origin          = new Vector3(regMinX,           regMinY,             regMinZ);
-        var cellSize        = new Vector3(spec.LeafCellSize, spec.LeafCellHeight, spec.LeafCellSize);
-        var brickSize       = cellSize * FlightVolume.BLOCK_DIM;
-        var brickSweepSize  = brickSize with { Y = brickSize.Y + (2f * spec.CapsuleHalfSegmentY) };
+        var origin    = new Vector3(regMinX,           regMinY,             regMinZ);
+        var cellSize  = new Vector3(spec.LeafCellSize, spec.LeafCellHeight, spec.LeafCellSize);
+        var brickSize = cellSize * FlightVolume.BLOCK_DIM;
+        var brickSweepSize = brickSize with
+        {
+            Y = brickSize.Y + (2f * spec.CapsuleHalfSegmentY)
+        };
         var firstCenter     = origin + (brickSize * 0.5f) + new Vector3(0f, spec.CapsuleMidCenterY, 0f);
         var capsuleRadius   = spec.CapsuleRadius;
         var capsuleRadiusSq = capsuleRadius * capsuleRadius;

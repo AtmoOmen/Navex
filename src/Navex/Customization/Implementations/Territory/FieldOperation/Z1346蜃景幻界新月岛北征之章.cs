@@ -244,7 +244,11 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
         var axisZ       = worldTransform.Row2;
         var center      = (axisX      * localCenter.X) + (axisY      * localCenter.Y) + (axisZ      * localCenter.Z) + worldTransform.Row3;
         var extent      = (Abs(axisX) * localExtent.X) + (Abs(axisY) * localExtent.Y) + (Abs(axisZ) * localExtent.Z);
-        return new() { Min = center                    - extent, Max = center         + extent };
+        return new()
+        {
+            Min = center - extent,
+            Max = center + extent
+        };
     }
 
     private static Vector3 Abs
@@ -370,7 +374,11 @@ internal class Z1346蜃景幻界新月岛北征之章 : NavmeshCustomization
         List<Vector3> vertices
     )
     {
-        var bounds = new AABB { Min = new(float.MaxValue), Max = new(float.MinValue) };
+        var bounds = new AABB
+        {
+            Min = new(float.MaxValue),
+            Max = new(float.MinValue)
+        };
 
         foreach (var vertex in vertices)
         {

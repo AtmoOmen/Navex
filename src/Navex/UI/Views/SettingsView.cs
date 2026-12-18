@@ -145,7 +145,13 @@ internal sealed class SettingsView
         draw.AddRect(startPos, rectMax, ImGui.GetColorU32(NavexTheme.Border), 8f          * scale, ImDrawFlags.None, 1f);
         draw.ChannelsMerge();
 
-        ImGui.SetCursorScreenPos(startPos with { Y = rectMax.Y });
+        ImGui.SetCursorScreenPos
+        (
+            startPos with
+            {
+                Y = rectMax.Y
+            }
+        );
         ImGui.Dummy(new(0f, 3f * scale));
     }
 

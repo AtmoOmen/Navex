@@ -15,9 +15,15 @@ public sealed class NavmeshBuildAndSerializationTests
     [Fact]
     public void GroundAndFlightRoundTripThroughIndependentCodecs()
     {
-        var scene         = CreateFlatGround();
-        var groundOptions = new GroundBuildOptions { CustomizationVersion = 1 };
-        var flightOptions = new FlightBuildOptions { CustomizationVersion = 1 };
+        var scene = CreateFlatGround();
+        var groundOptions = new GroundBuildOptions
+        {
+            CustomizationVersion = 1
+        };
+        var flightOptions = new FlightBuildOptions
+        {
+            CustomizationVersion = 1
+        };
 
         var groundBuilder = new GroundNavBuilder();
         var flightBuilder = new FlightNavBuilder();

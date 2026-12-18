@@ -180,10 +180,22 @@ internal static class FlightGraphBuilder
                 var seedBase = l2SplitSeeds.Count;
 
                 foreach (var seed in result.L2SplitSeeds)
-                    l2SplitSeeds.Add(seed with { NodeIndex = seed.NodeIndex + nodeBase });
+                    l2SplitSeeds.Add
+                    (
+                        seed with
+                        {
+                            NodeIndex = seed.NodeIndex + nodeBase
+                        }
+                    );
 
                 foreach (var range in result.L2SplitRanges)
-                    l2SplitRanges.Add(range with { Start = range.Start + seedBase });
+                    l2SplitRanges.Add
+                    (
+                        range with
+                        {
+                            Start = range.Start + seedBase
+                        }
+                    );
             }
 
             var l1Block = result.L1LocalLookup;
@@ -830,8 +842,10 @@ internal static class FlightGraphBuilder
         var totalEstimated = 0;
 
         foreach (var map in localMaps)
+        {
             if (map != null)
                 totalEstimated += map.Count;
+        }
 
         var portals = new Dictionary<NodePairKey, PortalCandidate>(totalEstimated);
 

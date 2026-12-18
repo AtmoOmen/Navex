@@ -40,7 +40,13 @@ public class AnalyticMeshQuad
         Vector3 wy,
         Vector4 color
     )
-        => new() { WorldColX = new(wx.X, wy.X, 0, center.X), WorldColY = new(wx.Y, wy.Y, 0, center.Y), WorldColZ = new(wx.Z, wy.Z, 0, center.Z), Color = color };
+        => new()
+        {
+            WorldColX = new(wx.X, wy.X, 0, center.X),
+            WorldColY = new(wx.Y, wy.Y, 0, center.Y),
+            WorldColZ = new(wx.Z, wy.Z, 0, center.Z),
+            Color     = color
+        };
 
     public void Add
     (

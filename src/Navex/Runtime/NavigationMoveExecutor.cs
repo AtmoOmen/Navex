@@ -855,10 +855,19 @@ public sealed class NavigationMoveExecutor
         if (isFinalStep)
             return false;
 
-        var flatStart = step.Start with { Y = 0f };
-        var flatEnd   = step.End with { Y = 0f };
-        var flatCurr  = currentPos with { Y = 0f };
-        var segDir    = flatEnd - flatStart;
+        var flatStart = step.Start with
+        {
+            Y = 0f
+        };
+        var flatEnd = step.End with
+        {
+            Y = 0f
+        };
+        var flatCurr = currentPos with
+        {
+            Y = 0f
+        };
+        var segDir = flatEnd - flatStart;
 
         return segDir.LengthSquared()                                                      > 0.01f &&
                Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f   &&
@@ -885,10 +894,19 @@ public sealed class NavigationMoveExecutor
         if (dy > 1.5f)
             return false;
 
-        var flatStart = step.Start with { Y = 0f };
-        var flatEnd   = step.End with { Y = 0f };
-        var flatCurr  = currentPos with { Y = 0f };
-        var segDir    = flatEnd - flatStart;
+        var flatStart = step.Start with
+        {
+            Y = 0f
+        };
+        var flatEnd = step.End with
+        {
+            Y = 0f
+        };
+        var flatCurr = currentPos with
+        {
+            Y = 0f
+        };
+        var segDir = flatEnd - flatStart;
 
         return segDir.LengthSquared()                                                      > 0.01f &&
                Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f   &&
@@ -915,10 +933,19 @@ public sealed class NavigationMoveExecutor
         if ((dx * dx) + (dz * dz) <= tolerance * tolerance)
             return true;
 
-        var flatTarget = target with { Y = 0f };
-        var flatPrev   = previous with { Y = 0f };
-        var flatCurr   = current with { Y = 0f };
-        var capture    = MathF.Max(tolerance, 0.1f);
+        var flatTarget = target with
+        {
+            Y = 0f
+        };
+        var flatPrev = previous with
+        {
+            Y = 0f
+        };
+        var flatCurr = current with
+        {
+            Y = 0f
+        };
+        var capture = MathF.Max(tolerance, 0.1f);
         return WaypointProgressionMath.DistanceToLineSegment(flatTarget, flatPrev, flatCurr) <= capture;
     }
 
@@ -997,7 +1024,10 @@ public sealed class NavigationMoveExecutor
             (isFlying && currentPos.Y > entryPoint.Y + 1.5f))
         {
             var approach = isFlying ?
-                               entryPoint with { Y = entryPoint.Y + 0.5f } :
+                               entryPoint with
+                               {
+                                   Y = entryPoint.Y + 0.5f
+                               } :
                                entryPoint;
             movement.Enabled              = true;
             movement.DesiredPosition      = approach;
@@ -1017,8 +1047,11 @@ public sealed class NavigationMoveExecutor
 
         if (isFlying)
         {
-            movement.Enabled              = true;
-            movement.DesiredPosition      = entryPoint with { Y = entryPoint.Y - 1.5f };
+            movement.Enabled = true;
+            movement.DesiredPosition = entryPoint with
+            {
+                Y = entryPoint.Y - 1.5f
+            };
             movement.AllowVerticalControl = true;
             movement.Precision            = MIN_FINAL_TOLERANCE;
         }
@@ -1059,7 +1092,10 @@ public sealed class NavigationMoveExecutor
 
         var climbTarget = horizSq > DIVE_EXIT_TRIGGER_RADIUS_SQ ?
                               exitAnchor :
-                              step.End with { Y = step.End.Y + 2.0f };
+                              step.End with
+                              {
+                                  Y = step.End.Y + 2.0f
+                              };
 
         movement.Enabled              = true;
         movement.DesiredPosition      = climbTarget;
@@ -1379,7 +1415,10 @@ public sealed class NavigationMoveExecutor
             if (currentPos.Y >= climbY - 0.35f)
                 recoveryClimbTargetY = null;
             else
-                return currentPos with { Y = climbY };
+                return currentPos with
+                {
+                    Y = climbY
+                };
         }
 
         var target = step.End;

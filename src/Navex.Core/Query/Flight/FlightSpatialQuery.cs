@@ -148,10 +148,8 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         );
 
         for (var vy = startVy; vy <= endVy; ++vy)
-        {
             if (volume.IsSolidVoxel(vx, vy, vz))
                 return false;
-        }
 
         return true;
     }

@@ -134,9 +134,11 @@ internal static class GroundRasterizer
             return RcRecast.RC_NULL_AREA;
 
         if (flags.HasFlag(PrimitiveFlags.WaterSurface))
+        {
             return crossY > 0f ?
                        (int)NavmeshArea.Water :
                        RcRecast.RC_NULL_AREA;
+        }
 
         if (flags.HasFlag(PrimitiveFlags.ForceWalkable))
             return (int)NavmeshArea.Ground;
