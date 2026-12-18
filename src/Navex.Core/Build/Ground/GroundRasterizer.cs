@@ -150,13 +150,13 @@ internal static class GroundRasterizer
                        RcRecast.RC_NULL_AREA;
 
         if (flags.HasFlag(PrimitiveFlags.ForceWalkable))
-            return RcRecast.RC_WALKABLE_AREA;
+            return (int)NavmeshArea.Ground;
 
         if (crossY          <= 0f ||
             crossY * crossY < walkableNormalThresholdSq * lenSq)
             return RcRecast.RC_NULL_AREA;
 
-        return RcRecast.RC_WALKABLE_AREA;
+        return (int)NavmeshArea.Ground;
     }
 
     public static AABB TransformBounds
