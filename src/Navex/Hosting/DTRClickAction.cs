@@ -6,5 +6,6 @@ public enum DTRClickAction
     ToggleMainWindow,
     TogglePause,
     StopMovement,
-    ReloadNavmesh
+    ReloadNavmesh,
+    MoveToFlag
 }

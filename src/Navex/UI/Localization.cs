@@ -566,8 +566,9 @@ internal readonly struct Localization
         DTRClickAction.ToggleMainWindow => Select("开关主窗口",     "Toggle window",  "ウィンドウ開閉",   "Fenster umschalten", "Basculer fenêtre", "開關主視窗", "창 열기/닫기"),
         DTRClickAction.TogglePause      => Select("暂停 / 继续移动", "Pause / Resume", "一時停止 / 再開", "Pause / Weiter",     "Pause / Reprendre", "暫停 / 繼續移動", "일시정지 / 재개"),
         DTRClickAction.StopMovement     => Select("停止移动",      "Stop movement",  "移動停止",      "Bewegung stoppen",   "Arrêter déplacement", "停止移動", "이동 중지"),
-        DTRClickAction.ReloadNavmesh    => Select("重载导航缓存",    "Reload navmesh", "ナビ再読込",     "Navmesh neu laden",  "Recharger navigation", "重載導航快取", "탐색 다시 로드"),
-        _                               => Select("无动作",       "None",           "なし",        "Keine",              "Aucune", "無動作", "없음")
+        DTRClickAction.ReloadNavmesh    => Select("重载导航缓存",    "Reload navmesh",       "ナビ再読込",       "Navmesh neu laden",   "Recharger navigation",    "重載導航快取",    "탐색 다시 로드"),
+        DTRClickAction.MoveToFlag       => Select("寻路移动到地图标点", "Navigate to map flag", "地図のフラッグへ移動", "Zur Kartenmarkierung", "Naviguer vers le drapeau", "尋路移動到地圖旗標", "지도 깃발로 이동"),
+        _                               => Select("无动作",       "None",                 "なし",           "Keine",               "Aucune",                  "無動作",       "없음")
     };
 
     private string Select
