@@ -30,7 +30,19 @@ public sealed class HybridPlanner
 
     private const float DIVE_TRANSITION_SEARCH_RADIUS = 160f;
 
+    private const float SURFACE_CROSSING_SAMPLE_STEP = 2.0f;
+
+    private const float SURFACE_CROSSING_MARGIN_Y = 0.5f;
+
     private static readonly Vector3 OpenProbeHalfExtents = new(2.5f, 1.5f, 2.5f);
+
+    private readonly record struct SurfaceCrossing
+    (
+        int     StepIndex,
+        Vector3 UnderwaterPoint,
+        Vector3 EntryPoint,
+        Vector3 ExitPoint
+    );
 
     public NavigationPath Plan
     (
@@ -60,9 +72,8 @@ public sealed class HybridPlanner
         var flight    = data.Flight;
         var diveLayer = ground?.DiveLayer ?? DiveLayerData.Empty;
 
-        var startUnderwater = request.StartInDive ||
-                              diveLayer.IsUnderwater(request.Start);
-        var endUnderwater = diveLayer.IsUnderwater(request.Destination);
+        var startUnderwater = request.StartInDive ?? diveLayer.IsUnderwater(request.Start);
+        var endUnderwater   = diveLayer.IsUnderwater(request.Destination);
 
         return (startUnderwater, endUnderwater) switch
         {
@@ -141,9 +152,15 @@ public sealed class HybridPlanner
         CancellationToken  cancel
     )
     {
-        if (!request.AllowDive ||
-            flight == null     ||
+        if (flight == null ||
             !diveLayer.HasDiveZones)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        if (request.PreferFlight &&
+            TryPlanDirectSurfaceToUnderwater(ground, flight, diveLayer, request, cancel, out var directResult))
+            return directResult;
+
+        if (!request.AllowDive)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
         if (!TryResolveDiveTransition(diveLayer, request.Destination, request.Start, out var entryPoint, out var exitPoint))
@@ -192,30 +209,7 @@ public sealed class HybridPlanner
         if (!surfacePath.Succeeded)
             return NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance);
 
-        var combinedSteps = new List<NavigationStep>(surfacePath.Steps.Count + underwaterPath.Steps.Count + 1);
-        combinedSteps.AddRange(surfacePath.Steps);
-        combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart, 0f));
-
-        foreach (var step in underwaterPath.Steps)
-            combinedSteps.Add
-            (
-                step with
-                {
-                    Action = NavigationActionKind.DiveMove
-                }
-            );
-
-        return new
-        (
-            underwaterPath.Status,
-            request.PreferFlight ?
-                NavigationMode.Flight :
-                NavigationMode.Ground,
-            request.Destination,
-            underwaterPath.FinalDestination,
-            request.DestinationTolerance,
-            combinedSteps
-        );
+        return CombineSurfaceToUnderwater(surfacePath, underwaterPath, entryPoint, underwaterStart, request);
     }
 
     private NavigationPath PlanUnderwaterToSurface
@@ -228,9 +222,15 @@ public sealed class HybridPlanner
         CancellationToken  cancel
     )
     {
-        if (!request.AllowDive ||
-            flight == null     ||
+        if (flight == null ||
             !diveLayer.HasDiveZones)
+            return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+        if (request.PreferFlight &&
+            TryPlanDirectUnderwaterToSurface(ground, flight, diveLayer, request, cancel, out var directResult))
+            return directResult;
+
+        if (!request.AllowDive)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
         var primaryRef = request.PreferFlight ?
@@ -285,9 +285,313 @@ public sealed class HybridPlanner
         if (!surfacePath.Succeeded)
             return NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance);
 
-        var combinedSteps = new List<NavigationStep>(underwaterPath.Steps.Count + surfacePath.Steps.Count + 1);
+        return CombineUnderwaterToSurface(underwaterPath.Steps, surfacePath, underwaterExit, surfaceStart, request);
+    }
+
+    private bool TryPlanDirectSurfaceToUnderwater
+    (
+        GroundNavData?     ground,
+        FlightNavData      flight,
+        DiveLayerData      diveLayer,
+        HybridQueryRequest request,
+        CancellationToken  cancel,
+        out NavigationPath result
+    )
+    {
+        result = null!;
+
+        var directPath = ground != null ?
+                             TryPlanFlightWithTransitions(ground, flight, request, null, true, cancel) :
+                             flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
+
+        if (!directPath.Succeeded)
+            return false;
+
+        if (!TryFindSurfaceCrossing(directPath.Steps, diveLayer, false, out var crossing))
+        {
+            result = directPath;
+            return true;
+        }
+
+        if (!request.AllowDive)
+        {
+            result = NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+            return true;
+        }
+
+        cancel.ThrowIfCancellationRequested();
+
+        var approachTarget  = crossing.EntryPoint + new Vector3(0f, DIVE_ENTRY_CLEARANCE_Y, 0f);
+        var underwaterStart = ResolveUnderwaterTransitionPoint(flight, crossing.ExitPoint);
+        var surfaceRequest = request with
+        {
+            Destination = approachTarget,
+            DestinationTolerance = 1.0f
+        };
+        var surfacePath = ground != null ?
+                              TryPlanFlightWithTransitions(ground, flight, surfaceRequest, null, false, cancel) :
+                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+
+        if (!surfacePath.Succeeded)
+            return false;
+
+        cancel.ThrowIfCancellationRequested();
+
+        var underwaterPath = flightPlanner.Plan
+        (
+            flight,
+            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance),
+            cancel
+        );
+
+        if (!underwaterPath.Succeeded)
+            return false;
+
+        result = CombineSurfaceToUnderwater(surfacePath, underwaterPath, crossing.EntryPoint, underwaterStart, request);
+        return true;
+    }
+
+    private bool TryPlanDirectUnderwaterToSurface
+    (
+        GroundNavData?     ground,
+        FlightNavData      flight,
+        DiveLayerData      diveLayer,
+        HybridQueryRequest request,
+        CancellationToken  cancel,
+        out NavigationPath result
+    )
+    {
+        result = null!;
+
+        bool? takeoffOverride = request.StartInDive == true ?
+                                    false :
+                                    null;
+        var directPath = ground != null ?
+                             TryPlanFlightWithTransitions(ground, flight, request, takeoffOverride, true, cancel) :
+                             flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
+
+        if (!directPath.Succeeded)
+            return false;
+
+        if (!TryFindSurfaceCrossing(directPath.Steps, diveLayer, true, out var crossing))
+        {
+            if (request.StartInDive == true)
+                return false;
+
+            result = directPath;
+            return true;
+        }
+
+        if (!request.AllowDive)
+        {
+            result = NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+            return true;
+        }
+
+        cancel.ThrowIfCancellationRequested();
+
+        var underwaterExit = !flight.Volume.IsSolidWorld(crossing.UnderwaterPoint) ?
+                                 crossing.UnderwaterPoint :
+                                 ResolveUnderwaterTransitionPoint(flight, crossing.ExitPoint);
+        var underwaterSteps = BuildUnderwaterPrefixSteps(directPath.Steps, crossing.StepIndex, underwaterExit);
+
+        if (underwaterSteps.Count == 0)
+            return false;
+
+        var surfaceStart = crossing.EntryPoint + new Vector3(0f, 0.5f, 0f);
+        var surfaceRequest = request with
+        {
+            Start = surfaceStart
+        };
+        var surfacePath = ground != null ?
+                              TryPlanFlightWithTransitions(ground, flight, surfaceRequest, false, true, cancel) :
+                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+
+        if (!surfacePath.Succeeded)
+            return false;
+
+        result = CombineUnderwaterToSurface(underwaterSteps, surfacePath, underwaterExit, surfaceStart, request);
+        return true;
+    }
+
+    private static bool TryFindSurfaceCrossing
+    (
+        IReadOnlyList<NavigationStep> steps,
+        DiveLayerData                 diveLayer,
+        bool                          exitingWater,
+        out SurfaceCrossing           crossing
+    )
+    {
+        crossing = default;
+
+        for (var i = 0; i < steps.Count; ++i)
+        {
+            var step = steps[i];
+            var len  = Vector3.Distance(step.Start, step.End);
+
+            if (len <= 1e-3f)
+                continue;
+
+            var sampleCount = Math.Max(1, (int)MathF.Ceiling(len / SURFACE_CROSSING_SAMPLE_STEP));
+            var prev        = step.Start;
+
+            for (var s = 1; s <= sampleCount; ++s)
+            {
+                var cur = s == sampleCount ?
+                              step.End :
+                              Vector3.Lerp(step.Start, step.End, (float)s / sampleCount);
+                var hasTrans = diveLayer.TryGetTransitionAt(cur.X, cur.Z, out var entryY, out var exitY) ||
+                               diveLayer.TryGetTransitionAt(prev.X, prev.Z, out entryY, out exitY);
+
+                if (hasTrans)
+                {
+                    var threshold = exitY + SURFACE_CROSSING_MARGIN_Y;
+                    var crossed = exitingWater ?
+                                      prev.Y <= threshold && cur.Y > threshold :
+                                      prev.Y > threshold  && cur.Y <= threshold;
+
+                    if (crossed)
+                    {
+                        var dy    = cur.Y - prev.Y;
+                        var t     = MathF.Abs(dy) > 1e-4f ?
+                                        Math.Clamp((exitY - prev.Y) / dy, 0f, 1f) :
+                                        0.5f;
+                        var cross = Vector3.Lerp(prev, cur, t);
+
+                        if (diveLayer.TryGetTransitionAt(cross.X, cross.Z, out var cEntryY, out var cExitY))
+                        {
+                            entryY = cEntryY;
+                            exitY  = cExitY;
+                        }
+
+                        var targetUnderY = exitY - DIVE_EXIT_APPROACH_OFFSET_Y;
+                        var segDy        = step.End.Y - step.Start.Y;
+                        var underPt      = new Vector3(cross.X, targetUnderY, cross.Z);
+
+                        if (exitingWater &&
+                            step.Start.Y < targetUnderY &&
+                            segDy        > 1e-4f)
+                        {
+                            var segT      = Math.Clamp((targetUnderY - step.Start.Y) / segDy, 0f, 1f);
+                            var candidate = Vector3.Lerp(step.Start, step.End, segT);
+
+                            if (diveLayer.TryGetTransitionAt(candidate.X, candidate.Z, out var aEntryY, out var aExitY))
+                            {
+                                underPt = candidate;
+                                entryY  = aEntryY;
+                                exitY   = aExitY;
+                                cross   = candidate;
+                            }
+                        }
+
+                        crossing = new
+                        (
+                            i,
+                            underPt,
+                            new(cross.X, entryY, cross.Z),
+                            new(cross.X, exitY,  cross.Z)
+                        );
+                        return true;
+                    }
+                }
+
+                prev = cur;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<NavigationStep> BuildUnderwaterPrefixSteps
+    (
+        IReadOnlyList<NavigationStep> directSteps,
+        int                           crossingStepIndex,
+        Vector3                       underwaterExit
+    )
+    {
+        var steps = new List<NavigationStep>(crossingStepIndex + 1);
+
+        for (var i = 0; i < crossingStepIndex; ++i)
+        {
+            var step = directSteps[i];
+
+            if (step.Action == NavigationActionKind.Takeoff)
+                continue;
+
+            steps.Add
+            (
+                step with
+                {
+                    Action = NavigationActionKind.DiveMove
+                }
+            );
+        }
+
+        var crossStart = steps.Count > 0 ?
+                             steps[^1].End :
+                             directSteps[crossingStepIndex].Start;
+
+        if (Vector3.DistanceSquared(crossStart, underwaterExit) > 0.04f)
+            steps.Add(new(NavigationActionKind.DiveMove, crossStart, underwaterExit, 0.75f));
+        else if (steps.Count > 0)
+        {
+            steps[^1] = steps[^1] with
+            {
+                End = underwaterExit,
+                Tolerance = 0.75f
+            };
+        }
+
+        return steps;
+    }
+
+    private static NavigationPath CombineSurfaceToUnderwater
+    (
+        NavigationPath     surfacePath,
+        NavigationPath     underwaterPath,
+        Vector3            entryPoint,
+        Vector3            underwaterStart,
+        HybridQueryRequest request
+    )
+    {
+        var combinedSteps = new List<NavigationStep>(surfacePath.Steps.Count + underwaterPath.Steps.Count + 1);
+        combinedSteps.AddRange(surfacePath.Steps);
+        combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart, 0f));
 
         foreach (var step in underwaterPath.Steps)
+            combinedSteps.Add
+            (
+                step with
+                {
+                    Action = NavigationActionKind.DiveMove
+                }
+            );
+
+        return new
+        (
+            underwaterPath.Status,
+            request.PreferFlight ?
+                NavigationMode.Flight :
+                NavigationMode.Ground,
+            request.Destination,
+            underwaterPath.FinalDestination,
+            request.DestinationTolerance,
+            combinedSteps
+        );
+    }
+
+    private static NavigationPath CombineUnderwaterToSurface
+    (
+        IReadOnlyList<NavigationStep> underwaterSteps,
+        NavigationPath                surfacePath,
+        Vector3                       underwaterExit,
+        Vector3                       surfaceStart,
+        HybridQueryRequest            request
+    )
+    {
+        var combinedSteps = new List<NavigationStep>(underwaterSteps.Count + surfacePath.Steps.Count + 1);
+
+        foreach (var step in underwaterSteps)
             combinedSteps.Add
             (
                 step with

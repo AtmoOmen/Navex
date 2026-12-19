@@ -255,12 +255,11 @@ public sealed class NavigationMoveExecutor
         float   tolerance = 0f
     )
     {
-        var start     = worldState.ReferencePosition;
-        var current   = dataStore.Current;
-        var diveLayer = current?.Ground?.DiveLayer;
-        var startUnderwater = IsDiving ||
-                              diveLayer?.IsUnderwater(start) == true;
-        var endUnderwater = diveLayer?.IsUnderwater(destination) == true;
+        var start           = worldState.ReferencePosition;
+        var current         = dataStore.Current;
+        var diveLayer       = current?.Ground?.DiveLayer;
+        var startUnderwater = IsDiving;
+        var endUnderwater   = diveLayer?.IsUnderwater(destination) == true;
         var involvesDive = startUnderwater ||
                            endUnderwater;
         var allowDive = gameControl.IsDiveUnlocked();
@@ -315,12 +314,11 @@ public sealed class NavigationMoveExecutor
         float              tolerance = 0f
     )
     {
-        var start     = worldState.ReferencePosition;
-        var current   = dataStore.Current;
-        var diveLayer = current?.Ground?.DiveLayer;
-        var startUnderwater = IsDiving ||
-                              diveLayer?.IsUnderwater(start) == true;
-        var endUnderwater = diveLayer?.IsUnderwater(destination) == true;
+        var start           = worldState.ReferencePosition;
+        var current         = dataStore.Current;
+        var diveLayer       = current?.Ground?.DiveLayer;
+        var startUnderwater = IsDiving;
+        var endUnderwater   = diveLayer?.IsUnderwater(destination) == true;
         var involvesDive = startUnderwater ||
                            endUnderwater;
         var allowDive = gameControl.IsDiveUnlocked();
@@ -1497,13 +1495,12 @@ public sealed class NavigationMoveExecutor
             pendingPlanTask != null)
             return;
 
-        var target    = activePath.RequestedDestination;
-        var tol       = activePath.DestinationTolerance;
-        var fly       = activePath.RequestedMode == NavigationMode.Flight;
-        var diveLayer = dataStore.Current?.Ground?.DiveLayer;
-        var startUnderwater = IsDiving ||
-                              diveLayer?.IsUnderwater(currentPos) == true;
-        var endUnderwater = diveLayer?.IsUnderwater(target) == true;
+        var target          = activePath.RequestedDestination;
+        var tol             = activePath.DestinationTolerance;
+        var fly             = activePath.RequestedMode == NavigationMode.Flight;
+        var diveLayer       = dataStore.Current?.Ground?.DiveLayer;
+        var startUnderwater = IsDiving;
+        var endUnderwater   = diveLayer?.IsUnderwater(target) == true;
         var pureUnderwater = startUnderwater &&
                              endUnderwater;
         var allowDive = gameControl.IsDiveUnlocked();

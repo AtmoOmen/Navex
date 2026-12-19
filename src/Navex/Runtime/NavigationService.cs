@@ -383,6 +383,9 @@ public sealed class NavigationService : IDisposable
     )
     {
         var resolvedTol = MathF.Max(0f, tolerance);
+        var startInDive = Vector3.DistanceSquared(from, worldState.ReferencePosition) <= 4f ?
+                              gameControl.IsDiving() :
+                              (bool?)null;
 
         return mode switch
         {
@@ -399,7 +402,7 @@ public sealed class NavigationService : IDisposable
                     null,
                     0,
                     gameControl.IsDiveUnlocked(),
-                    gameControl.IsDiving()
+                    startInDive
                 ),
                 cancel
             )
