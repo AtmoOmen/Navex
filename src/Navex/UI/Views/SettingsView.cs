@@ -29,7 +29,17 @@ internal sealed class SettingsView
         Help
     }
 
-    private static readonly DTRClickAction[] ClickActions =
+    private static readonly DTRClickAction[] IdleClickActions =
+    [
+        DTRClickAction.None,
+        DTRClickAction.ToggleMainWindow,
+        DTRClickAction.TogglePause,
+        DTRClickAction.StopMovement,
+        DTRClickAction.ReloadNavmesh,
+        DTRClickAction.MoveToFlag
+    ];
+
+    private static readonly DTRClickAction[] MovingClickActions =
     [
         DTRClickAction.None,
         DTRClickAction.ToggleMainWindow,
@@ -455,9 +465,9 @@ internal sealed class SettingsView
                     using var indent = ImRaii.PushIndent();
                     DrawCheckbox(loc.ShowDTRPrefix, config.ShowDTRPrefix, value => config.ShowDTRPrefix = value);
                     ImGui.Spacing();
-                    DrawDTRClickCombo(loc, loc.DTRIdleLeftClick,    config.DTRIdleLeftClick,    value => config.DTRIdleLeftClick    = value);
-                    DrawDTRClickCombo(loc, loc.DTRMovingLeftClick,  config.DTRMovingLeftClick,  value => config.DTRMovingLeftClick  = value);
-                    DrawDTRClickCombo(loc, loc.DTRMovingRightClick, config.DTRMovingRightClick, value => config.DTRMovingRightClick = value);
+                    DrawDTRClickCombo(loc, loc.DTRIdleLeftClick,    config.DTRIdleLeftClick,    IdleClickActions,   value => config.DTRIdleLeftClick    = value);
+                    DrawDTRClickCombo(loc, loc.DTRMovingLeftClick,  config.DTRMovingLeftClick,  MovingClickActions, value => config.DTRMovingLeftClick  = value);
+                    DrawDTRClickCombo(loc, loc.DTRMovingRightClick, config.DTRMovingRightClick, MovingClickActions, value => config.DTRMovingRightClick = value);
                 }
             }
         );
@@ -567,6 +577,7 @@ internal sealed class SettingsView
         Localization           loc,
         string                 label,
         DTRClickAction         current,
+        DTRClickAction[]       options,
         Action<DTRClickAction> setter
     )
     {
@@ -577,7 +588,7 @@ internal sealed class SettingsView
         if (!combo)
             return;
 
-        foreach (var candidate in ClickActions)
+        foreach (var candidate in options)
         {
             var selected = candidate == current;
 

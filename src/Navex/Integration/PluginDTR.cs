@@ -2,6 +2,7 @@ using Dalamud.Game.Gui.Dtr;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using Navex.Game;
 using Navex.Hosting;
 using Navex.Movement;
@@ -14,6 +15,7 @@ namespace Navex.Integration;
 internal sealed class PluginDTR
 (
     IDtrBar                dtrBar,
+    IChatGui               chatGui,
     PluginConfigStore      configStore,
     GameWorldState         worldState,
     NavDataLoader          dataLoader,
@@ -134,6 +136,40 @@ internal sealed class PluginDTR
             case DTRClickAction.ReloadNavmesh:
                 dataLoader.Reload(true);
                 break;
+
+            case DTRClickAction.MoveToFlag:
+                ExecuteMoveToFlag();
+                break;
+        }
+    }
+
+    private void ExecuteMoveToFlag()
+    {
+        var loc          = new Localization(configStore.Current.UILanguage);
+        var preferFlight = GameControlService.GetFlightAllowedStatus() == Control.FlightAllowedStatus.CanFly;
+        var status       = navigationService.TryResolveFlagPoint(out var destination, preferFlight);
+
+        switch (status)
+        {
+            case NavigationService.FlagResolveStatus.Success:
+                moveExecutor.MoveTo(destination, preferFlight);
+                return;
+
+            case NavigationService.FlagResolveStatus.NoFlag:
+                chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
+                return;
+
+            case NavigationService.FlagResolveStatus.DifferentTerritory:
+                chatGui.PrintError($"[Navex] {loc.CommandFlagDifferentTerritory}");
+                return;
+
+            case NavigationService.FlagResolveStatus.NavDataNotReady:
+                chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
+                return;
+
+            default:
+                chatGui.PrintError($"[Navex] {loc.CommandFlagUnresolvable}");
+                return;
         }
     }
 
