@@ -12,11 +12,23 @@ public sealed class FlightPlanner : IFlightPlanner
 {
     private const int MAX_HIGH_LEVEL_ITERATIONS = 32768;
 
-    private const int MAX_LOCAL_VOXEL_ITERATIONS = 65536;
+    private const int MAX_LOCAL_BRICK_ITERATIONS = 8192;
 
-    private const int LOCAL_SEARCH_MARGIN_VOXELS = 128;
+    private const int LOCAL_SEARCH_MARGIN_BRICKS = 16;
 
     private const float LOCAL_HEURISTIC_WEIGHT = 1.25f;
+
+    private const ulong BITBOARD_NOT_LEFT = 0xFEFEFEFEFEFEFEFEUL;
+
+    private const ulong BITBOARD_NOT_RIGHT = 0x7F7F7F7F7F7F7F7FUL;
+
+    private const ulong BITBOARD_COL_X0 = 0x0101010101010101UL;
+
+    private const ulong BITBOARD_COL_X7 = 0x8080808080808080UL;
+
+    private const ulong BITBOARD_ROW_Z0 = 0x00000000000000FFUL;
+
+    private const ulong BITBOARD_ROW_Z7 = 0xFF00000000000000UL;
 
     private const float AVOIDANCE_PENALTY_SCALE = 12f;
 
@@ -48,10 +60,10 @@ public sealed class FlightPlanner : IFlightPlanner
     private static HighLevelSearchScratch? HighLevelScratch;
 
     [ThreadStatic]
-    private static LocalVoxelSearchScratch? LocalVoxelScratch;
+    private static LocalBrickSearchScratch? ForwardBrickScratch;
 
     [ThreadStatic]
-    private static LocalVoxelSearchScratch? BackwardLocalVoxelScratch;
+    private static LocalBrickSearchScratch? BackwardBrickScratch;
 
     private readonly record struct AnchorPoint
     (
@@ -125,32 +137,51 @@ public sealed class FlightPlanner : IFlightPlanner
             Generations[nodeIndex] = CurrentGeneration;
     }
 
-    private struct LocalVoxelNodeState
+    private readonly record struct BrickChainStep
+    (
+        long Key,
+        int  EntryLocal,
+        int  ExitLocal
+    );
+
+    private struct LocalBrickNodeState
     {
         public long Key;
 
         public int ParentIndex;
+
+        public short ExitLocalInParent;
+
+        public short EntryLocalInChild;
 
         public float G;
 
         public bool Closed;
     }
 
-    private sealed class LocalVoxelSearchScratch
+    private sealed class LocalBrickSearchScratch
     {
-        private const int INITIAL_NODE_CAPACITY = 2048;
+        private const int INITIAL_NODE_CAPACITY = 512;
 
-        private const int INITIAL_BUCKET_CAPACITY = 4096;
+        private const int INITIAL_BUCKET_CAPACITY = 1024;
 
         private int[]  buckets           = new int[INITIAL_BUCKET_CAPACITY];
         private uint[] bucketGenerations = new uint[INITIAL_BUCKET_CAPACITY];
         private uint   currentGeneration;
 
-        public LocalVoxelNodeState[] Nodes { get; private set; } = new LocalVoxelNodeState[INITIAL_NODE_CAPACITY];
+        public LocalBrickNodeState[] Nodes { get; private set; } = new LocalBrickNodeState[INITIAL_NODE_CAPACITY];
 
         public int NodeCount { get; private set; }
 
-        public PriorityQueue<int, float> OpenSet { get; } = new(1024);
+        public PriorityQueue<int, float> OpenSet { get; } = new(256);
+
+        public ulong[] BfsLayers { get; } = new ulong[FlightVolume.BLOCK_CELL_COUNT * FlightVolume.LEAF_WORDS_PER_BRICK];
+
+        public List<BrickChainStep> ChainBuffer { get; } = new(64);
+
+        public List<int> ReverseLocalBuffer { get; } = new(64);
+
+        public List<Vector3> PathBuffer { get; } = new(128);
 
         public void Prepare()
         {
@@ -174,7 +205,7 @@ public sealed class FlightPlanner : IFlightPlanner
         )
         {
             var mask = buckets.Length - 1;
-            var slot = HashVoxelKey(key) & mask;
+            var slot = HashBrickKey(key) & mask;
 
             while (bucketGenerations[slot] == currentGeneration)
             {
@@ -197,6 +228,8 @@ public sealed class FlightPlanner : IFlightPlanner
         (
             long  key,
             int   parentIndex,
+            int   exitLocalInParent,
+            int   entryLocalInChild,
             float g
         )
         {
@@ -205,17 +238,19 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (NodeCount == Nodes.Length)
             {
-                var expanded = new LocalVoxelNodeState[Nodes.Length * 2];
+                var expanded = new LocalBrickNodeState[Nodes.Length * 2];
                 Array.Copy(Nodes, expanded, NodeCount);
                 Nodes = expanded;
             }
 
             var     nodeIndex = NodeCount++;
             ref var node      = ref Nodes[nodeIndex];
-            node.Key         = key;
-            node.ParentIndex = parentIndex;
-            node.G           = g;
-            node.Closed      = false;
+            node.Key               = key;
+            node.ParentIndex       = parentIndex;
+            node.ExitLocalInParent = (short)exitLocalInParent;
+            node.EntryLocalInChild = (short)entryLocalInChild;
+            node.G                 = g;
+            node.Closed            = false;
 
             InsertBucket(key, nodeIndex);
             return nodeIndex;
@@ -240,7 +275,7 @@ public sealed class FlightPlanner : IFlightPlanner
         )
         {
             var mask = buckets.Length - 1;
-            var slot = HashVoxelKey(key) & mask;
+            var slot = HashBrickKey(key) & mask;
 
             while (bucketGenerations[slot] == currentGeneration)
                 slot = (slot + 1) & mask;
@@ -250,7 +285,7 @@ public sealed class FlightPlanner : IFlightPlanner
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int HashVoxelKey
+        private static int HashBrickKey
         (
             long key
         )
@@ -741,7 +776,10 @@ public sealed class FlightPlanner : IFlightPlanner
         out List<Vector3>    path
     )
     {
-        path = [];
+        var forwardScratch  = ForwardBrickScratch ??= new();
+        var backwardScratch = BackwardBrickScratch ??= new();
+        path = forwardScratch.PathBuffer;
+        path.Clear();
 
         if (!volume.TryWorldToVoxel(start, out var sx, out var sy, out var sz) ||
             !volume.TryWorldToVoxel(end,   out var ex, out var ey, out var ez) ||
@@ -749,57 +787,81 @@ public sealed class FlightPlanner : IFlightPlanner
             volume.IsSolidVoxel(ex, ey, ez))
             return false;
 
-        var startKey = PackVoxelKey(sx, sy, sz);
-        var endKey   = PackVoxelKey(ex, ey, ez);
-
-        if (startKey == endKey)
+        if (sx == ex &&
+            sy == ey &&
+            sz == ez)
         {
             path.Add(end);
             return true;
         }
 
-        var startBlockX = sx >> FlightVolume.BLOCK_SHIFT;
-        var startBlockY = sy >> FlightVolume.BLOCK_SHIFT;
-        var startBlockZ = sz >> FlightVolume.BLOCK_SHIFT;
-        var endBlockX   = ex >> FlightVolume.BLOCK_SHIFT;
-        var endBlockY   = ey >> FlightVolume.BLOCK_SHIFT;
-        var endBlockZ   = ez >> FlightVolume.BLOCK_SHIFT;
-        var cellSize    = volume.LeafCellSize;
-        var cellHeight  = volume.LeafCellHeight;
+        var sbx    = sx >> FlightVolume.BLOCK_SHIFT;
+        var sby    = sy >> FlightVolume.BLOCK_SHIFT;
+        var sbz    = sz >> FlightVolume.BLOCK_SHIFT;
+        var ebx    = ex >> FlightVolume.BLOCK_SHIFT;
+        var eby    = ey >> FlightVolume.BLOCK_SHIFT;
+        var ebz    = ez >> FlightVolume.BLOCK_SHIFT;
+        var sLocal = FlightVolume.GetLocalIndex(sx & FlightVolume.BLOCK_MASK, sy & FlightVolume.BLOCK_MASK, sz & FlightVolume.BLOCK_MASK);
+        var eLocal = FlightVolume.GetLocalIndex(ex & FlightVolume.BLOCK_MASK, ey & FlightVolume.BLOCK_MASK, ez & FlightVolume.BLOCK_MASK);
+        var sL1    = GetL1Cell(volume, sbx, sby, sbz);
+        var eL1    = GetL1Cell(volume, ebx, eby, ebz);
+
+        Span<ulong> tmpReached = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+        var sComp = sL1 > 0 ?
+                        FloodFillBrick(volume, sL1, sLocal, tmpReached) :
+                        0;
+        var eComp = eL1 > 0 ?
+                        FloodFillBrick(volume, eL1, eLocal, tmpReached) :
+                        0;
+
+        var startKey = PackBrickKey(sbx, sby, sbz, sComp);
+        var endKey   = PackBrickKey(ebx, eby, ebz, eComp);
+
+        if (startKey == endKey)
+        {
+            if (sL1 > 0)
+                ExtractBrickPath(volume, sL1, sbx, sby, sbz, sLocal, eLocal, avoidance, forwardScratch, path);
+
+            AppendWaypoint(path, end);
+            return true;
+        }
+
+        var maxBrickX = (volume.TotalVoxelsX >> FlightVolume.BLOCK_SHIFT) - 1;
+        var maxBrickY = (volume.TotalVoxelsY >> FlightVolume.BLOCK_SHIFT) - 1;
+        var maxBrickZ = (volume.TotalVoxelsZ >> FlightVolume.BLOCK_SHIFT) - 1;
+        var minBX     = Math.Max(0, Math.Min(sbx, ebx)         - LOCAL_SEARCH_MARGIN_BRICKS);
+        var maxBX     = Math.Min(maxBrickX, Math.Max(sbx, ebx) + LOCAL_SEARCH_MARGIN_BRICKS);
+        var minBY     = Math.Max(0, Math.Min(sby, eby)         - LOCAL_SEARCH_MARGIN_BRICKS);
+        var maxBY     = Math.Min(maxBrickY, Math.Max(sby, eby) + LOCAL_SEARCH_MARGIN_BRICKS);
+        var minBZ     = Math.Max(0, Math.Min(sbz, ebz)         - LOCAL_SEARCH_MARGIN_BRICKS);
+        var maxBZ     = Math.Min(maxBrickZ, Math.Max(sbz, ebz) + LOCAL_SEARCH_MARGIN_BRICKS);
+
+        var brickStepXZ = FlightVolume.BLOCK_DIM * volume.LeafCellSize;
+        var brickStepY  = FlightVolume.BLOCK_DIM * volume.LeafCellHeight;
         var hasAvoid    = avoidance is { IsActive: true };
 
-        var minX = Math.Max(0, Math.Min(sx, ex) - LOCAL_SEARCH_MARGIN_VOXELS);
-        var maxX = Math.Min(volume.TotalVoxelsX - 1, Math.Max(sx, ex) + LOCAL_SEARCH_MARGIN_VOXELS);
-        var minY = Math.Max(0, Math.Min(sy, ey) - LOCAL_SEARCH_MARGIN_VOXELS);
-        var maxY = Math.Min(volume.TotalVoxelsY - 1, Math.Max(sy, ey) + LOCAL_SEARCH_MARGIN_VOXELS);
-        var minZ = Math.Max(0, Math.Min(sz, ez) - LOCAL_SEARCH_MARGIN_VOXELS);
-        var maxZ = Math.Min(volume.TotalVoxelsZ - 1, Math.Max(sz, ez) + LOCAL_SEARCH_MARGIN_VOXELS);
-
-        var forwardScratch  = LocalVoxelScratch ??= new();
-        var backwardScratch = BackwardLocalVoxelScratch ??= new();
         forwardScratch.Prepare();
         backwardScratch.Prepare();
 
-        var initialH   = Heuristic(sx, sy, sz, ex, ey, ez, cellSize, cellHeight) * LOCAL_HEURISTIC_WEIGHT;
-        var startIndex = forwardScratch.AddNode(startKey, -1, 0f);
-        var endIndex   = backwardScratch.AddNode(endKey, -1, 0f);
+        var initialH   = Vector3.Distance(start, end) * LOCAL_HEURISTIC_WEIGHT;
+        var startIndex = forwardScratch.AddNode(startKey, -1, -1, sLocal, 0f);
+        var endIndex   = backwardScratch.AddNode(endKey, -1, -1, eLocal, 0f);
         forwardScratch.OpenSet.Enqueue(startIndex, initialH);
         backwardScratch.OpenSet.Enqueue(endIndex, initialH);
-
-        var lastForwardIndex  = startIndex;
-        var lastBackwardIndex = endIndex;
-        var lastForwardPos    = volume.VoxelToWorldCenter(sx, sy, sz);
-        var lastBackwardPos   = volume.VoxelToWorldCenter(ex, ey, ez);
 
         var meetForwardIndex  = -1;
         var meetBackwardIndex = -1;
         var iterations        = 0;
 
+        Span<ulong> curReached     = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+        Span<ulong> nbReached      = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+        Span<ulong> nbEntryPending = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+
         while (forwardScratch.OpenSet.Count  > 0 &&
                backwardScratch.OpenSet.Count > 0 &&
-               iterations                    < MAX_LOCAL_VOXEL_ITERATIONS)
+               iterations                    < MAX_LOCAL_BRICK_ITERATIONS)
         {
-            if ((iterations & 255) == 0)
+            if ((iterations & 63) == 0)
                 cancel.ThrowIfCancellationRequested();
 
             iterations++;
@@ -808,102 +870,93 @@ public sealed class FlightPlanner : IFlightPlanner
 
             if (expandForward)
             {
-                if (ExpandLocalVoxelStep
+                if (ExpandLocalBrickStep
                     (
                         volume,
                         forwardScratch,
                         backwardScratch,
-                        ex,
-                        ey,
-                        ez,
-                        endBlockX,
-                        endBlockY,
-                        endBlockZ,
-                        minX,
-                        maxX,
-                        minY,
-                        maxY,
-                        minZ,
-                        maxZ,
-                        cellSize,
-                        cellHeight,
+                        end,
+                        minBX,
+                        maxBX,
+                        minBY,
+                        maxBY,
+                        minBZ,
+                        maxBZ,
+                        brickStepXZ,
+                        brickStepY,
                         hasAvoid,
                         avoidance,
-                        ref lastForwardIndex,
-                        ref lastForwardPos,
+                        curReached,
+                        nbReached,
+                        nbEntryPending,
                         out meetForwardIndex,
                         out meetBackwardIndex
                     ))
                     break;
             }
-            else if (ExpandLocalVoxelStep
+            else if (ExpandLocalBrickStep
                      (
                          volume,
                          backwardScratch,
                          forwardScratch,
-                         sx,
-                         sy,
-                         sz,
-                         startBlockX,
-                         startBlockY,
-                         startBlockZ,
-                         minX,
-                         maxX,
-                         minY,
-                         maxY,
-                         minZ,
-                         maxZ,
-                         cellSize,
-                         cellHeight,
+                         start,
+                         minBX,
+                         maxBX,
+                         minBY,
+                         maxBY,
+                         minBZ,
+                         maxBZ,
+                         brickStepXZ,
+                         brickStepY,
                          hasAvoid,
                          avoidance,
-                         ref lastBackwardIndex,
-                         ref lastBackwardPos,
+                         curReached,
+                         nbReached,
+                         nbEntryPending,
                          out meetBackwardIndex,
                          out meetForwardIndex
                      ))
                 break;
-
-            if ((iterations & 31) == 0 &&
-                FlightSpatialQuery.HasLineOfSight(volume, lastForwardPos, lastBackwardPos, avoidance))
-            {
-                meetForwardIndex  = lastForwardIndex;
-                meetBackwardIndex = lastBackwardIndex;
-                break;
-            }
         }
 
         if (meetForwardIndex  < 0 ||
             meetBackwardIndex < 0)
             return false;
 
-        BuildBidirectionalVoxelPath(volume, forwardScratch, backwardScratch, meetForwardIndex, meetBackwardIndex, endKey, end, path);
-        return true;
+        BuildBidirectionalBrickPath
+        (
+            volume,
+            forwardScratch,
+            backwardScratch,
+            meetForwardIndex,
+            meetBackwardIndex,
+            eLocal,
+            end,
+            avoidance,
+            path
+        );
+        return path.Count > 0;
     }
 
-    private static bool ExpandLocalVoxelStep
+    private static bool ExpandLocalBrickStep
     (
         FlightVolume            volume,
-        LocalVoxelSearchScratch activeScratch,
-        LocalVoxelSearchScratch otherScratch,
-        int                     goalX,
-        int                     goalY,
-        int                     goalZ,
-        int                     goalBlockX,
-        int                     goalBlockY,
-        int                     goalBlockZ,
-        int                     minX,
-        int                     maxX,
-        int                     minY,
-        int                     maxY,
-        int                     minZ,
-        int                     maxZ,
-        float                   cellSize,
-        float                   cellHeight,
+        LocalBrickSearchScratch activeScratch,
+        LocalBrickSearchScratch otherScratch,
+        Vector3                 goalPos,
+        int                     minBX,
+        int                     maxBX,
+        int                     minBY,
+        int                     maxBY,
+        int                     minBZ,
+        int                     maxBZ,
+        float                   brickStepXZ,
+        float                   brickStepY,
         bool                    hasAvoid,
         AvoidanceConstraint?    avoidance,
-        ref int                 lastExpandedIndex,
-        ref Vector3             lastExpandedPos,
+        Span<ulong>             curReached,
+        Span<ulong>             nbReached,
+        Span<ulong>             nbEntryPending,
         out int                 meetActiveIndex,
         out int                 meetOtherIndex
     )
@@ -922,11 +975,6 @@ public sealed class FlightPlanner : IFlightPlanner
         var currentKey = current.Key;
         var currentG   = current.G;
 
-        UnpackVoxelKey(currentKey, out var cx, out var cy, out var cz);
-        var currentPos = volume.VoxelToWorldCenter(cx, cy, cz);
-        lastExpandedIndex = currentIndex;
-        lastExpandedPos   = currentPos;
-
         if (otherScratch.TryFindNode(currentKey, out var otherIndex))
         {
             meetActiveIndex = currentIndex;
@@ -934,222 +982,653 @@ public sealed class FlightPlanner : IFlightPlanner
             return true;
         }
 
-        var curBlockX = cx >> FlightVolume.BLOCK_SHIFT;
-        var curBlockY = cy >> FlightVolume.BLOCK_SHIFT;
-        var curBlockZ = cz >> FlightVolume.BLOCK_SHIFT;
-        var canSkipL1 = (curBlockX != goalBlockX ||
-                         curBlockY != goalBlockY ||
-                         curBlockZ != goalBlockZ) &&
-                        IsEmptyL1Block(volume, cx, cy, cz);
+        UnpackBrickKey(currentKey, out var bx, out var by, out var bz, out var compId);
+
+        var curL1 = GetL1Cell(volume, bx, by, bz);
+        var curCenter = hasAvoid ?
+                            BrickToWorldCenter(volume, bx, by, bz) :
+                            Vector3.Zero;
+
+        if (curL1 > 0)
+            FloodFillBrick(volume, curL1, compId, curReached);
+        else
+            curReached.Fill(ulong.MaxValue);
 
         for (var dir = 0; dir < 6; ++dir)
         {
-            var dx = NeighborDX[dir];
-            var dy = NeighborDY[dir];
-            var dz = NeighborDZ[dir];
+            var nbx = bx + NeighborDX[dir];
+            var nby = by + NeighborDY[dir];
+            var nbz = bz + NeighborDZ[dir];
 
-            int  nx;
-            int  ny;
-            int  nz;
-            bool knownEmpty;
-
-            if (canSkipL1)
-            {
-                var jumpX = dx switch
-                {
-                    > 0 => (cx & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
-                    < 0 => (cx & ~FlightVolume.BLOCK_MASK) - 1,
-                    _   => cx
-                };
-                var jumpY = dy switch
-                {
-                    > 0 => (cy & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
-                    < 0 => (cy & ~FlightVolume.BLOCK_MASK) - 1,
-                    _   => cy
-                };
-                var jumpZ = dz switch
-                {
-                    > 0 => (cz & ~FlightVolume.BLOCK_MASK) + FlightVolume.BLOCK_DIM,
-                    < 0 => (cz & ~FlightVolume.BLOCK_MASK) - 1,
-                    _   => cz
-                };
-
-                if (jumpX >= minX &&
-                    jumpX <= maxX &&
-                    jumpY >= minY &&
-                    jumpY <= maxY &&
-                    jumpZ >= minZ &&
-                    jumpZ <= maxZ &&
-                    IsEmptyL1Block(volume, jumpX, jumpY, jumpZ))
-                {
-                    nx         = jumpX;
-                    ny         = jumpY;
-                    nz         = jumpZ;
-                    knownEmpty = true;
-                }
-                else
-                {
-                    nx         = cx + dx;
-                    ny         = cy + dy;
-                    nz         = cz + dz;
-                    knownEmpty = false;
-                }
-            }
-            else
-            {
-                nx         = cx + dx;
-                ny         = cy + dy;
-                nz         = cz + dz;
-                knownEmpty = false;
-            }
-
-            if (nx < minX ||
-                nx > maxX ||
-                ny < minY ||
-                ny > maxY ||
-                nz < minZ ||
-                nz > maxZ)
+            if (nbx < minBX ||
+                nbx > maxBX ||
+                nby < minBY ||
+                nby > maxBY ||
+                nbz < minBZ ||
+                nbz > maxBZ)
                 continue;
 
-            if (!knownEmpty &&
-                volume.IsSolidVoxel(nx, ny, nz))
+            var nbL1 = GetL1Cell(volume, nbx, nby, nbz);
+
+            if (nbL1 == FlightVolume.CELL_SOLID)
                 continue;
 
-            var nextKey = PackVoxelKey(nx, ny, nz);
-            var exists  = activeScratch.TryFindNode(nextKey, out var existingIndex);
-
-            if (exists &&
-                activeScratch.Nodes[existingIndex].Closed)
-                continue;
-
-            var stepCount = Math.Abs(nx - cx) + Math.Abs(ny - cy) + Math.Abs(nz - cz);
-            var stepDist = dy != 0 ?
-                               cellHeight * stepCount :
-                               cellSize   * stepCount;
+            var nbCenter = BrickToWorldCenter(volume, nbx, nby, nbz);
+            var stepDist = NeighborDY[dir] != 0 ?
+                               brickStepY :
+                               brickStepXZ;
             var avoidPenalty = hasAvoid ?
-                                   ComputeAvoidancePenalty(currentPos, volume.VoxelToWorldCenter(nx, ny, nz), avoidance) :
+                                   ComputeAvoidancePenalty(curCenter, nbCenter, avoidance) :
                                    0f;
             var tentativeG = currentG + stepDist + avoidPenalty;
 
-            if (exists &&
-                tentativeG >= activeScratch.Nodes[existingIndex].G)
+            if (nbL1 == FlightVolume.CELL_EMPTY)
+            {
+                var exitLocal = FindAnyExitVoxelOnFace(curReached, dir);
+
+                if (exitLocal < 0)
+                    continue;
+
+                var entryLocal = MapExitToNeighborEntry(exitLocal, dir);
+                var nextKey    = PackBrickKey(nbx, nby, nbz, 0);
+
+                if (TryRelaxBrickNeighbor
+                    (
+                        activeScratch,
+                        otherScratch,
+                        currentIndex,
+                        nextKey,
+                        exitLocal,
+                        entryLocal,
+                        tentativeG,
+                        nbCenter,
+                        goalPos,
+                        out meetActiveIndex,
+                        out meetOtherIndex
+                    ))
+                    return true;
+
+                continue;
+            }
+
+            if (!ComputeFaceEntryOverlap(volume, curReached, nbL1, dir, nbEntryPending))
                 continue;
 
-            int nextIndex;
+            for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                while (nbEntryPending[y] != 0UL)
+                {
+                    var entryLocal = (y << 6) | BitOperations.TrailingZeroCount(nbEntryPending[y]);
+                    var nbComp     = FloodFillBrick(volume, nbL1, entryLocal, nbReached);
 
-            if (exists)
-            {
-                ref var existing = ref activeScratch.Nodes[existingIndex];
-                existing.ParentIndex = currentIndex;
-                existing.G           = tentativeG;
-                nextIndex            = existingIndex;
-            }
-            else
-                nextIndex = activeScratch.AddNode(nextKey, currentIndex, tentativeG);
+                    for (var cy = 0; cy < FlightVolume.LEAF_WORDS_PER_BRICK; ++cy)
+                        nbEntryPending[cy] &= ~nbReached[cy];
 
-            if (otherScratch.TryFindNode(nextKey, out var hitOtherIndex))
-            {
-                meetActiveIndex = nextIndex;
-                meetOtherIndex  = hitOtherIndex;
-                return true;
-            }
+                    var exitLocal = MapNeighborEntryToExit(entryLocal, dir);
+                    var nextKey   = PackBrickKey(nbx, nby, nbz, nbComp);
 
-            var f = tentativeG + (Heuristic(nx, ny, nz, goalX, goalY, goalZ, cellSize, cellHeight) * LOCAL_HEURISTIC_WEIGHT);
-            activeScratch.OpenSet.Enqueue(nextIndex, f);
+                    if (TryRelaxBrickNeighbor
+                        (
+                            activeScratch,
+                            otherScratch,
+                            currentIndex,
+                            nextKey,
+                            exitLocal,
+                            entryLocal,
+                            tentativeG,
+                            nbCenter,
+                            goalPos,
+                            out meetActiveIndex,
+                            out meetOtherIndex
+                        ))
+                        return true;
+                }
         }
 
         return false;
     }
 
-    private static void BuildBidirectionalVoxelPath
+    private static bool TryRelaxBrickNeighbor
+    (
+        LocalBrickSearchScratch activeScratch,
+        LocalBrickSearchScratch otherScratch,
+        int                     currentIndex,
+        long                    nextKey,
+        int                     exitLocalInParent,
+        int                     entryLocalInChild,
+        float                   tentativeG,
+        Vector3                 nbCenter,
+        Vector3                 goalPos,
+        out int                 meetActiveIndex,
+        out int                 meetOtherIndex
+    )
+    {
+        meetActiveIndex = -1;
+        meetOtherIndex  = -1;
+
+        var exists = activeScratch.TryFindNode(nextKey, out var existingIndex);
+
+        if (exists &&
+            activeScratch.Nodes[existingIndex].Closed)
+            return false;
+
+        if (exists &&
+            tentativeG >= activeScratch.Nodes[existingIndex].G)
+            return false;
+
+        int nextIndex;
+
+        if (exists)
+        {
+            ref var existing = ref activeScratch.Nodes[existingIndex];
+            existing.ParentIndex       = currentIndex;
+            existing.ExitLocalInParent = (short)exitLocalInParent;
+            existing.EntryLocalInChild = (short)entryLocalInChild;
+            existing.G                 = tentativeG;
+            nextIndex                  = existingIndex;
+        }
+        else
+            nextIndex = activeScratch.AddNode(nextKey, currentIndex, exitLocalInParent, entryLocalInChild, tentativeG);
+
+        if (otherScratch.TryFindNode(nextKey, out var hitOtherIndex))
+        {
+            meetActiveIndex = nextIndex;
+            meetOtherIndex  = hitOtherIndex;
+            return true;
+        }
+
+        var f = tentativeG + (Vector3.Distance(nbCenter, goalPos) * LOCAL_HEURISTIC_WEIGHT);
+        activeScratch.OpenSet.Enqueue(nextIndex, f);
+        return false;
+    }
+
+    private static void BuildBidirectionalBrickPath
     (
         FlightVolume            volume,
-        LocalVoxelSearchScratch forwardScratch,
-        LocalVoxelSearchScratch backwardScratch,
+        LocalBrickSearchScratch forwardScratch,
+        LocalBrickSearchScratch backwardScratch,
         int                     meetForwardIndex,
         int                     meetBackwardIndex,
-        long                    endKey,
+        int                     endLocal,
         Vector3                 end,
+        AvoidanceConstraint?    avoidance,
         List<Vector3>           path
     )
     {
-        var cursor           = meetForwardIndex;
-        var maxForwardSteps  = forwardScratch.Nodes.Length + 1;
-        var forwardStepCount = 0;
+        var chain = forwardScratch.ChainBuffer;
+        chain.Clear();
+
+        var cursor        = meetForwardIndex;
+        var nextExitLocal = -1;
+        var maxSteps      = forwardScratch.Nodes.Length + 1;
+        var stepCount     = 0;
 
         while (cursor >= 0)
         {
-            if (++forwardStepCount > maxForwardSteps)
+            if (++stepCount > maxSteps)
                 break;
 
             ref readonly var node = ref forwardScratch.Nodes[cursor];
-
-            if (node.ParentIndex < 0)
-                break;
-
-            if (node.Key == endKey)
-                path.Add(end);
-            else
-            {
-                UnpackVoxelKey(node.Key, out var vx, out var vy, out var vz);
-                path.Add(volume.VoxelToWorldCenter(vx, vy, vz));
-            }
-
-            cursor = node.ParentIndex;
+            chain.Add(new(node.Key, node.EntryLocalInChild, nextExitLocal));
+            nextExitLocal = node.ExitLocalInParent;
+            cursor        = node.ParentIndex;
         }
 
-        path.Reverse();
+        chain.Reverse();
 
-        var backCursor = forwardScratch.Nodes[meetForwardIndex].Key == backwardScratch.Nodes[meetBackwardIndex].Key ?
-                             backwardScratch.Nodes[meetBackwardIndex].ParentIndex :
-                             meetBackwardIndex;
-        var maxBackwardSteps  = backwardScratch.Nodes.Length + 1;
-        var backwardStepCount = 0;
+        if (chain.Count == 0)
+            return;
+
+        ref readonly var meetBackNode = ref backwardScratch.Nodes[meetBackwardIndex];
+        chain[^1] = chain[^1] with
+        {
+            ExitLocal = meetBackNode.EntryLocalInChild
+        };
+
+        var backCursor   = meetBackNode.ParentIndex;
+        var curEntry     = (int)meetBackNode.ExitLocalInParent;
+        var maxBackSteps = backwardScratch.Nodes.Length + 1;
+        var backCount    = 0;
 
         while (backCursor >= 0)
         {
-            if (++backwardStepCount > maxBackwardSteps)
+            if (++backCount > maxBackSteps)
                 break;
 
             ref readonly var node = ref backwardScratch.Nodes[backCursor];
 
-            if (node.Key == endKey)
-                path.Add(end);
-            else
+            if (node.ParentIndex < 0)
             {
-                UnpackVoxelKey(node.Key, out var vx, out var vy, out var vz);
-                path.Add(volume.VoxelToWorldCenter(vx, vy, vz));
+                chain.Add(new(node.Key, curEntry, endLocal));
+                break;
             }
 
+            chain.Add(new(node.Key, curEntry, node.EntryLocalInChild));
+            curEntry   = node.ExitLocalInParent;
             backCursor = node.ParentIndex;
+        }
+
+        foreach (var step in chain)
+        {
+            UnpackBrickKey(step.Key, out var bx, out var by, out var bz, out _);
+
+            var l1Val    = GetL1Cell(volume, bx, by, bz);
+            var entryPos = LocalVoxelToWorldCenter(volume, bx, by, bz, step.EntryLocal);
+            AppendWaypoint(path, entryPos);
+
+            if (step.EntryLocal == step.ExitLocal ||
+                step.ExitLocal  < 0)
+                continue;
+
+            if (l1Val > 0)
+                ExtractBrickPath(volume, l1Val, bx, by, bz, step.EntryLocal, step.ExitLocal, avoidance, forwardScratch, path);
+            else
+                AppendWaypoint(path, LocalVoxelToWorldCenter(volume, bx, by, bz, step.ExitLocal));
+        }
+
+        AppendWaypoint(path, end);
+    }
+
+    private static int FloodFillBrick
+    (
+        FlightVolume volume,
+        int          l1Val,
+        int          seedLocalIdx,
+        Span<ulong>  reached
+    )
+    {
+        var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
+        var l2       = volume.L2Bits.AsSpan(wordBase, FlightVolume.LEAF_WORDS_PER_BRICK);
+
+        Span<ulong> empty = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+
+        for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+        {
+            empty[y]   = ~l2[y];
+            reached[y] = 0UL;
+        }
+
+        reached[seedLocalIdx >> 6] = 1UL << (seedLocalIdx & 63);
+
+        while (true)
+        {
+            var changed = false;
+
+            for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+            {
+                var cur = reached[y];
+                var next = cur                               |
+                           ((cur << 1) & BITBOARD_NOT_LEFT)  |
+                           ((cur >> 1) & BITBOARD_NOT_RIGHT) |
+                           (cur << 8)                        |
+                           (cur >> 8);
+
+                if (y > 0)
+                    next |= reached[y - 1];
+
+                if (y < FlightVolume.LEAF_WORDS_PER_BRICK - 1)
+                    next |= reached[y + 1];
+
+                next &= empty[y];
+
+                if (next == cur)
+                    continue;
+
+                reached[y] = next;
+                changed    = true;
+            }
+
+            if (!changed)
+                break;
+
+            for (var y = FlightVolume.LEAF_WORDS_PER_BRICK - 2; y >= 0; --y)
+            {
+                var cur  = reached[y];
+                var next = (cur | reached[y + 1]) & empty[y];
+
+                if (next != cur)
+                    reached[y] = next;
+            }
+        }
+
+        for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+            if (reached[y] != 0UL)
+                return (y << 6) | BitOperations.TrailingZeroCount(reached[y]);
+
+        return seedLocalIdx;
+    }
+
+    private static void ExtractBrickPath
+    (
+        FlightVolume            volume,
+        int                     l1Val,
+        int                     bx,
+        int                     by,
+        int                     bz,
+        int                     entryLocal,
+        int                     exitLocal,
+        AvoidanceConstraint?    avoidance,
+        LocalBrickSearchScratch scratch,
+        List<Vector3>           path
+    )
+    {
+        if (entryLocal == exitLocal)
+            return;
+
+        var entryPos = LocalVoxelToWorldCenter(volume, bx, by, bz, entryLocal);
+        var exitPos  = LocalVoxelToWorldCenter(volume, bx, by, bz, exitLocal);
+
+        if (FlightSpatialQuery.HasLineOfSight(volume, entryPos, exitPos, avoidance))
+        {
+            AppendWaypoint(path, exitPos);
+            return;
+        }
+
+        var wordBase = (l1Val - 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
+        var l2       = volume.L2Bits.AsSpan(wordBase, FlightVolume.LEAF_WORDS_PER_BRICK);
+
+        Span<ulong> empty = stackalloc ulong[FlightVolume.LEAF_WORDS_PER_BRICK];
+
+        for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+            empty[y] = ~l2[y];
+
+        var layers = scratch.BfsLayers;
+        Array.Clear(layers, 0, FlightVolume.LEAF_WORDS_PER_BRICK);
+        layers[entryLocal >> 6] = 1UL << (entryLocal & 63);
+
+        var exitY   = exitLocal >> 6;
+        var exitBit = 1UL       << (exitLocal & 63);
+        var depth   = 0;
+
+        while (depth                                                                   < FlightVolume.BLOCK_CELL_COUNT - 1 &&
+               (layers[(depth * FlightVolume.LEAF_WORDS_PER_BRICK) + exitY] & exitBit) == 0UL)
+        {
+            var curOff  = depth       * FlightVolume.LEAF_WORDS_PER_BRICK;
+            var nextOff = (depth + 1) * FlightVolume.LEAF_WORDS_PER_BRICK;
+            var any     = false;
+
+            for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+            {
+                var c = layers[curOff + y];
+                var n = c                               |
+                        ((c << 1) & BITBOARD_NOT_LEFT)  |
+                        ((c >> 1) & BITBOARD_NOT_RIGHT) |
+                        (c << 8)                        |
+                        (c >> 8);
+
+                if (y > 0)
+                    n |= layers[curOff + y - 1];
+
+                if (y < FlightVolume.LEAF_WORDS_PER_BRICK - 1)
+                    n |= layers[curOff + y + 1];
+
+                n &= empty[y];
+
+                if (n != c)
+                    any = true;
+
+                layers[nextOff + y] = n;
+            }
+
+            depth++;
+
+            if (!any)
+                break;
+        }
+
+        if ((layers[(depth * FlightVolume.LEAF_WORDS_PER_BRICK) + exitY] & exitBit) == 0UL)
+            return;
+
+        var rev = scratch.ReverseLocalBuffer;
+        rev.Clear();
+
+        var cur = exitLocal;
+        rev.Add(cur);
+
+        for (var d = depth - 1; d >= 0; --d)
+        {
+            var cx  = cur                               & FlightVolume.BLOCK_MASK;
+            var cz  = (cur >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK;
+            var cy  = cur >> (FlightVolume.BLOCK_SHIFT * 2);
+            var off = d * FlightVolume.LEAF_WORDS_PER_BRICK;
+
+            for (var dir = 0; dir < 6; ++dir)
+            {
+                var nx = cx + NeighborDX[dir];
+                var ny = cy + NeighborDY[dir];
+                var nz = cz + NeighborDZ[dir];
+
+                if ((uint)nx >= FlightVolume.BLOCK_DIM ||
+                    (uint)ny >= FlightVolume.BLOCK_DIM ||
+                    (uint)nz >= FlightVolume.BLOCK_DIM)
+                    continue;
+
+                if ((layers[off + ny] & (1UL << ((nz << FlightVolume.BLOCK_SHIFT) | nx))) == 0UL)
+                    continue;
+
+                cur = FlightVolume.GetLocalIndex(nx, ny, nz);
+                rev.Add(cur);
+                break;
+            }
+        }
+
+        for (var i = rev.Count - 2; i >= 0; --i)
+            AppendWaypoint(path, LocalVoxelToWorldCenter(volume, bx, by, bz, rev[i]));
+    }
+
+    private static int FindAnyExitVoxelOnFace
+    (
+        ReadOnlySpan<ulong> reached,
+        int                 dir
+    )
+    {
+        switch (dir)
+        {
+            case 0:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var m = reached[y] & BITBOARD_COL_X7;
+
+                    if (m != 0UL)
+                        return (y << 6) | BitOperations.TrailingZeroCount(m);
+                }
+
+                return -1;
+            case 1:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var m = reached[y] & BITBOARD_COL_X0;
+
+                    if (m != 0UL)
+                        return (y << 6) | BitOperations.TrailingZeroCount(m);
+                }
+
+                return -1;
+            case 2:
+                return reached[7] != 0UL ?
+                           (7 << 6) | BitOperations.TrailingZeroCount(reached[7]) :
+                           -1;
+            case 3:
+                return reached[0] != 0UL ?
+                           BitOperations.TrailingZeroCount(reached[0]) :
+                           -1;
+            case 4:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var m = reached[y] & BITBOARD_ROW_Z7;
+
+                    if (m != 0UL)
+                        return (y << 6) | BitOperations.TrailingZeroCount(m);
+                }
+
+                return -1;
+            default:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var m = reached[y] & BITBOARD_ROW_Z0;
+
+                    if (m != 0UL)
+                        return (y << 6) | BitOperations.TrailingZeroCount(m);
+                }
+
+                return -1;
         }
     }
 
-    private static bool IsEmptyL1Block
+    private static bool ComputeFaceEntryOverlap
+    (
+        FlightVolume        volume,
+        ReadOnlySpan<ulong> curReached,
+        int                 nbL1,
+        int                 dir,
+        Span<ulong>         nbEntryPending
+    )
+    {
+        var nbL2 = volume.L2Bits.AsSpan((nbL1 - 1) * FlightVolume.LEAF_WORDS_PER_BRICK, FlightVolume.LEAF_WORDS_PER_BRICK);
+        nbEntryPending.Clear();
+
+        var any = false;
+
+        switch (dir)
+        {
+            case 0:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var overlap = ((curReached[y] & BITBOARD_COL_X7) >> 7) & ~nbL2[y] & BITBOARD_COL_X0;
+                    nbEntryPending[y] = overlap;
+
+                    if (overlap != 0UL)
+                        any = true;
+                }
+
+                return any;
+            case 1:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var overlap = ((curReached[y] & BITBOARD_COL_X0) << 7) & ~nbL2[y] & BITBOARD_COL_X7;
+                    nbEntryPending[y] = overlap;
+
+                    if (overlap != 0UL)
+                        any = true;
+                }
+
+                return any;
+            case 2:
+                nbEntryPending[0] = curReached[7] & ~nbL2[0];
+                return nbEntryPending[0] != 0UL;
+            case 3:
+                nbEntryPending[7] = curReached[0] & ~nbL2[7];
+                return nbEntryPending[7] != 0UL;
+            case 4:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var overlap = (curReached[y] >> 56) & ~nbL2[y] & BITBOARD_ROW_Z0;
+                    nbEntryPending[y] = overlap;
+
+                    if (overlap != 0UL)
+                        any = true;
+                }
+
+                return any;
+            default:
+                for (var y = 0; y < FlightVolume.LEAF_WORDS_PER_BRICK; ++y)
+                {
+                    var overlap = ((curReached[y] & BITBOARD_ROW_Z0) << 56) & ~nbL2[y] & BITBOARD_ROW_Z7;
+                    nbEntryPending[y] = overlap;
+
+                    if (overlap != 0UL)
+                        any = true;
+                }
+
+                return any;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int MapExitToNeighborEntry
+    (
+        int exitLocal,
+        int dir
+    ) =>
+        dir switch
+        {
+            0 => exitLocal & ~7,
+            1 => exitLocal | 7,
+            2 => exitLocal & 63,
+            3 => exitLocal | (7 << 6),
+            4 => exitLocal & ~(7 << 3),
+            _ => exitLocal | (7 << 3)
+        };
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int MapNeighborEntryToExit
+    (
+        int entryLocal,
+        int dir
+    ) =>
+        dir switch
+        {
+            0 => entryLocal | 7,
+            1 => entryLocal & ~7,
+            2 => entryLocal | (7 << 6),
+            3 => entryLocal & 63,
+            4 => entryLocal | (7 << 3),
+            _ => entryLocal & ~(7 << 3)
+        };
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetL1Cell
     (
         FlightVolume volume,
-        int          vx,
-        int          vy,
-        int          vz
+        int          bx,
+        int          by,
+        int          bz
     )
     {
         var l0Val = volume.L0Cells[volume.GetL0Index
-                                       (vx >> FlightVolume.REGION_VOXEL_SHIFT, vy >> FlightVolume.REGION_VOXEL_SHIFT, vz >> FlightVolume.REGION_VOXEL_SHIFT)];
+                                       (bx >> FlightVolume.BLOCK_SHIFT, by >> FlightVolume.BLOCK_SHIFT, bz >> FlightVolume.BLOCK_SHIFT)];
 
-        return l0Val switch
-        {
-            FlightVolume.CELL_EMPTY => true,
-            FlightVolume.CELL_SOLID => false,
-            _ => volume.L1Cells[((l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT) +
-                                FlightVolume.GetLocalIndex
-                                (
-                                    (vx >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK,
-                                    (vy >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK,
-                                    (vz >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK
-                                )] ==
-                 FlightVolume.CELL_EMPTY
-        };
+        if (l0Val <= 0)
+            return l0Val;
+
+        return volume.L1Cells[((l0Val - 1) * FlightVolume.BLOCK_CELL_COUNT) +
+                              FlightVolume.GetLocalIndex
+                              (
+                                  bx & FlightVolume.BLOCK_MASK,
+                                  by & FlightVolume.BLOCK_MASK,
+                                  bz & FlightVolume.BLOCK_MASK
+                              )];
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 BrickToWorldCenter
+    (
+        FlightVolume volume,
+        int          bx,
+        int          by,
+        int          bz
+    ) =>
+        new
+        (
+            volume.BoundsMin.X + ((bx + 0.5f) * FlightVolume.BLOCK_DIM * volume.LeafCellSize),
+            volume.BoundsMin.Y + ((by + 0.5f) * FlightVolume.BLOCK_DIM * volume.LeafCellHeight),
+            volume.BoundsMin.Z + ((bz + 0.5f) * FlightVolume.BLOCK_DIM * volume.LeafCellSize)
+        );
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 LocalVoxelToWorldCenter
+    (
+        FlightVolume volume,
+        int          bx,
+        int          by,
+        int          bz,
+        int          localIdx
+    ) =>
+        volume.VoxelToWorldCenter
+        (
+            (bx << FlightVolume.BLOCK_SHIFT) + (localIdx & FlightVolume.BLOCK_MASK),
+            (by << FlightVolume.BLOCK_SHIFT) + (localIdx >> (FlightVolume.BLOCK_SHIFT * 2)),
+            (bz << FlightVolume.BLOCK_SHIFT) + ((localIdx >> FlightVolume.BLOCK_SHIFT) & FlightVolume.BLOCK_MASK)
+        );
 
     private static List<Vector3> SmoothByLineOfSight
     (
@@ -1559,47 +2038,32 @@ public sealed class FlightPlanner : IFlightPlanner
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static long PackVoxelKey
+    private static long PackBrickKey
     (
-        int vx,
-        int vy,
-        int vz
+        int bx,
+        int by,
+        int bz,
+        int compId
     ) =>
-        (uint)vx               |
-        ((long)(uint)vy << 20) |
-        ((long)(uint)vz << 40);
+        (uint)bx                   |
+        ((long)(uint)by     << 16) |
+        ((long)(uint)bz     << 32) |
+        ((long)(uint)compId << 48);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void UnpackVoxelKey
+    private static void UnpackBrickKey
     (
         long    key,
-        out int vx,
-        out int vy,
-        out int vz
+        out int bx,
+        out int by,
+        out int bz,
+        out int compId
     )
     {
-        vx = (int)(key         & 0xFFFFFL);
-        vy = (int)((key >> 20) & 0xFFFFFL);
-        vz = (int)((key >> 40) & 0xFFFFFL);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float Heuristic
-    (
-        int   ax,
-        int   ay,
-        int   az,
-        int   bx,
-        int   by,
-        int   bz,
-        float cellSize,
-        float cellHeight
-    )
-    {
-        var dx = (ax - bx) * cellSize;
-        var dy = (ay - by) * cellHeight;
-        var dz = (az - bz) * cellSize;
-        return MathF.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        bx     = (int)(key         & 0xFFFFL);
+        by     = (int)((key >> 16) & 0xFFFFL);
+        bz     = (int)((key >> 32) & 0xFFFFL);
+        compId = (int)((key >> 48) & 0xFFFFL);
     }
 
     private static float ComputeAvoidancePenalty
