@@ -47,7 +47,7 @@ Copyright (c) 2021 Oleg Stepanischev
 
 ## 项目渊源
 
-Navex 最初起源于对 [awgil/ffxiv_navmesh](https://github.com/awgil/ffxiv_navmesh)（原作者 `veyn`）的本地化与改进。相关项目的名称、代码与权利归其各自权利人所有；Navex 的许可证不授予任何第三方项目的权利。
+Navex 最初起源于对 [awgil/ffxiv_navmesh](https://github.com/awgil/ffxiv_navmesh)（原作者 `veyn`）的本地化与改进，但当前 Navex 代码已完全重写，不包含 ffxiv_navmesh 的代码。此处仅作项目渊源致谢；相关项目的名称与权利归其各自权利人所有，Navex 的许可证不授予任何第三方项目的权利。
 
 ## 商标与游戏素材
 
