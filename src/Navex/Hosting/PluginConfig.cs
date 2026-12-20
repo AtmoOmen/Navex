@@ -29,6 +29,8 @@ public sealed class PluginConfig : IPluginConfiguration
 
     public DTRClickAction DTRIdleLeftClick { get; set; } = DTRClickAction.ToggleMainWindow;
 
+    public DTRClickAction DTRIdleRightClick { get; set; } = DTRClickAction.None;
+
     public DTRClickAction DTRMovingLeftClick { get; set; } = DTRClickAction.TogglePause;
 
     public DTRClickAction DTRMovingRightClick { get; set; } = DTRClickAction.StopMovement;

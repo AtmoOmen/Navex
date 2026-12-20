@@ -466,6 +466,7 @@ internal sealed class SettingsView
                     DrawCheckbox(loc.ShowDTRPrefix, config.ShowDTRPrefix, value => config.ShowDTRPrefix = value);
                     ImGui.Spacing();
                     DrawDTRClickCombo(loc, loc.DTRIdleLeftClick,    config.DTRIdleLeftClick,    IdleClickActions,   value => config.DTRIdleLeftClick    = value);
+                    DrawDTRClickCombo(loc, loc.DTRIdleRightClick,   config.DTRIdleRightClick,   IdleClickActions,   value => config.DTRIdleRightClick   = value);
                     DrawDTRClickCombo(loc, loc.DTRMovingLeftClick,  config.DTRMovingLeftClick,  MovingClickActions, value => config.DTRMovingLeftClick  = value);
                     DrawDTRClickCombo(loc, loc.DTRMovingRightClick, config.DTRMovingRightClick, MovingClickActions, value => config.DTRMovingRightClick = value);
                 }

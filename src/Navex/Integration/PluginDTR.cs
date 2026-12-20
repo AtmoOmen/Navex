@@ -71,9 +71,10 @@ internal sealed class PluginDTR
         var territoryID = worldState.CurrentTerritoryID;
         var groundReady = dataLoader.IsGroundReady;
         var flightReady = dataLoader.IsFlightReady;
+        var actions     = GetClickActions(config, moveState != NavigationMoveState.Idle);
 
         var signature =
-            $"{(int)config.UILanguage}|{config.ShowDTRPrefix}|{(int)config.DTRIdleLeftClick}|{(int)config.DTRMovingLeftClick}|{(int)config.DTRMovingRightClick}|{territoryID}|{groundReady}|{flightReady}|{groundPct}|{flightPct}|{(int)moveState}|{diag.RemainingWaypointCount}|{activeQuery}";
+            $"{(int)config.UILanguage}|{config.ShowDTRPrefix}|{(int)actions.Left}|{(int)actions.Right}|{territoryID}|{groundReady}|{flightReady}|{groundPct}|{flightPct}|{(int)moveState}|{diag.RemainingWaypointCount}|{activeQuery}";
 
         if (string.Equals(signature, lastSignature, StringComparison.Ordinal))
             return;
@@ -82,34 +83,30 @@ internal sealed class PluginDTR
 
         var loc = new Localization(config.UILanguage);
         dtrBarEntry.Text    = BuildEntryText(loc, config, moveState, groundReady, groundPct, flightPct);
-        dtrBarEntry.Tooltip = BuildTooltip(loc, config, territoryID, moveState, diag, groundReady, flightReady, groundPct, flightPct, activeQuery);
+        dtrBarEntry.Tooltip = BuildTooltip(loc, actions, territoryID, moveState, diag, groundReady, flightReady, groundPct, flightPct, activeQuery);
     }
+
+    private static (DTRClickAction Left, DTRClickAction Right) GetClickActions
+    (
+        PluginConfig config,
+        bool         isMoving
+    ) =>
+        isMoving ?
+            (config.DTRMovingLeftClick, config.DTRMovingRightClick) :
+            (config.DTRIdleLeftClick, config.DTRIdleRightClick);
 
     private void OnClick
     (
         DtrInteractionEvent interaction
     )
     {
-        var config   = configStore.Current;
-        var isMoving = moveExecutor.IsBusy;
-        var isRight  = interaction.ClickType == MouseClickType.Right;
-
-        DTRClickAction action;
-
-        if (isMoving)
-        {
-            action = isRight ?
-                         config.DTRMovingRightClick :
-                         config.DTRMovingLeftClick;
-        }
-        else
-        {
-            action = isRight ?
-                         DTRClickAction.None :
-                         config.DTRIdleLeftClick;
-        }
-
-        ExecuteClickAction(action);
+        var actions = GetClickActions(configStore.Current, moveExecutor.IsBusy);
+        ExecuteClickAction
+        (
+            interaction.ClickType == MouseClickType.Right ?
+                actions.Right :
+                actions.Left
+        );
     }
 
     private void ExecuteClickAction
@@ -235,16 +232,16 @@ internal sealed class PluginDTR
 
     private SeString BuildTooltip
     (
-        Localization              loc,
-        PluginConfig              config,
-        uint                      territoryID,
-        NavigationMoveState       moveState,
-        NavigationMoveDiagnostics diag,
-        bool                      groundReady,
-        bool                      flightReady,
-        int                       groundPct,
-        int                       flightPct,
-        int                       activeQuery
+        Localization                                loc,
+        (DTRClickAction Left, DTRClickAction Right) actions,
+        uint                                        territoryID,
+        NavigationMoveState                         moveState,
+        NavigationMoveDiagnostics                   diag,
+        bool                                        groundReady,
+        bool                                        flightReady,
+        int                                         groundPct,
+        int                                         flightPct,
+        int                                         activeQuery
     )
     {
         var territory     = worldState.GetLuminaRow<TerritoryType>(territoryID);
@@ -280,16 +277,11 @@ internal sealed class PluginDTR
         if (activeQuery > 0)
             lines.Add($"{loc.Queries}: {activeQuery}");
 
-        if (moveState != NavigationMoveState.Idle)
-        {
-            if (config.DTRMovingLeftClick != DTRClickAction.None)
-                lines.Add($"{loc.LeftClickHint}: {loc.FormatDTRClickAction(config.DTRMovingLeftClick)}");
+        if (actions.Left != DTRClickAction.None)
+            lines.Add($"{loc.LeftClickHint}: {loc.FormatDTRClickAction(actions.Left)}");
 
-            if (config.DTRMovingRightClick != DTRClickAction.None)
-                lines.Add($"{loc.RightClickHint}: {loc.FormatDTRClickAction(config.DTRMovingRightClick)}");
-        }
-        else if (config.DTRIdleLeftClick != DTRClickAction.None)
-            lines.Add($"{loc.LeftClickHint}: {loc.FormatDTRClickAction(config.DTRIdleLeftClick)}");
+        if (actions.Right != DTRClickAction.None)
+            lines.Add($"{loc.RightClickHint}: {loc.FormatDTRClickAction(actions.Right)}");
 
         using var rented = new RentedSeStringBuilder();
         rented.Builder.Append(string.Join("\n", lines));

@@ -232,6 +232,9 @@ internal readonly struct Localization
     public string DTRIdleLeftClick => Select
         ("空闲时左键点击", "Left-click when idle", "待機時の左クリック", "Linksklick im Leerlauf", "Clic gauche au repos", "空閒時左鍵點擊", "대기 시 왼쪽 클릭");
 
+    public string DTRIdleRightClick => Select
+        ("空闲时右键点击", "Right-click when idle", "待機時の右クリック", "Rechtsklick im Leerlauf", "Clic droit au repos", "空閒時右鍵點擊", "대기 시 오른쪽 클릭");
+
     public string DTRMovingLeftClick => Select
         ("移动时左键点击", "Left-click while moving", "移動時の左クリック", "Linksklick in Bewegung", "Clic gauche en déplacement", "移動時左鍵點擊", "이동 중 왼쪽 클릭");
 
@@ -566,9 +569,10 @@ internal readonly struct Localization
         DTRClickAction.ToggleMainWindow => Select("开关主窗口",     "Toggle window",  "ウィンドウ開閉",   "Fenster umschalten", "Basculer fenêtre", "開關主視窗", "창 열기/닫기"),
         DTRClickAction.TogglePause      => Select("暂停 / 继续移动", "Pause / Resume", "一時停止 / 再開", "Pause / Weiter",     "Pause / Reprendre", "暫停 / 繼續移動", "일시정지 / 재개"),
         DTRClickAction.StopMovement     => Select("停止移动",      "Stop movement",  "移動停止",      "Bewegung stoppen",   "Arrêter déplacement", "停止移動", "이동 중지"),
-        DTRClickAction.ReloadNavmesh    => Select("重载导航缓存",    "Reload navmesh",       "ナビ再読込",       "Navmesh neu laden",   "Recharger navigation",    "重載導航快取",    "탐색 다시 로드"),
-        DTRClickAction.MoveToFlag       => Select("寻路移动到地图标点", "Navigate to map flag", "地図のフラッグへ移動", "Zur Kartenmarkierung", "Naviguer vers le drapeau", "尋路移動到地圖旗標", "지도 깃발로 이동"),
-        _                               => Select("无动作",       "None",                 "なし",           "Keine",               "Aucune",                  "無動作",       "없음")
+        DTRClickAction.ReloadNavmesh    => Select("重载导航缓存",    "Reload navmesh", "ナビ再読込",     "Navmesh neu laden",  "Recharger navigation", "重載導航快取", "탐색 다시 로드"),
+        DTRClickAction.MoveToFlag => Select
+            ("寻路移动到地图标点", "Navigate to map flag", "地図のフラッグへ移動", "Zur Kartenmarkierung", "Naviguer vers le drapeau", "尋路移動到地圖旗標", "지도 깃발로 이동"),
+        _ => Select("无动作", "None", "なし", "Keine", "Aucune", "無動作", "없음")
     };
 
     private string Select
