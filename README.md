@@ -77,23 +77,15 @@
 
 ## 许可证
 
-本项目以 **source-available（源码可见）** 方式发布，采用 [PolyForm Noncommercial License 1.0.0](LICENSE)。这不是 OSI 定义下的开源许可证，公开源码不代表可以将其用于商业目的。
+本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，源码可见，但不是开源许可证。非商业目的下可学习、使用、修改与分发；分发时须保留 LICENSE 及其中 `Required Notice`。
 
-在遵守许可证的前提下，你可以出于非商业目的学习、使用、修改和分发本项目，包括个人研究、学习、业余项目，以及慈善、教育、公共研究等非商业组织的使用。分发本项目的全部或部分内容（包括修改版）时，必须同时提供许可证条款或其链接，并保留以下声明：
+直播/视频变现、打赏、赞助与企业内部使用不受限制。除此之外，禁止出售本项目或将其用于付费插件、付费仓库、付费服务等商业用途；本项目不提供商业授权。
 
-> Required Notice: Copyright © 2026 AtmoOmen (https://github.com/AtmoOmen/Navex)
-
-以下使用不受上述非商业限制：使用 Navex 进行直播、录制或发布视频，即使因此获得广告、订阅、打赏、捐赠、赞助等收入；因使用或开发 Navex 接受捐赠或赞助（捐赠者或赞助者不因此获得本项目的额外权利）；以及企业或其他组织内部使用。
-
-除此之外，不得将本项目用于商业目的。例如，不得出售本项目或其修改版，不得将其作为付费插件、付费插件仓库、付费服务或收费代练/自动化服务的组成部分，也不得通过收费访问等方式变相出售。本项目不提供商业授权，超出许可证及上述额外许可范围的商业用途不被允许。
-
-本许可证不允许你转授或转让其中授予的权利。以上仅为便于理解的摘要，不构成法律意见；如摘要与 [LICENSE](LICENSE) 不一致，以 LICENSE 的英文原文（包括其中的 Additional Permissions）为准。
-
-第三方组件仍受其各自许可证约束，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 致谢与渊源
 
-- 本项目最初起源于对 [awgil/ffxiv_navmesh](https://github.com/awgil/ffxiv_navmesh)（原作者 `veyn`）的本地化与改进，现已演进为底层架构、构建管线、寻路算法与对外 IPC 均完全重写的独立导航项目；当前代码不包含 ffxiv_navmesh 的代码。
+- 本项目最初起源于对 [awgil/ffxiv_navmesh](https://github.com/awgil/ffxiv_navmesh)（原作者 `veyn`）的本地化与改进，现已完全重写，当前代码不包含 ffxiv_navmesh 的代码。
 - 导航网格构建与查询基于 [DotRecast](src/DotRecast/LICENSE.txt)（zlib License）。
 
 ## 免责声明
