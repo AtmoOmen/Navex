@@ -21,7 +21,7 @@ public static class CollisionMaterial
         var mat = (CollisionMaterialFlags)material;
 
         if ((mat & (CollisionMaterialFlags.SwimSurface | CollisionMaterialFlags.DiveEntry)) != 0)
-            return PrimitiveFlags.WaterSurface | PrimitiveFlags.FlyThrough;
+            return PrimitiveFlags.SwimSurface | PrimitiveFlags.FlyThrough;
 
         var flags = PrimitiveFlags.None;
 

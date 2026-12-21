@@ -17,30 +17,28 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
         []
     );
 
+    private static readonly DtQueryDefaultFilter LandableFilter = new
+    (
+        (int)(NavmeshPolyFlags.Ground      | NavmeshPolyFlags.Water),
+        (int)(NavmeshPolyFlags.Unreachable | NavmeshPolyFlags.Unlandable),
+        []
+    );
+
     public Vector3? FindNearestPoint
     (
         GroundNavData data,
         Vector3       point,
         Vector3       halfExtents
-    )
-    {
-        ArgumentNullException.ThrowIfNull(data);
+    ) =>
+        FindNearestPoint(data, point, halfExtents, GroundAndWaterFilter);
 
-        var query = new DtNavMeshQuery(data.Mesh);
-        var status = query.FindNearestPoly
-        (
-            point.ToRecast(),
-            halfExtents.ToRecast(),
-            GroundAndWaterFilter,
-            out var nearestRef,
-            out var nearestPt,
-            out _
-        );
-
-        return status.Succeeded() && nearestRef != 0 ?
-                   nearestPt.ToSystem() :
-                   null;
-    }
+    public Vector3? FindNearestLandablePoint
+    (
+        GroundNavData data,
+        Vector3       point,
+        Vector3       halfExtents
+    ) =>
+        FindNearestPoint(data, point, halfExtents, LandableFilter);
 
     public Vector3? FindRandomPointAroundCircle
     (
@@ -88,31 +86,16 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
         GroundNavData data,
         Vector3       point,
         float         halfExtentY = 5f
-    )
-    {
-        ArgumentNullException.ThrowIfNull(data);
+    ) =>
+        IsPointOnMesh(data, point, halfExtentY, GroundAndWaterFilter);
 
-        var query = new DtNavMeshQuery(data.Mesh);
-        var status = query.FindNearestPoly
-        (
-            point.ToRecast(),
-            new(0.25f, halfExtentY, 0.25f),
-            GroundAndWaterFilter,
-            out var polyRef,
-            out var nearestPt,
-            out _
-        );
-
-        if (status.Failed() ||
-            polyRef == 0)
-            return false;
-
-        var nearest = nearestPt.ToSystem();
-        var dx      = nearest.X - point.X;
-        var dz      = nearest.Z - point.Z;
-        return (dx * dx) + (dz * dz)          <= 0.35f * 0.35f &&
-               MathF.Abs(nearest.Y - point.Y) <= halfExtentY;
-    }
+    public bool IsPointLandable
+    (
+        GroundNavData data,
+        Vector3       point,
+        float         halfExtentY = 5f
+    ) =>
+        IsPointOnMesh(data, point, halfExtentY, LandableFilter);
 
     public bool IsConnected
     (
@@ -229,5 +212,63 @@ public sealed class GroundSpatialQuery : IGroundSpatialQuery
             return false;
 
         return path[pathCount - 1] == toRef;
+    }
+
+    private static Vector3? FindNearestPoint
+    (
+        GroundNavData        data,
+        Vector3              point,
+        Vector3              halfExtents,
+        DtQueryDefaultFilter filter
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        var query = new DtNavMeshQuery(data.Mesh);
+        var status = query.FindNearestPoly
+        (
+            point.ToRecast(),
+            halfExtents.ToRecast(),
+            filter,
+            out var nearestRef,
+            out var nearestPt,
+            out _
+        );
+
+        return status.Succeeded() && nearestRef != 0 ?
+                   nearestPt.ToSystem() :
+                   null;
+    }
+
+    private static bool IsPointOnMesh
+    (
+        GroundNavData        data,
+        Vector3              point,
+        float                halfExtentY,
+        DtQueryDefaultFilter filter
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        var query = new DtNavMeshQuery(data.Mesh);
+        var status = query.FindNearestPoly
+        (
+            point.ToRecast(),
+            new(0.25f, halfExtentY, 0.25f),
+            filter,
+            out var polyRef,
+            out var nearestPt,
+            out _
+        );
+
+        if (status.Failed() ||
+            polyRef == 0)
+            return false;
+
+        var nearest = nearestPt.ToSystem();
+        var dx      = nearest.X - point.X;
+        var dz      = nearest.Z - point.Z;
+        return (dx * dx) + (dz * dz)          <= 0.35f * 0.35f &&
+               MathF.Abs(nearest.Y - point.Y) <= halfExtentY;
     }
 }

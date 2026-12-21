@@ -110,6 +110,7 @@ public sealed class HybridSpatialQuery
         {
             var best = SearchGroundRadius
             (
+                ground.Mesh,
                 query,
                 connectivity,
                 ground.DiveLayer,
@@ -148,6 +149,7 @@ public sealed class HybridSpatialQuery
 
     private static GroundCandidate? SearchGroundRadius
     (
+        DtNavMesh               mesh,
         DtNavMeshQuery          query,
         GroundConnectivityIndex connectivity,
         DiveLayerData           diveLayer,
@@ -224,6 +226,9 @@ public sealed class HybridSpatialQuery
                 }
             }
 
+            var isLandable = !mesh.GetPolyFlags(polyRef, out var polyFlags).Succeeded() ||
+                             (polyFlags & (int)NavmeshPolyFlags.Unlandable) == 0;
+
             int tier;
 
             if (isReachable)
@@ -231,6 +236,7 @@ public sealed class HybridSpatialQuery
             else if (useFlightContext    &&
                      hasPlayerFlightNode &&
                      isFlightConnected   &&
+                     isLandable          &&
                      componentArea >= MIN_FLIGHT_LANDING_COMPONENT_AREA)
                 tier = 2;
             else if (componentArea >= MIN_MAJOR_COMPONENT_AREA)

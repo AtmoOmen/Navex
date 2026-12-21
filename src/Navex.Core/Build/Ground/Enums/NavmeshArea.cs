@@ -34,5 +34,8 @@ public enum NavmeshArea
     Shortcut = 7,
 
     /// <summary>可游泳水面区域。</summary>
-    Water = 8
+    Water = 8,
+
+    /// <summary>常规可行走但禁止飞行着陆的地面。</summary>
+    UnlandableGround = 9
 }

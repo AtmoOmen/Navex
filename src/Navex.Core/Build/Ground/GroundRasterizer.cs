@@ -133,7 +133,7 @@ internal static class GroundRasterizer
         if (flags.HasFlag(PrimitiveFlags.ForceUnwalkable))
             return RcRecast.RC_NULL_AREA;
 
-        if (flags.HasFlag(PrimitiveFlags.WaterSurface))
+        if (flags.HasFlag(PrimitiveFlags.SwimSurface))
         {
             return crossY > 0f ?
                        (int)NavmeshArea.Water :
@@ -143,14 +143,13 @@ internal static class GroundRasterizer
         if (flags.HasFlag(PrimitiveFlags.ForceWalkable))
             return (int)NavmeshArea.Ground;
 
-        if (flags.HasFlag(PrimitiveFlags.Unlandable))
-            return RcRecast.RC_NULL_AREA;
-
         if (crossY          <= 0f ||
             crossY * crossY < walkableNormalThresholdSq * lenSq)
             return RcRecast.RC_NULL_AREA;
 
-        return (int)NavmeshArea.Ground;
+        return flags.HasFlag(PrimitiveFlags.Unlandable) ?
+                   (int)NavmeshArea.UnlandableGround :
+                   (int)NavmeshArea.Ground;
     }
 
     public static AABB TransformBounds

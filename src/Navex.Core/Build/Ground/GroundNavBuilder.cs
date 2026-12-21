@@ -429,9 +429,10 @@ public sealed class GroundNavBuilder : IGroundBuilder
         {
             var (area, flags) = pmesh.areas[i] switch
             {
-                0                      => (NavmeshArea.Null, NavmeshPolyFlags.None),
-                (int)NavmeshArea.Water => (NavmeshArea.Water, NavmeshPolyFlags.Water),
-                _                      => (NavmeshArea.Ground, NavmeshPolyFlags.Ground)
+                0                                 => (NavmeshArea.Null, NavmeshPolyFlags.None),
+                (int)NavmeshArea.Water            => (NavmeshArea.Water, NavmeshPolyFlags.Water),
+                (int)NavmeshArea.UnlandableGround => (NavmeshArea.UnlandableGround, NavmeshPolyFlags.Ground | NavmeshPolyFlags.Unlandable),
+                _                                 => (NavmeshArea.Ground, NavmeshPolyFlags.Ground)
             };
             pmesh.areas[i] = (int)area;
             pmesh.flags[i] = (int)flags;
