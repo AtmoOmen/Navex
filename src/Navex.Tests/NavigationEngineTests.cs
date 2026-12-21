@@ -45,7 +45,7 @@ public sealed class NavigationEngineTests
             Assert.NotEmpty(flightPath.Steps);
 
             var navData    = new NavData("test-open", groundData, flightData, LogicalLinkSet.Empty);
-            var hybridPath = hybridPlanner.Plan(navData, new(from, to, true));
+            var hybridPath = hybridPlanner.Plan(navData, new(from, to));
             Assert.True(hybridPath.Succeeded);
         }
         finally

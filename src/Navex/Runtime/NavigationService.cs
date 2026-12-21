@@ -64,8 +64,6 @@ public sealed class NavigationService : IDisposable
     }
 
     private readonly NavDataStore                  store;
-    private readonly IGroundPlanner                groundPlanner;
-    private readonly IFlightPlanner                flightPlanner;
     private readonly IHybridPlanner                hybridPlanner;
     private readonly IGroundSpatialQuery           groundQuery;
     private readonly IFlightSpatialQuery           flightQuery;
@@ -85,8 +83,6 @@ public sealed class NavigationService : IDisposable
     public NavigationService
     (
         NavDataStore        store,
-        IGroundPlanner      groundPlanner,
-        IFlightPlanner      flightPlanner,
         IHybridPlanner      hybridPlanner,
         IGroundSpatialQuery groundQuery,
         IFlightSpatialQuery flightQuery,
@@ -97,8 +93,6 @@ public sealed class NavigationService : IDisposable
     )
     {
         this.store         = store;
-        this.groundPlanner = groundPlanner;
-        this.flightPlanner = flightPlanner;
         this.hybridPlanner = hybridPlanner;
         this.groundQuery   = groundQuery;
         this.flightQuery   = flightQuery;
@@ -270,8 +264,9 @@ public sealed class NavigationService : IDisposable
         if (store.Current is not { } navData)
             return null;
 
-        var referencePos    = worldState.ReferencePosition;
-        var isRefUnderwater = navData.Ground?.DiveLayer.IsUnderwater(referencePos) == true;
+        var referencePos = worldState.ReferencePosition;
+        var isRefUnderwater = gameControl.IsDiving() ||
+                              navData.Ground?.DiveLayer.IsUnderwater(referencePos) == true;
         var useFlight = (isRefUnderwater || gameControl.IsFlightZoneAllowed()) &&
                         navData.Flight != null;
 
@@ -297,9 +292,9 @@ public sealed class NavigationService : IDisposable
 
     public FlagResolveStatus TryResolveFlagPoint
     (
-        out Vector3        position,
-        NavigationPlanMode mode            = NavigationPlanMode.Hybrid,
-        float              minSearchRadius = 5f
+        out Vector3    position,
+        NavigationMode mode            = NavigationMode.Hybrid,
+        float          minSearchRadius = 5f
     )
     {
         position = default;
@@ -313,16 +308,17 @@ public sealed class NavigationService : IDisposable
         if (store.Current is not { } navData)
             return FlagResolveStatus.NavDataNotReady;
 
-        var isRefUnderwater = navData.Ground?.DiveLayer.IsUnderwater(worldState.ReferencePosition) == true;
-        var useFlight = mode != NavigationPlanMode.Ground                      &&
+        var isRefUnderwater = gameControl.IsDiving() ||
+                              navData.Ground?.DiveLayer.IsUnderwater(worldState.ReferencePosition) == true;
+        var useFlight = mode != NavigationMode.Ground                          &&
                         (isRefUnderwater || gameControl.IsFlightZoneAllowed()) &&
                         navData.Flight != null;
 
         var isReady = mode switch
         {
-            NavigationPlanMode.Ground => navData.Ground != null,
-            NavigationPlanMode.Flight => navData.Flight != null,
-            _                         => navData.Ground != null || useFlight
+            NavigationMode.Ground => navData.Ground != null,
+            NavigationMode.Flight => navData.Flight != null,
+            _                     => navData.Ground != null || useFlight
         };
 
         if (!isReady)
@@ -341,52 +337,14 @@ public sealed class NavigationService : IDisposable
         return FlagResolveStatus.Success;
     }
 
-    public Task<NavigationPath> PlanGroundAsync
-    (
-        GroundQueryRequest request,
-        CancellationToken  cancel = default
-    ) =>
-        RunQueryAsync
-        (
-            (data, token) =>
-                data.Ground is { } ground ?
-                    groundPlanner.Plan(ground, data.Links, request, token) :
-                    throw new InvalidOperationException("地面导航数据尚未就绪"),
-            cancel
-        );
-
-    public Task<NavigationPath> PlanFlightAsync
-    (
-        FlightQueryRequest request,
-        CancellationToken  cancel = default
-    ) =>
-        RunQueryAsync
-        (
-            (data, token) =>
-                data.Flight is { } flight ?
-                    flightPlanner.Plan(flight, request, token) :
-                    throw new InvalidOperationException("飞行导航数据尚未就绪"),
-            cancel
-        );
-
-    public Task<NavigationPath> PlanHybridAsync
-    (
-        HybridQueryRequest request,
-        CancellationToken  cancel = default
-    ) =>
-        RunQueryAsync
-        (
-            (data, token) => hybridPlanner.Plan(data, request, token),
-            cancel
-        );
-
     public Task<NavigationPath> PlanAsync
     (
-        Vector3            from,
-        Vector3            to,
-        NavigationPlanMode mode      = NavigationPlanMode.Hybrid,
-        float              tolerance = 0f,
-        CancellationToken  cancel    = default
+        Vector3              from,
+        Vector3              to,
+        NavigationMode       mode      = NavigationMode.Hybrid,
+        float                tolerance = 0f,
+        AvoidanceConstraint? avoidance = null,
+        CancellationToken    cancel    = default
     )
     {
         var resolvedTol = MathF.Max(0f, tolerance);
@@ -398,27 +356,25 @@ public sealed class NavigationService : IDisposable
                                 gameControl.IsFlying() :
                                 (bool?)null;
 
-        return mode switch
-        {
-            NavigationPlanMode.Ground => PlanGroundAsync(new(from, to, resolvedTol), cancel),
-            NavigationPlanMode.Flight => PlanFlightAsync(new(from, to, resolvedTol), cancel),
-            _ => PlanHybridAsync
-            (
-                new
-                (
-                    from,
-                    to,
-                    gameControl.IsFlightZoneAllowed(),
-                    resolvedTol,
-                    null,
-                    0,
-                    gameControl.IsDiveUnlocked(),
-                    startInDive,
-                    startInFlight
-                ),
-                cancel
-            )
-        };
+        var request = new HybridQueryRequest
+        (
+            from,
+            to,
+            mode,
+            gameControl.IsFlightZoneAllowed(),
+            gameControl.IsDiveUnlocked(),
+            resolvedTol,
+            avoidance,
+            0,
+            startInDive,
+            startInFlight
+        );
+
+        return RunQueryAsync
+        (
+            (data, token) => hybridPlanner.Plan(data, request, token),
+            cancel
+        );
     }
 
     private void OnSessionInvalidated

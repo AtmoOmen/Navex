@@ -2,6 +2,7 @@ namespace Navex.Core.Navigation.Enums;
 
 public enum NavigationMode
 {
-    Ground,
-    Flight
+    Hybrid = 0,
+    Ground = 1,
+    Flight = 2
 }

@@ -257,17 +257,17 @@ internal sealed class PluginCommands
 
     private void ExecuteMoveToPosition
     (
-        Vector3            destination,
-        NavigationPlanMode mode,
-        float              tolerance,
-        Localization       loc
+        Vector3        destination,
+        NavigationMode mode,
+        float          tolerance,
+        Localization   loc
     )
     {
         var isReady = mode switch
         {
-            NavigationPlanMode.Ground => dataLoader.IsGroundReady,
-            NavigationPlanMode.Flight => dataLoader.IsFlightReady,
-            _                         => dataLoader.IsGroundReady || dataLoader.IsFlightReady
+            NavigationMode.Ground => dataLoader.IsGroundReady,
+            NavigationMode.Flight => dataLoader.IsFlightReady,
+            _                     => dataLoader.IsGroundReady || dataLoader.IsFlightReady
         };
 
         if (!isReady)
@@ -281,9 +281,9 @@ internal sealed class PluginCommands
 
     private void ExecuteMoveToFlag
     (
-        NavigationPlanMode mode,
-        float              tolerance,
-        Localization       loc
+        NavigationMode mode,
+        float          tolerance,
+        Localization   loc
     )
     {
         var status = navigationService.TryResolveFlagPoint(out var destination, mode);
@@ -310,12 +310,12 @@ internal sealed class PluginCommands
 
     private static bool TryParseMoveOptions
     (
-        ReadOnlySpan<string>   tokens,
-        out NavigationPlanMode mode,
-        out float              tolerance
+        ReadOnlySpan<string> tokens,
+        out NavigationMode   mode,
+        out float            tolerance
     )
     {
-        mode      = NavigationPlanMode.Hybrid;
+        mode      = NavigationMode.Hybrid;
         tolerance = 0f;
 
         var hasMode      = false;
@@ -325,11 +325,11 @@ internal sealed class PluginCommands
         {
             var token = rawToken.ToLowerInvariant();
 
-            NavigationPlanMode? parsedMode = token switch
+            NavigationMode? parsedMode = token switch
             {
-                "hybrid" => NavigationPlanMode.Hybrid,
-                "ground" => NavigationPlanMode.Ground,
-                "flight" => NavigationPlanMode.Flight,
+                "hybrid" => NavigationMode.Hybrid,
+                "ground" => NavigationMode.Ground,
+                "flight" => NavigationMode.Flight,
                 _        => null
             };
 

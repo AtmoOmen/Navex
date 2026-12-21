@@ -3,6 +3,7 @@ using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using Navex.Core.Data;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Core.Navigation.Enums;
@@ -191,14 +192,6 @@ public sealed class NavigationMoveExecutor
         );
     }
 
-    private bool IsFlying =>
-        condition[ConditionFlag.InFlight] ||
-        gameControl.IsFlying();
-
-    private bool IsDiving =>
-        condition[ConditionFlag.Diving] ||
-        gameControl.IsDiving();
-
     public void Dispose()
     {
         Stop();
@@ -250,42 +243,15 @@ public sealed class NavigationMoveExecutor
 
     public ulong MoveTo
     (
-        Vector3            destination,
-        NavigationPlanMode mode      = NavigationPlanMode.Hybrid,
-        float              tolerance = 0f
+        Vector3        destination,
+        NavigationMode mode      = NavigationMode.Hybrid,
+        float          tolerance = 0f
     )
     {
-        var start           = worldState.ReferencePosition;
-        var current         = dataStore.Current;
-        var diveLayer       = current?.Ground?.DiveLayer;
-        var startUnderwater = IsDiving;
-        var endUnderwater   = diveLayer?.IsUnderwater(destination) == true;
-        var involvesDive = startUnderwater ||
-                           endUnderwater;
-        var allowDive = gameControl.IsDiveUnlocked();
+        var start   = worldState.ReferencePosition;
+        var current = dataStore.Current;
 
-        if (mode != NavigationPlanMode.Ground &&
-            involvesDive                      &&
-            !allowDive)
-        {
-            log.Warning("[NavigationMoveExecutor] 尚未解锁潜水，拒绝水下或跨水面寻路请求");
-            return 0UL;
-        }
-
-        var pureUnderwater = startUnderwater &&
-                             endUnderwater;
-
-        if (mode == NavigationPlanMode.Flight &&
-            !pureUnderwater                   &&
-            !gameControl.IsFlightZoneAllowed())
-        {
-            log.Warning($"[NavigationMoveExecutor] 当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
-            return 0UL;
-        }
-
-        if (current == null                                               ||
-            (mode == NavigationPlanMode.Ground && current.Ground == null) ||
-            (mode == NavigationPlanMode.Flight && current.Flight == null))
+        if (!CanPlanMove(current, mode, destination, null))
             return 0UL;
 
         var resolvedTolerance = tolerance > 0f ?
@@ -295,8 +261,8 @@ public sealed class NavigationMoveExecutor
         return StartManagedMovePlan
         (
             destination,
-            cancel => navigationService.PlanAsync(start, destination, mode, resolvedTolerance, cancel),
-            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current.Flight != null}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
+            cancel => navigationService.PlanAsync(start, destination, mode, resolvedTolerance, null, cancel),
+            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current!.Flight != null}, Diving={gameControl.IsDiving()}, Tol={resolvedTolerance:f2}"
         );
     }
 
@@ -383,7 +349,7 @@ public sealed class NavigationMoveExecutor
         var step = activePath.Steps[activeStepIndex];
 
         if (step.Action == NavigationActionKind.Land &&
-            !IsFlying                                &&
+            !gameControl.IsFlying()                  &&
             !CanWalkToLandTarget(step, currentPos))
         {
             TriggerRepath(currentPos, "降落阶段提前触地且偏离目标过远", false);
@@ -629,8 +595,8 @@ public sealed class NavigationMoveExecutor
             NavigationActionKind.Takeoff    => IsTakeoffStepReached(step, currentPos, tolerance),
             NavigationActionKind.Land       => IsLandStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.DiveMove   => IsDiveMoveStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
-            NavigationActionKind.EnterDive  => IsDiving,
-            NavigationActionKind.ExitDive   => !IsDiving,
+            NavigationActionKind.EnterDive  => gameControl.IsDiving(),
+            NavigationActionKind.ExitDive   => !gameControl.IsDiving(),
             NavigationActionKind.Jump       => IsJumpStepReached(step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos, tolerance),
             NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos, tolerance),
@@ -662,7 +628,7 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (!IsFlying &&
+        if (!gameControl.IsFlying() &&
             !isFinalStep)
             return false;
 
@@ -678,7 +644,7 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (!IsDiving &&
+        if (!gameControl.IsDiving() &&
             !isFinalStep)
             return false;
 
@@ -722,7 +688,7 @@ public sealed class NavigationMoveExecutor
         float          tolerance
     )
     {
-        if (!IsFlying)
+        if (!gameControl.IsFlying())
             return false;
 
         var radius = MathF.Max(1.0f, tolerance);
@@ -745,7 +711,7 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (!IsFlying)
+        if (!gameControl.IsFlying())
         {
             var landTol = MathF.Max(tolerance, 0.35f);
             return IsHorizontalReached(currentPos, prevPos, step.End, landTol, 1.5f);
@@ -780,8 +746,8 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
-        if (IsFlying ||
-            IsDiving ||
+        if (gameControl.IsFlying() ||
+            gameControl.IsDiving() ||
             gameControl.IsJumping())
             return false;
 
@@ -913,13 +879,24 @@ public sealed class NavigationMoveExecutor
 
         return step.Action switch
         {
-            NavigationActionKind.Takeoff or NavigationActionKind.Fly when !IsFlying => DriveTakeoff(step, currentPos),
-            NavigationActionKind.EnterDive                                          => DriveEnterDive(step, currentPos),
-            NavigationActionKind.ExitDive                                           => DriveExitDive(step, currentPos),
-            NavigationActionKind.Jump                                               => DriveJumpStep(step, currentPos),
-            NavigationActionKind.Teleport or NavigationActionKind.ClientPath        => DriveTransferStep(step, currentPos),
-            _                                                                       => DriveMovementStep(step, currentPos)
+            NavigationActionKind.Takeoff or NavigationActionKind.Fly when !gameControl.IsFlying() => DriveTakeoff(step, currentPos),
+            NavigationActionKind.DiveMove when !gameControl.IsDiving()                            => DriveUnexpectedDiveState(currentPos),
+            NavigationActionKind.EnterDive                                                        => DriveEnterDive(step, currentPos),
+            NavigationActionKind.ExitDive                                                         => DriveExitDive(step, currentPos),
+            NavigationActionKind.Jump                                                             => DriveJumpStep(step, currentPos),
+            NavigationActionKind.Teleport or NavigationActionKind.ClientPath                      => DriveTransferStep(step, currentPos),
+            _                                                                                     => DriveMovementStep(step, currentPos)
         };
+    }
+
+    private bool DriveUnexpectedDiveState
+    (
+        Vector3 currentPos
+    )
+    {
+        ResetHooks();
+        TriggerRepath(currentPos, "水下移动阶段已脱离潜水状态", false);
+        return true;
     }
 
     private bool DriveMovementStep
@@ -930,7 +907,7 @@ public sealed class NavigationMoveExecutor
     {
         var verticalControl = step.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff or NavigationActionKind.DiveMove ||
                               (step.Action == NavigationActionKind.Land &&
-                               IsFlying);
+                               gameControl.IsFlying());
 
         var target = ResolveDriveTarget(step, currentPos);
 
@@ -949,7 +926,7 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
-        if (IsDiving)
+        if (gameControl.IsDiving())
         {
             ResetHooks();
             return false;
@@ -959,7 +936,7 @@ public sealed class NavigationMoveExecutor
         var dx         = entryPoint.X - currentPos.X;
         var dz         = entryPoint.Z - currentPos.Z;
         var horizSq    = (dx * dx)    + (dz * dz);
-        var isFlying   = IsFlying;
+        var isFlying   = gameControl.IsFlying();
 
         if (horizSq > DIVE_ENTRY_TRIGGER_RADIUS_SQ ||
             (isFlying && currentPos.Y > entryPoint.Y + 1.5f))
@@ -1009,7 +986,7 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
-        if (!IsDiving)
+        if (!gameControl.IsDiving())
         {
             ResetHooks();
             return false;
@@ -1052,8 +1029,8 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
-        if (!IsFlying &&
-            !IsDiving &&
+        if (!gameControl.IsFlying() &&
+            !gameControl.IsDiving() &&
             gameControl.IsJumping())
         {
             jumpPhase       = JumpExecutionPhase.Airborne;
@@ -1201,8 +1178,8 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
-        if (IsFlying ||
-            IsDiving ||
+        if (gameControl.IsFlying() ||
+            gameControl.IsDiving() ||
             gameControl.IsJumping())
             return;
 
@@ -1244,6 +1221,12 @@ public sealed class NavigationMoveExecutor
     )
     {
         ResetHooks();
+
+        if (gameControl.IsDiving())
+        {
+            TriggerRepath(currentPos, "飞行或起飞阶段处于潜水状态", false);
+            return true;
+        }
 
         var status = GameControlService.GetFlightAllowedStatus();
 
@@ -1365,7 +1348,7 @@ public sealed class NavigationMoveExecutor
         var target = step.End;
 
         if (step.Action == NavigationActionKind.Land &&
-            IsFlying)
+            gameControl.IsFlying())
         {
             var dx = target.X - currentPos.X;
             var dz = target.Z - currentPos.Z;
@@ -1415,16 +1398,7 @@ public sealed class NavigationMoveExecutor
         if (elapsedSec < stuckSeconds)
             return;
 
-        stuckRetryCount++;
-
-        if (stuckRetryCount > MAX_STUCK_RETRIES)
-        {
-            log.Warning($"[NavigationMoveExecutor] 连续卡死重算已达上限 ({MAX_STUCK_RETRIES} 次)，停止导航");
-            StopInternal(NavigationPlanState.StuckAborted);
-            return;
-        }
-
-        TriggerRepath(currentPos, $"检测到位移停滞 ({stuckRetryCount}/{MAX_STUCK_RETRIES})", true);
+        TriggerRepath(currentPos, $"检测到位移停滞 ({stuckRetryCount + 1}/{MAX_STUCK_RETRIES})", true);
     }
 
     private void TriggerRepath
@@ -1438,34 +1412,26 @@ public sealed class NavigationMoveExecutor
             pendingPlanTask != null)
             return;
 
-        var target          = activePath.RequestedDestination;
-        var tol             = activePath.DestinationTolerance;
-        var fly             = activePath.RequestedMode == NavigationMode.Flight;
-        var diveLayer       = dataStore.Current?.Ground?.DiveLayer;
-        var startUnderwater = IsDiving;
-        var endUnderwater   = diveLayer?.IsUnderwater(target) == true;
-        var pureUnderwater = startUnderwater &&
-                             endUnderwater;
-        var allowDive = gameControl.IsDiveUnlocked();
+        stuckRetryCount++;
 
-        if ((startUnderwater || endUnderwater) &&
-            !allowDive)
+        if (stuckRetryCount > MAX_STUCK_RETRIES)
         {
-            log.Warning($"[NavigationMoveExecutor] {reason}，且尚未解锁潜水，停止导航");
+            log.Warning($"[NavigationMoveExecutor] 连续重算已达上限 ({MAX_STUCK_RETRIES} 次)，停止导航: {reason}");
+            StopInternal(NavigationPlanState.StuckAborted);
+            return;
+        }
+
+        var target = activePath.RequestedDestination;
+        var tol    = activePath.DestinationTolerance;
+        var mode   = activePath.RequestedMode;
+
+        if (!CanPlanMove(dataStore.Current, mode, target, reason))
+        {
             Stop();
             return;
         }
 
-        if (fly             &&
-            !pureUnderwater &&
-            !gameControl.IsFlightZoneAllowed())
-        {
-            log.Warning($"[NavigationMoveExecutor] {reason}，且当前区域不允许飞行，停止导航");
-            Stop();
-            return;
-        }
-
-        log.Warning($"[NavigationMoveExecutor] {reason}，触发重算，目标 = {target:f2}");
+        log.Warning($"[NavigationMoveExecutor] {reason}，触发重算，模式 = {mode}，目标 = {target:f2}");
         ResetStuckClock(currentPos);
 
         var avoidanceRadius = 1.5f + ((stuckRetryCount - 1) * 0.75f);
@@ -1473,22 +1439,66 @@ public sealed class NavigationMoveExecutor
                                              new(currentPos, MathF.Max(1.5f, avoidanceRadius)) :
                                              null;
 
-        var request = new HybridQueryRequest
-        (
-            currentPos,
-            target,
-            fly,
-            tol,
-            avoidance,
-            0,
-            allowDive,
-            IsDiving,
-            IsFlying
-        );
-
         pendingRepathCancelSource = new();
         pendingIsRepath           = true;
-        pendingPlanTask           = navigationService.PlanHybridAsync(request, pendingRepathCancelSource.Token);
+        pendingPlanTask           = navigationService.PlanAsync(currentPos, target, mode, tol, avoidance, pendingRepathCancelSource.Token);
+    }
+
+    private bool CanPlanMove
+    (
+        NavData?       current,
+        NavigationMode mode,
+        Vector3        destination,
+        string?        repathReason
+    )
+    {
+        if (current == null)
+            return false;
+
+        var prefix = repathReason != null ?
+                         $"{repathReason}，" :
+                         string.Empty;
+        var startUnderwater = gameControl.IsDiving();
+        var endUnderwater   = current.Ground?.DiveLayer.IsUnderwater(destination) == true;
+
+        if (mode == NavigationMode.Ground)
+        {
+            if (startUnderwater)
+            {
+                log.Warning($"[NavigationMoveExecutor] {prefix}当前处于潜水状态，拒绝地面寻路请求");
+                return false;
+            }
+
+            return current.Ground != null;
+        }
+
+        var involvesDive = startUnderwater ||
+                           endUnderwater;
+
+        if (involvesDive &&
+            !gameControl.IsDiveUnlocked())
+        {
+            log.Warning($"[NavigationMoveExecutor] {prefix}尚未解锁潜水，拒绝水下或跨水面寻路请求");
+            return false;
+        }
+
+        var pureUnderwater = startUnderwater &&
+                             endUnderwater;
+
+        if (mode == NavigationMode.Flight)
+        {
+            if (!pureUnderwater &&
+                !gameControl.IsFlightZoneAllowed())
+            {
+                log.Warning($"[NavigationMoveExecutor] {prefix}当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
+                return false;
+            }
+
+            return current.Flight != null;
+        }
+
+        return current.Ground != null ||
+               current.Flight != null;
     }
 
     private void ResetStuckClock

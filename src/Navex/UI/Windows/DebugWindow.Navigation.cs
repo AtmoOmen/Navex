@@ -26,13 +26,13 @@ internal sealed partial class DebugWindow
         "仅飞行 (Flight)"
     ];
 
-    private Vector3            sandboxStart;
-    private Vector3            sandboxTarget;
-    private bool               sandboxUsePlayerStart = true;
-    private float              sandboxTolerance      = 0.05f;
-    private NavigationPlanMode sandboxMode           = NavigationPlanMode.Hybrid;
-    private string             sandboxNotice         = string.Empty;
-    private int                selectedPreviewStep   = -1;
+    private Vector3        sandboxStart;
+    private Vector3        sandboxTarget;
+    private bool           sandboxUsePlayerStart = true;
+    private float          sandboxTolerance      = 0.05f;
+    private NavigationMode sandboxMode           = NavigationMode.Hybrid;
+    private string         sandboxNotice         = string.Empty;
+    private int            selectedPreviewStep   = -1;
 
     private SandboxPreviewResult?    sandboxPreview;
     private CancellationTokenSource? sandboxCancelSource;
@@ -188,7 +188,7 @@ internal sealed partial class DebugWindow
                 ImGui.SetNextItemWidth(180f * scale);
 
                 if (ImGui.Combo("算路模式", ref modeIdx, SandboxModeNames, SandboxModeNames.Length))
-                    sandboxMode = (NavigationPlanMode)modeIdx;
+                    sandboxMode = (NavigationMode)modeIdx;
 
                 ImGui.SetNextItemWidth(180f * scale);
                 ImGui.SliderFloat("终点容差", ref sandboxTolerance, 0.01f, 2f, "%.2f m");
@@ -290,7 +290,7 @@ internal sealed partial class DebugWindow
         selectedPreviewStep = -1;
 
         var token = nextCts.Token;
-        var task  = navigationService.PlanAsync(start, target, mode, tolerance, token);
+        var task  = navigationService.PlanAsync(start, target, mode, tolerance, null, token);
 
         _ = task.ContinueWith
         (

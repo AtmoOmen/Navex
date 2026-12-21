@@ -137,8 +137,8 @@ internal sealed class PluginIPC
             (Vector3 from, Vector3 to, int mode, float tolerance) => TraceCall
             (
                 "Plan.Create",
-                $"{from:f1} -> {to:f1} mode={(NavigationPlanMode)mode} tol={tolerance:f2}",
-                () => CreatePlan(from, to, (NavigationPlanMode)mode, tolerance)
+                $"{from:f1} -> {to:f1} mode={(NavigationMode)mode} tol={tolerance:f2}",
+                () => CreatePlan(from, to, (NavigationMode)mode, tolerance)
             )
         );
         RegisterFunc
@@ -164,8 +164,8 @@ internal sealed class PluginIPC
             (Vector3 dest, int mode, float tolerance) => TraceCall
             (
                 "Move.To",
-                $"{dest:f1} mode={(NavigationPlanMode)mode} tol={tolerance:f2}",
-                () => moveExecutor.MoveTo(dest, (NavigationPlanMode)mode, tolerance)
+                $"{dest:f1} mode={(NavigationMode)mode} tol={tolerance:f2}",
+                () => moveExecutor.MoveTo(dest, (NavigationMode)mode, tolerance)
             )
         );
         RegisterFunc("Move.CurrentPlanID", () => TracePolling("Move.CurrentPlanID", () => moveExecutor.CurrentPlanID));
@@ -199,10 +199,10 @@ internal sealed class PluginIPC
 
     private ulong CreatePlan
     (
-        Vector3            from,
-        Vector3            to,
-        NavigationPlanMode mode,
-        float              tolerance
+        Vector3        from,
+        Vector3        to,
+        NavigationMode mode,
+        float          tolerance
     )
     {
         if (!navigationService.HasNavData)
@@ -217,18 +217,18 @@ internal sealed class PluginIPC
 
     private async Task RunPlanAsync
     (
-        ulong              planID,
-        long               epoch,
-        Vector3            from,
-        Vector3            to,
-        NavigationPlanMode mode,
-        float              tolerance,
-        CancellationToken  cancel
+        ulong             planID,
+        long              epoch,
+        Vector3           from,
+        Vector3           to,
+        NavigationMode    mode,
+        float             tolerance,
+        CancellationToken cancel
     )
     {
         try
         {
-            var path = await navigationService.PlanAsync(from, to, mode, tolerance, cancel).ConfigureAwait(false);
+            var path = await navigationService.PlanAsync(from, to, mode, tolerance, null, cancel).ConfigureAwait(false);
             planStore.CompletePlanning(planID, epoch, path);
         }
         catch (OperationCanceledException)
