@@ -383,9 +383,13 @@ public sealed class NavigationService : IDisposable
     )
     {
         var resolvedTol = MathF.Max(0f, tolerance);
-        var startInDive = Vector3.DistanceSquared(from, worldState.ReferencePosition) <= 4f ?
+        var nearPlayer  = Vector3.DistanceSquared(from, worldState.ReferencePosition) <= 4f;
+        var startInDive = nearPlayer ?
                               gameControl.IsDiving() :
                               (bool?)null;
+        var startInFlight = nearPlayer ?
+                                gameControl.IsFlying() :
+                                (bool?)null;
 
         return mode switch
         {
@@ -402,7 +406,8 @@ public sealed class NavigationService : IDisposable
                     null,
                     0,
                     gameControl.IsDiveUnlocked(),
-                    startInDive
+                    startInDive,
+                    startInFlight
                 ),
                 cancel
             )

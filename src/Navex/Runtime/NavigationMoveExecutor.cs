@@ -295,7 +295,8 @@ public sealed class NavigationMoveExecutor
             null,
             0,
             allowDive,
-            IsDiving
+            IsDiving,
+            IsFlying
         );
 
         return StartManagedMovePlan
@@ -1539,7 +1540,8 @@ public sealed class NavigationMoveExecutor
             avoidance,
             0,
             allowDive,
-            IsDiving
+            IsDiving,
+            IsFlying
         );
 
         pendingRepathCancelSource = new();

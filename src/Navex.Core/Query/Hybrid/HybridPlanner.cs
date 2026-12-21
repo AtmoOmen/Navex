@@ -107,8 +107,9 @@ public sealed class HybridPlanner
         var delta  = request.Destination - request.Start;
         var distSq = delta.LengthSquared();
 
-        if (distSq             <= SHORT_GROUND_DISTANCE_SQ &&
-            MathF.Abs(delta.Y) <= SHORT_GROUND_MAX_DY)
+        if (request.StartInFlight != true                     &&
+            distSq                <= SHORT_GROUND_DISTANCE_SQ &&
+            MathF.Abs(delta.Y)    <= SHORT_GROUND_MAX_DY)
         {
             var shortGround = groundPlanner.Plan(ground, links, ToGroundRequest(request), cancel);
 
@@ -206,10 +207,9 @@ public sealed class HybridPlanner
         else
             return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
 
-        if (!surfacePath.Succeeded)
-            return NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance);
-
-        return CombineSurfaceToUnderwater(surfacePath, underwaterPath, entryPoint, underwaterStart, request);
+        return !surfacePath.Succeeded ?
+                   NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance) :
+                   CombineSurfaceToUnderwater(surfacePath, underwaterPath, entryPoint, underwaterStart, request);
     }
 
     private NavigationPath PlanUnderwaterToSurface
@@ -282,10 +282,9 @@ public sealed class HybridPlanner
         else
             return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
 
-        if (!surfacePath.Succeeded)
-            return NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance);
-
-        return CombineUnderwaterToSurface(underwaterPath.Steps, surfacePath, underwaterExit, surfaceStart, request);
+        return !surfacePath.Succeeded ?
+                   NavigationPath.Failed(surfacePath.RequestedMode, request.Destination, request.DestinationTolerance) :
+                   CombineUnderwaterToSurface(underwaterPath.Steps, surfacePath, underwaterExit, surfaceStart, request);
     }
 
     private bool TryPlanDirectSurfaceToUnderwater
@@ -440,8 +439,8 @@ public sealed class HybridPlanner
                 var cur = s == sampleCount ?
                               step.End :
                               Vector3.Lerp(step.Start, step.End, (float)s / sampleCount);
-                var hasTrans = diveLayer.TryGetTransitionAt(cur.X, cur.Z, out var entryY, out var exitY) ||
-                               diveLayer.TryGetTransitionAt(prev.X, prev.Z, out entryY, out exitY);
+                var hasTrans = diveLayer.TryGetTransitionAt(cur.X,  cur.Z,  out var entryY, out var exitY) ||
+                               diveLayer.TryGetTransitionAt(prev.X, prev.Z, out entryY,     out exitY);
 
                 if (hasTrans)
                 {
@@ -452,10 +451,10 @@ public sealed class HybridPlanner
 
                     if (crossed)
                     {
-                        var dy    = cur.Y - prev.Y;
-                        var t     = MathF.Abs(dy) > 1e-4f ?
-                                        Math.Clamp((exitY - prev.Y) / dy, 0f, 1f) :
-                                        0.5f;
+                        var dy = cur.Y - prev.Y;
+                        var t = MathF.Abs(dy) > 1e-4f ?
+                                    Math.Clamp((exitY - prev.Y) / dy, 0f, 1f) :
+                                    0.5f;
                         var cross = Vector3.Lerp(prev, cur, t);
 
                         if (diveLayer.TryGetTransitionAt(cross.X, cross.Z, out var cEntryY, out var cExitY))
@@ -464,11 +463,14 @@ public sealed class HybridPlanner
                             exitY  = cExitY;
                         }
 
-                        var targetUnderY = exitY - DIVE_EXIT_APPROACH_OFFSET_Y;
+                        var targetUnderY = exitY      - DIVE_EXIT_APPROACH_OFFSET_Y;
                         var segDy        = step.End.Y - step.Start.Y;
-                        var underPt      = new Vector3(cross.X, targetUnderY, cross.Z);
+                        var underPt = cross with
+                        {
+                            Y = targetUnderY
+                        };
 
-                        if (exitingWater &&
+                        if (exitingWater                &&
                             step.Start.Y < targetUnderY &&
                             segDy        > 1e-4f)
                         {
@@ -488,8 +490,14 @@ public sealed class HybridPlanner
                         (
                             i,
                             underPt,
-                            new(cross.X, entryY, cross.Z),
-                            new(cross.X, exitY,  cross.Z)
+                            cross with
+                            {
+                                Y = entryY
+                            },
+                            cross with
+                            {
+                                Y = exitY
+                            }
                         );
                         return true;
                     }
@@ -684,7 +692,9 @@ public sealed class HybridPlanner
         CancellationToken  cancel
     )
     {
-        var needTakeoff = needTakeoffOverride ?? groundQuery.IsPointOnMesh(ground, request.Start, 2f);
+        var needTakeoff = needTakeoffOverride ??
+                          (request.StartInFlight != true &&
+                           groundQuery.IsPointOnMesh(ground, request.Start, 2f));
         var needLand = allowLand &&
                        groundQuery.IsPointOnMesh(ground, request.Destination, 2f);
 
