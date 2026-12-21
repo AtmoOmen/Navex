@@ -57,8 +57,6 @@ public sealed class NavigationMoveExecutor
 
     private const float RECOVERY_CLIMB_HEIGHT = 2.5f;
 
-    private const float TAKEOFF_MIN_AIR_CLEARANCE = 0.35f;
-
     private const float LAND_APPROACH_ALTITUDE = 1.5f;
 
     private const float LAND_DESCEND_OFFSET = 1.5f;
@@ -1267,7 +1265,7 @@ public sealed class NavigationMoveExecutor
 
         var groundY = takeoffGroundY ?? currentPos.Y;
         var hasClearedAir = isSwimming ||
-                            currentPos.Y >= groundY + TAKEOFF_MIN_AIR_CLEARANCE;
+                            currentPos.Y >= groundY + WorldCharacterPhysics.FLIGHT_NORMAL_AIR_CLEARANCE;
 
         if (hasClearedAir &&
             now >= nextTakeoffAllowedTimestamp)
