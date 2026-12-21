@@ -3,6 +3,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
+using Navex.Core.Navigation.Enums;
 using Navex.Core.Plan;
 using Navex.Movement;
 using Navex.Runtime;
@@ -12,13 +13,6 @@ namespace Navex.UI.Windows;
 
 internal sealed partial class DebugWindow
 {
-    private enum SandboxPlanMode
-    {
-        Hybrid,
-        GroundOnly,
-        FlightOnly
-    }
-
     private sealed record SandboxPreviewResult
     (
         NavigationPath Path,
@@ -32,14 +26,13 @@ internal sealed partial class DebugWindow
         "仅飞行 (Flight)"
     ];
 
-    private Vector3         sandboxStart;
-    private Vector3         sandboxTarget;
-    private bool            sandboxUsePlayerStart = true;
-    private bool            sandboxPreferFlight;
-    private float           sandboxTolerance    = 0.05f;
-    private SandboxPlanMode sandboxMode         = SandboxPlanMode.Hybrid;
-    private string          sandboxNotice       = string.Empty;
-    private int             selectedPreviewStep = -1;
+    private Vector3            sandboxStart;
+    private Vector3            sandboxTarget;
+    private bool               sandboxUsePlayerStart = true;
+    private float              sandboxTolerance      = 0.05f;
+    private NavigationPlanMode sandboxMode           = NavigationPlanMode.Hybrid;
+    private string             sandboxNotice         = string.Empty;
+    private int                selectedPreviewStep   = -1;
 
     private SandboxPreviewResult?    sandboxPreview;
     private CancellationTokenSource? sandboxCancelSource;
@@ -152,7 +145,7 @@ internal sealed partial class DebugWindow
 
                 if (ImGui.SmallButton("地图标点##TgtFlag"))
                 {
-                    var flagStatus = navigationService.TryResolveFlagPoint(out var flagPos, sandboxPreferFlight);
+                    var flagStatus = navigationService.TryResolveFlagPoint(out var flagPos, sandboxMode);
 
                     if (flagStatus == NavigationService.FlagResolveStatus.Success)
                     {
@@ -195,13 +188,7 @@ internal sealed partial class DebugWindow
                 ImGui.SetNextItemWidth(180f * scale);
 
                 if (ImGui.Combo("算路模式", ref modeIdx, SandboxModeNames, SandboxModeNames.Length))
-                    sandboxMode = (SandboxPlanMode)modeIdx;
-
-                if (sandboxMode == SandboxPlanMode.Hybrid)
-                {
-                    ImGui.SameLine();
-                    ImGui.Checkbox("优先飞行", ref sandboxPreferFlight);
-                }
+                    sandboxMode = (NavigationPlanMode)modeIdx;
 
                 ImGui.SetNextItemWidth(180f * scale);
                 ImGui.SliderFloat("终点容差", ref sandboxTolerance, 0.01f, 2f, "%.2f m");
@@ -217,7 +204,7 @@ internal sealed partial class DebugWindow
                 ImGui.SameLine();
 
                 if (ImGui.Button("移动到目标"))
-                    moveExecutor.MoveTo(sandboxTarget, sandboxPreferFlight, sandboxTolerance);
+                    moveExecutor.MoveTo(sandboxTarget, sandboxMode, sandboxTolerance);
 
                 ImGui.SameLine();
 
@@ -284,7 +271,6 @@ internal sealed partial class DebugWindow
                         sandboxStart;
         var target     = sandboxTarget;
         var mode       = sandboxMode;
-        var preferFly  = sandboxPreferFlight;
         var tolerance  = sandboxTolerance;
         var startTicks = Stopwatch.GetTimestamp();
 
@@ -304,12 +290,7 @@ internal sealed partial class DebugWindow
         selectedPreviewStep = -1;
 
         var token = nextCts.Token;
-        var task = mode switch
-        {
-            SandboxPlanMode.GroundOnly => navigationService.PlanGroundAsync(new(start, target, tolerance), token),
-            SandboxPlanMode.FlightOnly => navigationService.PlanFlightAsync(new(start, target, tolerance), token),
-            _                          => navigationService.PlanHybridAsync(new(start, target, preferFly, tolerance), token)
-        };
+        var task  = navigationService.PlanAsync(start, target, mode, tolerance, token);
 
         _ = task.ContinueWith
         (

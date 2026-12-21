@@ -40,13 +40,13 @@
 | `/nx editor` | 开关区域编辑器 |
 | `/nx mesh reload` | 从缓存重新加载导航数据（无缓存时自动构建） |
 | `/nx mesh rebuild` | 忽略缓存，强制重新构建导航数据 |
-| `/nx move <x> <y> <z> [fly] [tol=<值>]` | 移动至指定世界坐标 |
-| `/nx move flag [fly] [tol=<值>]` | 移动至当前地图旗标位置 |
-| `/nx move target [fly] [tol=<值>]` | 移动至当前目标位置 |
-| `/nx move focus [fly] [tol=<值>]` | 移动至焦点目标位置 |
+| `/nx move <x> <y> <z> [hybrid\|ground\|flight] [tol=<值>]` | 移动至指定世界坐标 |
+| `/nx move flag [hybrid\|ground\|flight] [tol=<值>]` | 移动至当前地图旗标位置 |
+| `/nx move target [hybrid\|ground\|flight] [tol=<值>]` | 移动至当前目标位置 |
+| `/nx move focus [hybrid\|ground\|flight] [tol=<值>]` | 移动至焦点目标位置 |
 | `/nx move pause` / `resume` / `stop` | 暂停 / 恢复 / 停止当前移动 |
 
-可选参数说明：`fly` 表示优先使用飞行模式，`tol=<值>` 用于指定终点允许的到达容差。
+可选参数说明：模式支持 `hybrid`（默认，按当前区域自动在地面/飞行/潜水间切换）、`ground`（仅地面）与 `flight`（仅飞行），`tol=<值>` 用于指定终点允许的到达容差。
 
 ## 架构概览
 

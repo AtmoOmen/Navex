@@ -2,7 +2,6 @@ using Dalamud.Game.Gui.Dtr;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
-using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using Navex.Game;
 using Navex.Hosting;
 using Navex.Movement;
@@ -142,14 +141,13 @@ internal sealed class PluginDTR
 
     private void ExecuteMoveToFlag()
     {
-        var loc          = new Localization(configStore.Current.UILanguage);
-        var preferFlight = GameControlService.GetFlightAllowedStatus() == Control.FlightAllowedStatus.CanFly;
-        var status       = navigationService.TryResolveFlagPoint(out var destination, preferFlight);
+        var loc    = new Localization(configStore.Current.UILanguage);
+        var status = navigationService.TryResolveFlagPoint(out var destination);
 
         switch (status)
         {
             case NavigationService.FlagResolveStatus.Success:
-                moveExecutor.MoveTo(destination, preferFlight);
+                moveExecutor.MoveTo(destination);
                 return;
 
             case NavigationService.FlagResolveStatus.NoFlag:

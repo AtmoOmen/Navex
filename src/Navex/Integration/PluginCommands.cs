@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
+using Navex.Core.Navigation.Enums;
 using Navex.Game;
 using Navex.Hosting;
 using Navex.Runtime;
@@ -199,17 +200,17 @@ internal sealed class PluginCommands
                 return;
 
             case "flag":
-                if (!TryParseMoveOptions(args.AsSpan(2), out var flagFly, out var flagTolerance))
+                if (!TryParseMoveOptions(args.AsSpan(2), out var flagMode, out var flagTolerance))
                 {
                     chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
                     return;
                 }
 
-                ExecuteMoveToFlag(flagFly, flagTolerance, loc);
+                ExecuteMoveToFlag(flagMode, flagTolerance, loc);
                 return;
 
             case "target":
-                if (!TryParseMoveOptions(args.AsSpan(2), out var targetFly, out var targetTolerance))
+                if (!TryParseMoveOptions(args.AsSpan(2), out var targetMode, out var targetTolerance))
                 {
                     chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
                     return;
@@ -221,11 +222,11 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                ExecuteMoveToPosition(target.Position, targetFly, targetTolerance, loc);
+                ExecuteMoveToPosition(target.Position, targetMode, targetTolerance, loc);
                 return;
 
             case "focus":
-                if (!TryParseMoveOptions(args.AsSpan(2), out var focusFly, out var focusTolerance))
+                if (!TryParseMoveOptions(args.AsSpan(2), out var focusMode, out var focusTolerance))
                 {
                     chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
                     return;
@@ -237,7 +238,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                ExecuteMoveToPosition(focusTarget.Position, focusFly, focusTolerance, loc);
+                ExecuteMoveToPosition(focusTarget.Position, focusMode, focusTolerance, loc);
                 return;
         }
 
@@ -245,45 +246,52 @@ internal sealed class PluginCommands
             !TryParseFloat(args[1], out var x) ||
             !TryParseFloat(args[2], out var y) ||
             !TryParseFloat(args[3], out var z) ||
-            !TryParseMoveOptions(args.AsSpan(4), out var fly, out var tolerance))
+            !TryParseMoveOptions(args.AsSpan(4), out var mode, out var tolerance))
         {
             chatGui.PrintError($"[Navex] {loc.CommandInvalidArguments}");
             return;
         }
 
-        ExecuteMoveToPosition(new(x, y, z), fly, tolerance, loc);
+        ExecuteMoveToPosition(new(x, y, z), mode, tolerance, loc);
     }
 
     private void ExecuteMoveToPosition
     (
-        Vector3      destination,
-        bool         fly,
-        float        tolerance,
-        Localization loc
+        Vector3            destination,
+        NavigationPlanMode mode,
+        float              tolerance,
+        Localization       loc
     )
     {
-        if (!dataLoader.IsGroundReady)
+        var isReady = mode switch
+        {
+            NavigationPlanMode.Ground => dataLoader.IsGroundReady,
+            NavigationPlanMode.Flight => dataLoader.IsFlightReady,
+            _                         => dataLoader.IsGroundReady || dataLoader.IsFlightReady
+        };
+
+        if (!isReady)
         {
             chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
             return;
         }
 
-        moveExecutor.MoveTo(destination, fly, tolerance);
+        moveExecutor.MoveTo(destination, mode, tolerance);
     }
 
     private void ExecuteMoveToFlag
     (
-        bool         fly,
-        float        tolerance,
-        Localization loc
+        NavigationPlanMode mode,
+        float              tolerance,
+        Localization       loc
     )
     {
-        var status = navigationService.TryResolveFlagPoint(out var destination, fly, tolerance);
+        var status = navigationService.TryResolveFlagPoint(out var destination, mode);
 
         switch (status)
         {
             case NavigationService.FlagResolveStatus.Success:
-                moveExecutor.MoveTo(destination, fly, tolerance);
+                moveExecutor.MoveTo(destination, mode, tolerance);
                 return;
             case NavigationService.FlagResolveStatus.NoFlag:
                 chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
@@ -302,28 +310,36 @@ internal sealed class PluginCommands
 
     private static bool TryParseMoveOptions
     (
-        ReadOnlySpan<string> tokens,
-        out bool             fly,
-        out float            tolerance
+        ReadOnlySpan<string>   tokens,
+        out NavigationPlanMode mode,
+        out float              tolerance
     )
     {
-        fly       = false;
+        mode      = NavigationPlanMode.Hybrid;
         tolerance = 0f;
 
-        var hasFly       = false;
+        var hasMode      = false;
         var hasTolerance = false;
 
         foreach (var rawToken in tokens)
         {
             var token = rawToken.ToLowerInvariant();
 
-            if (token == "fly")
+            NavigationPlanMode? parsedMode = token switch
             {
-                if (hasFly)
+                "hybrid" => NavigationPlanMode.Hybrid,
+                "ground" => NavigationPlanMode.Ground,
+                "flight" => NavigationPlanMode.Flight,
+                _        => null
+            };
+
+            if (parsedMode is { } resolvedMode)
+            {
+                if (hasMode)
                     return false;
 
-                fly    = true;
-                hasFly = true;
+                mode    = resolvedMode;
+                hasMode = true;
                 continue;
             }
 

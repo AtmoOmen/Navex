@@ -297,9 +297,9 @@ public sealed class NavigationService : IDisposable
 
     public FlagResolveStatus TryResolveFlagPoint
     (
-        out Vector3 position,
-        bool        preferFlight    = false,
-        float       minSearchRadius = 5f
+        out Vector3        position,
+        NavigationPlanMode mode            = NavigationPlanMode.Hybrid,
+        float              minSearchRadius = 5f
     )
     {
         position = default;
@@ -314,11 +314,18 @@ public sealed class NavigationService : IDisposable
             return FlagResolveStatus.NavDataNotReady;
 
         var isRefUnderwater = navData.Ground?.DiveLayer.IsUnderwater(worldState.ReferencePosition) == true;
-        var useFlight = (isRefUnderwater || (preferFlight && gameControl.IsFlightZoneAllowed())) &&
+        var useFlight = mode != NavigationPlanMode.Ground                      &&
+                        (isRefUnderwater || gameControl.IsFlightZoneAllowed()) &&
                         navData.Flight != null;
 
-        if (navData.Ground == null &&
-            !useFlight)
+        var isReady = mode switch
+        {
+            NavigationPlanMode.Ground => navData.Ground != null,
+            NavigationPlanMode.Flight => navData.Flight != null,
+            _                         => navData.Ground != null || useFlight
+        };
+
+        if (!isReady)
             return FlagResolveStatus.NavDataNotReady;
 
         var resolved = hybridQuery.ResolveMapPoint
@@ -377,9 +384,9 @@ public sealed class NavigationService : IDisposable
     (
         Vector3            from,
         Vector3            to,
-        NavigationPlanMode mode,
-        float              tolerance,
-        CancellationToken  cancel = default
+        NavigationPlanMode mode      = NavigationPlanMode.Hybrid,
+        float              tolerance = 0f,
+        CancellationToken  cancel    = default
     )
     {
         var resolvedTol = MathF.Max(0f, tolerance);

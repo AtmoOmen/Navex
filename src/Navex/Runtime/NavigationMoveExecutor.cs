@@ -248,70 +248,10 @@ public sealed class NavigationMoveExecutor
         }
     }
 
-    public bool MoveTo
-    (
-        Vector3 destination,
-        bool    preferFlight,
-        float   tolerance = 0f
-    )
-    {
-        var start           = worldState.ReferencePosition;
-        var current         = dataStore.Current;
-        var diveLayer       = current?.Ground?.DiveLayer;
-        var startUnderwater = IsDiving;
-        var endUnderwater   = diveLayer?.IsUnderwater(destination) == true;
-        var involvesDive = startUnderwater ||
-                           endUnderwater;
-        var allowDive = gameControl.IsDiveUnlocked();
-
-        if (involvesDive &&
-            !allowDive)
-        {
-            log.Warning("[NavigationMoveExecutor] 尚未解锁潜水，拒绝水下或跨水面寻路请求");
-            return false;
-        }
-
-        var pureUnderwater = startUnderwater &&
-                             endUnderwater;
-
-        if (preferFlight    &&
-            !pureUnderwater &&
-            !gameControl.IsFlightZoneAllowed())
-        {
-            log.Warning($"[NavigationMoveExecutor] 当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
-            return false;
-        }
-
-        var resolvedTolerance = tolerance > 0f ?
-                                    tolerance :
-                                    configStore.Current.PathTolerance;
-
-        var request = new HybridQueryRequest
-        (
-            start,
-            destination,
-            preferFlight,
-            resolvedTolerance,
-            null,
-            0,
-            allowDive,
-            IsDiving,
-            IsFlying
-        );
-
-        return StartManagedMovePlan
-               (
-                   destination,
-                   cancel => navigationService.PlanHybridAsync(request, cancel),
-                   $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, PreferFlight={preferFlight}, HasFlight={current?.Flight != null}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
-               ) !=
-               0UL;
-    }
-
     public ulong MoveTo
     (
         Vector3            destination,
-        NavigationPlanMode mode,
+        NavigationPlanMode mode      = NavigationPlanMode.Hybrid,
         float              tolerance = 0f
     )
     {
@@ -343,7 +283,9 @@ public sealed class NavigationMoveExecutor
             return 0UL;
         }
 
-        if (!navigationService.HasNavData)
+        if (current == null                                               ||
+            (mode == NavigationPlanMode.Ground && current.Ground == null) ||
+            (mode == NavigationPlanMode.Flight && current.Flight == null))
             return 0UL;
 
         var resolvedTolerance = tolerance > 0f ?
@@ -354,7 +296,7 @@ public sealed class NavigationMoveExecutor
         (
             destination,
             cancel => navigationService.PlanAsync(start, destination, mode, resolvedTolerance, cancel),
-            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current?.Flight != null}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
+            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current.Flight != null}, Diving={IsDiving}, Tol={resolvedTolerance:f2}"
         );
     }
 
