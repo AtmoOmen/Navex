@@ -23,6 +23,17 @@ jobs:
       DALAMUD_HOME: ${{ github.workspace }}\dalamud
 
     steps:
+      - name: Configure private submodule auth
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        shell: pwsh
+        run: |
+          if ($env:CF_ACCESS_CLIENT_ID -and $env:CF_ACCESS_CLIENT_SECRET) {
+            git config --global --add http.https://git.atmoomen.top/.extraHeader "CF-Access-Client-Id: $env:CF_ACCESS_CLIENT_ID"
+            git config --global --add http.https://git.atmoomen.top/.extraHeader "CF-Access-Client-Secret: $env:CF_ACCESS_CLIENT_SECRET"
+          }
+
       - name: Checkout with submodules
         uses: actions/checkout@v7
         with:

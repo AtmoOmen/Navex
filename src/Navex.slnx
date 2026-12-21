@@ -8,6 +8,8 @@
     <Project Path="DotRecast/src/DotRecast.Detour.Extras/DotRecast.Detour.Extras.csproj" />
     <Project Path="DotRecast/src/DotRecast.Detour/DotRecast.Detour.csproj" />
     <Project Path="DotRecast/src/DotRecast.Recast/DotRecast.Recast.csproj" />
+    <Project Path="FFXIVClientStructs.Expansion/FFXIVClientStructs.Expansion/FFXIVClientStructs.Expansion.csproj" />
+    <Project Path="FFXIVClientStructs.Expansion/FFXIVClientStructs.Expansion.Generators/FFXIVClientStructs.Expansion.Generators.csproj" />
   </Folder>
   <Project Path="Navex.Core/Navex.Core.csproj">
     <Platform Project="x64" />

@@ -1,6 +1,7 @@
 using System.Reflection;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.Expansion;
 using Microsoft.Extensions.DependencyInjection;
 using Navex.Hosting;
 
@@ -32,6 +33,8 @@ public sealed class Plugin : IDalamudPlugin
     )
     {
         MarkCurrentThreadAsMainThread(dalamud);
+
+        ExpansionInterop.Init(sigScanner.SearchBase, out _);
 
         if (!dalamud.ConfigDirectory.Exists)
             dalamud.ConfigDirectory.Create();
@@ -66,8 +69,11 @@ public sealed class Plugin : IDalamudPlugin
         serviceProvider.GetRequiredService<PluginHost>().Start();
     }
 
-    public void Dispose() =>
+    public void Dispose()
+    {
         serviceProvider.Dispose();
+        ExpansionInterop.Uninit();
+    }
 
     private static void MarkCurrentThreadAsMainThread
     (

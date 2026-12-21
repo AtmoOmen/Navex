@@ -1,3 +1,6 @@
 [submodule "DotRecast"]
 	path = src/DotRecast
 	url = https://github.com/AtmoOmen/DotRecast
+[submodule "src/FFXIVClientStructs.Expansion"]
+	path = src/FFXIVClientStructs.Expansion
+	url = https://git.atmoomen.top/AtmoOmen/FFXIVClientStructs.Expansion.git

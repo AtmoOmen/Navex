@@ -3,41 +3,39 @@ using Dalamud.Game.Config;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility.Signatures;
+using FFXIVClientStructs.Expansion.FFXIV.Client.Game;
+using FFXIVClientStructs.Expansion.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using Navex.Core.Extensions;
 using Navex.Core.Geometry;
+using TargetSystem = FFXIVClientStructs.Expansion.FFXIV.Client.Game.Control.TargetSystem;
 
 namespace Navex.Game;
 
 public sealed unsafe class MovementInputHook : IDisposable
 {
-    private const float FULL_TURN_INPUT_ANGLE = MathF.PI / 4;
-
-    private const int IS_CAMERA_ORIENTATION_ACTIVE_OFFSET = 0x3F;
-
-    private const int TARGET_SYSTEM_LOCK_FLAGS_OFFSET = 0x134;
-
     private delegate bool RMIWalkIsInputEnabled
     (
-        void* self
+        PlayerMoveControllerWalk* self
     );
 
     private delegate void RMIWalkDelegate
     (
-        void*  self,
-        float* sumLeft,
-        float* sumForward,
-        float* sumTurnLeft,
-        byte*  haveBackwardOrStrafe,
-        byte*  a6,
-        byte   bAdditiveUnk
+        PlayerMoveControllerWalk* self,
+        float*                    sumLeft,
+        float*                    sumForward,
+        float*                    sumTurnLeft,
+        byte*                     haveBackwardOrStrafe,
+        byte*                     a6,
+        byte                      bAdditiveUnk
     );
 
     private delegate void RMIFlyDelegate
     (
-        void*                         self,
-        PlayerMoveControllerFlyInput* result
+        void*     self,
+        FlyInput* result
     );
 
     private readonly IGameConfig        gameConfig;
@@ -120,13 +118,13 @@ public sealed unsafe class MovementInputHook : IDisposable
 
     private void RMIWalkDetour
     (
-        void*  self,
-        float* sumLeft,
-        float* sumForward,
-        float* sumTurnLeft,
-        byte*  haveBackwardOrStrafe,
-        byte*  a6,
-        byte   bAdditiveUnk
+        PlayerMoveControllerWalk* self,
+        float*                    sumLeft,
+        float*                    sumForward,
+        float*                    sumTurnLeft,
+        byte*                     haveBackwardOrStrafe,
+        byte*                     a6,
+        byte                      bAdditiveUnk
     )
     {
         rmiWalkHook.Original(self, sumLeft, sumForward, sumTurnLeft, haveBackwardOrStrafe, a6, bAdditiveUnk);
@@ -161,8 +159,8 @@ public sealed unsafe class MovementInputHook : IDisposable
 
     private void RMIFlyDetour
     (
-        void*                         self,
-        PlayerMoveControllerFlyInput* result
+        void*     self,
+        FlyInput* result
     )
     {
         rmiFlyHook.Original(self, result);
@@ -191,7 +189,7 @@ public sealed unsafe class MovementInputHook : IDisposable
 
     private Angle? DirectionToDestination
     (
-        void* walkController
+        PlayerMoveControllerWalk* walkController
     )
     {
         var player = objectTable.LocalPlayer;
@@ -213,9 +211,9 @@ public sealed unsafe class MovementInputHook : IDisposable
 
     private Angle ResolveWalkReferenceDirection
     (
-        void*   walkController,
-        Vector3 currentPos,
-        float   playerRotation
+        PlayerMoveControllerWalk* walkController,
+        Vector3                   currentPos,
+        float                     playerRotation
     )
     {
         if (TryGetLockedTargetPosition(out var lockedTargetPos))
@@ -223,15 +221,13 @@ public sealed unsafe class MovementInputHook : IDisposable
 
         var cameraManager = CameraManager.Instance();
         var activeCamera = cameraManager != null ?
-                               (CameraEx*)cameraManager->GetActiveCamera() :
+                               (CameraExtra*)cameraManager->GetActiveCamera() :
                                null;
 
-        var isCameraOrientationActive = *(byte*)((nint)walkController + IS_CAMERA_ORIENTATION_ACTIVE_OFFSET) != 0;
-
         if (activeCamera != null &&
-            (isCameraOrientationActive ||
+            (walkController->IsCameraOrientationActive ||
              (legacyMode &&
-              activeCamera->Mode != 0)))
+              activeCamera->ZoomMode != CameraZoomMode.FirstPerson)))
             return activeCamera->DirH.Radians() + 180.Degrees();
 
         return playerRotation.Radians();
@@ -249,16 +245,15 @@ public sealed unsafe class MovementInputHook : IDisposable
         if (targetSystem == null)
             return false;
 
-        var         lockFlags = *(byte*)((nint)targetSystem + TARGET_SYSTEM_LOCK_FLAGS_OFFSET);
         GameObject* lockedObj = null;
 
         if (targetSystem->SoftTarget != null)
         {
-            if ((lockFlags & 0x80) != 0)
+            if (targetSystem->IsSoftTargetLocked)
                 lockedObj = targetSystem->SoftTarget;
         }
         else if (targetSystem->Target != null &&
-                 (lockFlags & 0x40)   != 0)
+                 targetSystem->IsTargetLocked)
             lockedObj = targetSystem->Target;
 
         if (lockedObj == null)
@@ -305,13 +300,13 @@ public sealed unsafe class MovementInputHook : IDisposable
 
     private static void WriteFlightInput
     (
-        PlayerMoveControllerFlyInput* result,
-        Vector3                       localDir
+        FlyInput* result,
+        Vector3   localDir
     )
     {
-        result->DirMode              = 0;
-        result->HaveBackwardOrStrafe = 0;
-        result->Turn                 = 0f;
+        result->DirectionReference = 0;
+        result->HasMovementInput   = false;
+        result->Turn               = 0f;
 
         var horizSq = (localDir.X * localDir.X) + (localDir.Z * localDir.Z);
 
@@ -320,9 +315,9 @@ public sealed unsafe class MovementInputHook : IDisposable
             result->Forward = 1f;
             result->Left    = 0f;
             result->Up      = 0f;
-            result->PitchOverride = localDir.Y >= 0f ?
-                                        -(MathF.PI * 0.5f) :
-                                        MathF.PI * 0.5f;
+            result->Rotation = localDir.Y >= 0f ?
+                                   -(MathF.PI * 0.5f) :
+                                   MathF.PI * 0.5f;
             return;
         }
 
@@ -334,8 +329,8 @@ public sealed unsafe class MovementInputHook : IDisposable
             result->Left = localDir.X >= 0f ?
                                1f :
                                -1f;
-            result->Up            = 0f;
-            result->PitchOverride = 1e-5f;
+            result->Up       = 0f;
+            result->Rotation = 1e-5f;
             return;
         }
 
@@ -349,10 +344,10 @@ public sealed unsafe class MovementInputHook : IDisposable
         if (MathF.Abs(pitch) < 1e-5f)
             pitch = 1e-5f;
 
-        result->Forward       = forward;
-        result->Left          = localDir.X;
-        result->Up            = 0f;
-        result->PitchOverride = pitch;
+        result->Forward  = forward;
+        result->Left     = localDir.X;
+        result->Up       = 0f;
+        result->Rotation = pitch;
     }
 
     private float? ResolveFacingTurnInput()
@@ -381,4 +376,10 @@ public sealed unsafe class MovementInputHook : IDisposable
     private void UpdateLegacyMode() =>
         legacyMode = gameConfig.UiControl.TryGetUInt("MoveMode", out var mode) &&
                      mode == 1;
+
+    #region 常量
+
+    private const float FULL_TURN_INPUT_ANGLE = MathF.PI / 4;
+
+    #endregion
 }

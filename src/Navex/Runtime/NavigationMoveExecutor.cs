@@ -1274,7 +1274,7 @@ public sealed class NavigationMoveExecutor
         {
             nextTakeoffAllowedTimestamp = now + (long)(TAKEOFF_COOLDOWN_SECONDS * Stopwatch.Frequency);
 
-            if (gameControl.TryStartFlight())
+            if (GameControlService.TryStartFlight())
             {
                 takeoffFailCount = 0;
                 takeoffGroundY   = null;
