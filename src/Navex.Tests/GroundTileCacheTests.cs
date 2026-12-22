@@ -1,13 +1,16 @@
 using System.Numerics;
 using System.Text;
+using DotRecast.Detour;
 using Navex.Core.Build;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Ground;
 using Navex.Core.Build.Models;
 using Navex.Core.Codec;
+using Navex.Core.Data;
 using Navex.Core.Data.Ground;
 using Navex.Core.Geometry;
+using Navex.Core.Storage;
 
 namespace Navex.Tests;
 
@@ -53,11 +56,10 @@ public sealed class GroundTileCacheTests
         var basePlan    = GroundTileBucketer.CreatePlan(baseScene,    options);
         var variantPlan = GroundTileBucketer.CreatePlan(variantScene, options);
 
-        var baseByIndex    = basePlan.Tiles.ToDictionary(static t => t.TileIndex);
-        var variantByIndex = variantPlan.Tiles.ToDictionary(static t => t.TileIndex);
+        var baseByIndex = basePlan.Tiles.ToDictionary(static t => t.TileIndex);
 
         Assert.Equal(2, baseByIndex.Count);
-        Assert.Equal(2, variantByIndex.Count);
+        Assert.Equal(2, variantPlan.Tiles.Count);
 
         var changedBuckets = new List<GroundTileBucket>();
         var unchangedCount = 0;
@@ -91,7 +93,7 @@ public sealed class GroundTileCacheTests
 
         try
         {
-            var          store     = new GroundTilePackStore(tempDir);
+            using var    store     = new GroundTilePackStore(tempDir);
             var          builder   = new GroundNavBuilder();
             const string SHARD_KEY = "test_shard";
             var options = new GroundBuildOptions
@@ -165,6 +167,212 @@ public sealed class GroundTileCacheTests
         }
     }
 
+    [Fact]
+    public void AppendTilesOverwritesExistingEntryWhenRequested()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"navex-tile-overwrite-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var    store     = new GroundTilePackStore(tempDir);
+            var          builder   = new GroundNavBuilder();
+            const string SHARD_KEY = "overwrite_shard";
+            var options = new GroundBuildOptions
+            {
+                CustomizationVersion = 1
+            };
+            var signature = options.ComputeBuildSignature();
+
+            var scene = CreateTwoTileScene(1UL, 2UL, 0f, false, false);
+            var plan  = GroundTileBucketer.CreatePlan(scene, options);
+            var built = builder.BuildTiles(plan, null, options);
+
+            var deltaFirst = Path.Combine(tempDir, "first.tiles.delta");
+            WriteAndCommit(store, SHARD_KEY, "zone_ov", options, plan.Tiles, built, deltaFirst);
+
+            var updated = built.Select
+                               (static t => t with
+                                   {
+                                       DropDownLinks = t.DropDownLinks + 7
+                                   }
+                               )
+                               .ToList();
+            var deltaSecond = Path.Combine(tempDir, "second.tiles.delta");
+            WriteAndCommit(store, SHARD_KEY, "zone_ov", options, plan.Tiles, updated, deltaSecond);
+
+            var skipped = store.TryLoadGround(store.GetManifestPath("zone_ov"), options.CustomizationVersion, signature);
+            Assert.NotNull(skipped);
+            Assert.Equal(0, skipped.Data.GeneratedDropDownLinkCount);
+            skipped.Data.Release();
+
+            var deltaThird = Path.Combine(tempDir, "third.tiles.delta");
+            WriteAndCommit(store, SHARD_KEY, "zone_ov", options, plan.Tiles, updated, deltaThird, true);
+
+            var overwritten = store.TryLoadGround(store.GetManifestPath("zone_ov"), options.CustomizationVersion, signature);
+            Assert.NotNull(overwritten);
+            Assert.Equal(updated.Count * 7, overwritten.Data.GeneratedDropDownLinkCount);
+            overwritten.Data.Release();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public void AppendTilesRebuildsLostPackWithoutDroppingEntriesFromStaleIndex()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"navex-tile-lostpack-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var    store     = new GroundTilePackStore(tempDir);
+            var          builder   = new GroundNavBuilder();
+            const string SHARD_KEY = "lostpack_shard";
+            var options = new GroundBuildOptions
+            {
+                CustomizationVersion = 1
+            };
+            var signature = options.ComputeBuildSignature();
+
+            var scene = CreateTwoTileScene(1UL, 2UL, 0f, false, false);
+            var plan  = GroundTileBucketer.CreatePlan(scene, options);
+            var built = builder.BuildTiles(plan, null, options);
+
+            var deltaA = Path.Combine(tempDir, "a.tiles.delta");
+            WriteAndCommit(store, SHARD_KEY, "zone_lp", options, plan.Tiles, built, deltaA);
+
+            File.Delete(store.GetPackPath(SHARD_KEY));
+            Assert.True(File.Exists(store.GetIndexPath(SHARD_KEY)));
+
+            var deltaB = Path.Combine(tempDir, "b.tiles.delta");
+            WriteAndCommit(store, SHARD_KEY, "zone_lp", options, plan.Tiles, built, deltaB);
+
+            Assert.True(File.Exists(store.GetPackPath(SHARD_KEY)));
+            var loaded = store.TryLoadGround(store.GetManifestPath("zone_lp"), options.CustomizationVersion, signature);
+            Assert.NotNull(loaded);
+            Assert.Equal(plan.Tiles.Count, CountActiveTiles(loaded.Data.Mesh));
+            loaded.Data.Release();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public void GeometryBucketsAndPartialCachedTilesAssembleMatchingNavMesh()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"navex-tile-partial-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var    store     = new GroundTilePackStore(tempDir);
+            var          builder   = new GroundNavBuilder();
+            const string SHARD_KEY = "partial_shard";
+            var options = new GroundBuildOptions
+            {
+                CustomizationVersion = 1
+            };
+
+            var baseScene = CreateTwoTileScene(1UL, 2UL, 0f, false, false);
+            var basePlan  = GroundTileBucketer.CreatePlan(baseScene, options);
+            var baseBuilt = builder.BuildTiles(basePlan, null, options);
+            var deltaA    = Path.Combine(tempDir, "base.tiles.delta");
+            WriteAndCommit(store, SHARD_KEY, "zone_base", options, basePlan.Tiles, baseBuilt, deltaA);
+
+            var variantScene = CreateTwoTileScene(1UL, 2UL, 0f, false, false);
+            variantScene.Meshes.Add("extra-box", CreateGroundQuadMesh(new(96f, 0f, 96f), 4f, 3UL));
+            var variantPlan = GroundTileBucketer.CreatePlan(variantScene, options);
+
+            var cachedTiles = store.TryReadCachedTiles(SHARD_KEY, variantPlan.Tiles);
+            Assert.Single(cachedTiles);
+
+            var targetMap = new Dictionary<int, GroundTileHash>();
+
+            foreach (var bucket in variantPlan.Tiles)
+            {
+                if (!cachedTiles.ContainsKey(bucket.TileIndex))
+                    targetMap[bucket.TileIndex] = bucket.Hash;
+            }
+
+            Assert.Single(targetMap);
+
+            var geometryPlan = GroundTileBucketer.CreateGeometryBuckets(variantScene, targetMap);
+            Assert.Single(geometryPlan.Tiles);
+
+            var missingBuilt = builder.BuildTiles(geometryPlan, null, options);
+            var allTiles     = cachedTiles.Values.Concat(missingBuilt).ToList();
+            var metadata = new NavDataMetadata
+                ("partial", GroundTilePackStore.MANIFEST_FORMAT_VERSION, options.CustomizationVersion, options.ComputeBuildSignature());
+            var assembled = GroundNavBuilder.Assemble(metadata, variantPlan.Spec, allTiles, DiveLayerData.Empty);
+
+            Assert.Equal(variantPlan.Tiles.Count, CountActiveTiles(assembled.Mesh));
+            assembled.Release();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public void ExtractSubsetSceneSplitsInstancesWithDifferentPartSubsets()
+    {
+        var options = new GroundBuildOptions
+        {
+            CustomizationVersion = 1
+        };
+
+        var partA = CreateQuadPart(new(-96f, 0f, -96f), 8f);
+        var partB = CreateQuadPart(new(96f, 0f, 96f),   8f);
+
+        var t0 = Matrix4x3.Identity;
+        var t1 = Matrix4x3.Identity;
+        t1.Row3 = new(1f, 0f, 0f);
+
+        var mesh = new Mesh
+        {
+            MeshType    = MeshType.Terrain,
+            LocalBounds = new(new(-128f, 0f, -128f), new(128f, 0f, 128f))
+        };
+        mesh.Parts.Add(partA);
+        mesh.Parts.Add(partB);
+        mesh.Instances.Add(new(1UL, t0, mesh.LocalBounds, 0, PrimitiveFlags.None, PrimitiveFlags.None));
+        mesh.Instances.Add(new(2UL, t1, mesh.LocalBounds, 0, PrimitiveFlags.None, PrimitiveFlags.None));
+
+        var scene = new BuildScene();
+        scene.Meshes.Add("multi", mesh);
+
+        var fullPlan = GroundTileBucketer.CreatePlan(scene, options);
+        Assert.Equal(2, fullPlan.Tiles.Count);
+
+        var syntheticBucketA = fullPlan.Tiles[0] with
+        {
+            Jobs = [.. fullPlan.Tiles[0].Jobs.Where(j => j.Instance.ID == 1UL && ReferenceEquals(j.Part, partA))]
+        };
+        var syntheticBucketB = fullPlan.Tiles[1] with
+        {
+            Jobs = [.. fullPlan.Tiles[1].Jobs.Where(j => j.Instance.ID == 2UL && ReferenceEquals(j.Part, partB))]
+        };
+
+        var subset = GroundTileBucketer.ExtractSubsetScene(scene, [syntheticBucketA, syntheticBucketB]);
+
+        Assert.Equal(2, subset.Meshes.Count);
+
+        foreach (var subMesh in subset.Meshes.Values)
+        {
+            Assert.Single(subMesh.Parts);
+            Assert.Single(subMesh.Instances);
+        }
+    }
+
     private static void WriteAndCommit
     (
         GroundTilePackStore             store,
@@ -173,7 +381,8 @@ public sealed class GroundTileCacheTests
         GroundBuildOptions              options,
         IReadOnlyList<GroundTileBucket> buckets,
         IReadOnlyList<GroundBuiltTile>  builtTiles,
-        string                          deltaPath
+        string                          deltaPath,
+        bool                            overwriteExisting = false
     )
     {
         using (var stream = new FileStream(deltaPath, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -186,7 +395,7 @@ public sealed class GroundTileCacheTests
         using (var reader = new BinaryReader(stream, Encoding.UTF8, true))
             entries = GroundTileDeltaCodec.Read(reader);
 
-        store.AppendTiles(shardKey, entries);
+        store.AppendTiles(shardKey, entries, overwriteExisting);
 
         var tileRefs = buckets.Select(static b => new GroundZoneTileRef(b.TileX, b.TileZ, b.Hash)).ToArray();
         var manifest = new GroundZoneManifest
@@ -205,7 +414,7 @@ public sealed class GroundTileCacheTests
 
     private static int CountActiveTiles
     (
-        DotRecast.Detour.DtNavMesh mesh
+        DtNavMesh mesh
     )
     {
         var count    = 0;
@@ -258,6 +467,28 @@ public sealed class GroundTileCacheTests
         return scene;
     }
 
+    private static MeshPart CreateQuadPart
+    (
+        Vector3 center,
+        float   halfSize
+    ) =>
+        new()
+        {
+            Vertices =
+            [
+                center + new Vector3(-halfSize, 0f, -halfSize),
+                center + new Vector3(halfSize,  0f, -halfSize),
+                center + new Vector3(halfSize,  0f, halfSize),
+                center + new Vector3(-halfSize, 0f, halfSize)
+            ],
+            Primitives =
+            [
+                new(0, 2, 1, PrimitiveFlags.None),
+                new(0, 3, 2, PrimitiveFlags.None)
+            ],
+            LocalBounds = new(center + new Vector3(-halfSize, 0f, -halfSize), center + new Vector3(halfSize, 0f, halfSize))
+        };
+
     private static Mesh CreateGroundQuadMesh
     (
         Vector3 center,
@@ -265,23 +496,7 @@ public sealed class GroundTileCacheTests
         ulong   instanceID
     )
     {
-        var part = new MeshPart
-        {
-            Vertices =
-            [
-                new(-halfSize, 0f, -halfSize),
-                new(halfSize, 0f, -halfSize),
-                new(halfSize, 0f, halfSize),
-                new(-halfSize, 0f, halfSize)
-            ],
-            Primitives =
-            [
-                new(0, 2, 1, PrimitiveFlags.None),
-                new(0, 3, 2, PrimitiveFlags.None)
-            ],
-            LocalBounds = new(new(-halfSize, 0f, -halfSize), new(halfSize, 0f, halfSize))
-        };
-
+        var part      = CreateQuadPart(Vector3.Zero, halfSize);
         var transform = Matrix4x3.Identity;
         transform.Row3 = center;
         var worldBounds = new AABB(part.LocalBounds.Min + center, part.LocalBounds.Max + center);

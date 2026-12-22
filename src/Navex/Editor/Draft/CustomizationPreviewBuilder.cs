@@ -1,7 +1,10 @@
 using Dalamud.Plugin.Services;
 using Navex.Core.Build.Abstractions;
+using Navex.Core.Build.Ground;
 using Navex.Core.Data;
+using Navex.Core.Storage;
 using Navex.Customization.Abstractions;
+using Navex.Game;
 using Navex.Game.Scene;
 using Navex.Runtime;
 
@@ -11,6 +14,8 @@ internal sealed class CustomizationPreviewBuilder
 (
     IGroundBuilder              groundBuilder,
     IFlightBuilder              flightBuilder,
+    GameLayoutService           layoutService,
+    NavCacheStore               cacheStore,
     INavmeshCustomizationSource customizationSource,
     IDataManager                dataManager,
     IPluginLog                  log
@@ -110,7 +115,7 @@ internal sealed class CustomizationPreviewBuilder
                                      0.6f :
                                      1f;
                 var groundReporter = new BuildProgress(0f, groundSpan, v => Volatile.Write(ref progressValue, v));
-                var ground         = groundBuilder.Build(key, extractor, groundOptions, groundReporter, token);
+                var ground         = BuildPreviewGround(key, scene, extractor, groundOptions, groundReporter, token);
 
                 try
                 {
@@ -168,6 +173,52 @@ internal sealed class CustomizationPreviewBuilder
         _            = DiscardAsync(pending, cancellation);
         cancellation = null;
         pending      = null;
+    }
+
+    private GroundNavData BuildPreviewGround
+    (
+        string                 cacheKey,
+        SceneDefinition        scene,
+        SceneExtractor         extractor,
+        GroundBuildOptions     groundOptions,
+        IBuildProgressReporter groundReporter,
+        CancellationToken      token
+    )
+    {
+        if (groundBuilder is not GroundNavBuilder tileGroundBuilder)
+            return groundBuilder.Build(cacheKey, extractor, groundOptions, groundReporter, token);
+
+        var shardKey    = layoutService.GetShardKey(scene);
+        var plan        = GroundTileBucketer.CreatePlan(extractor, groundOptions);
+        var cachedTiles = cacheStore.TryReadCachedGroundTiles(shardKey, plan.Tiles, token);
+        var missing     = new HashSet<int>();
+
+        foreach (var bucket in plan.Tiles)
+        {
+            if (!cachedTiles.ContainsKey(bucket.TileIndex))
+                missing.Add(bucket.TileIndex);
+        }
+
+        var allTiles = new List<GroundBuiltTile>(plan.Tiles.Count);
+        allTiles.AddRange(cachedTiles.Values);
+
+        if (missing.Count == 0)
+            groundReporter.Report(1d);
+        else
+        {
+            var builtTiles = tileGroundBuilder.BuildTiles(plan, missing, groundOptions, groundReporter, token);
+            allTiles.AddRange(builtTiles);
+        }
+
+        var diveLayer = DiveLayerBuilder.Build(extractor, token);
+        var metadata = new NavDataMetadata
+        (
+            cacheKey,
+            GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+            groundOptions.CustomizationVersion,
+            groundOptions.ComputeBuildSignature()
+        );
+        return GroundNavBuilder.Assemble(metadata, plan.Spec, allTiles, diveLayer);
     }
 
     private async Task DiscardAsync

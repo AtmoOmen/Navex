@@ -1,6 +1,5 @@
 using System.Diagnostics;
-using System.Text;
-using Navex.Core.Codec;
+using Navex.Core.Storage;
 
 namespace Navex.Tests;
 
@@ -15,32 +14,20 @@ public sealed class OfflineNavmeshBaselineTests
             !File.Exists(path))
             return;
 
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-        var       timer  = Stopwatch.StartNew();
-        var       header = ReadGroundCacheIdentity(reader);
-        stream.Position = 0;
+        var manifest = GroundTilePackStore.TryReadManifest(path);
+        Assert.NotNull(manifest);
 
-        var codec  = new GroundNavCodec();
-        var result = codec.TryRead(reader, header.CustomizationVersion, header.BuildSignature);
+        var directory = Path.GetDirectoryName(path);
+        Assert.False(string.IsNullOrWhiteSpace(directory));
+
+        using var store  = new GroundTilePackStore(directory);
+        var       timer  = Stopwatch.StartNew();
+        var       result = store.TryLoadGround(path, manifest.CustomizationVersion, manifest.BuildSignature);
         timer.Stop();
 
         Assert.NotNull(result);
         Assert.True(result.Data.Mesh.GetMaxTiles() > 0);
         Assert.True(timer.Elapsed                  >= TimeSpan.Zero);
         result.Data.Release();
-    }
-
-    private static (int CustomizationVersion, string BuildSignature) ReadGroundCacheIdentity
-    (
-        BinaryReader reader
-    )
-    {
-        reader.ReadUInt32();
-        reader.ReadInt32();
-        reader.ReadString();
-        var customizationVersion = reader.ReadInt32();
-        var buildSignature       = reader.ReadString();
-        return (customizationVersion, buildSignature);
     }
 }

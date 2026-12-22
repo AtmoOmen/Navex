@@ -5,19 +5,52 @@ using System.Text;
 using DotRecast.Detour;
 using Microsoft.Win32.SafeHandles;
 using Navex.Core.Build.Ground;
+using Navex.Core.Codec;
 using Navex.Core.Data;
 using ZstdSharp;
 
-namespace Navex.Core.Codec;
+namespace Navex.Core.Storage;
 
 public sealed class GroundTilePackStore
 (
     string cacheDirectory
-)
+) : IDisposable
 {
-    private readonly ConcurrentDictionary<string, Lock> shardLocks = new(StringComparer.Ordinal);
+    private sealed record CachedShardIndex
+    (
+        Dictionary<GroundTileHash, GroundTilePackEntry> Entries,
+        DateTime                                        LastWriteTimeUtc,
+        long                                            Length
+    );
+
+    private readonly record struct TileReadItem
+    (
+        int                 ResultIndex,
+        GroundTilePackEntry Entry
+    );
+
+    private readonly record struct ReadBatch
+    (
+        long StartOffset,
+        int  TotalBytes,
+        int  StartItem,
+        int  ItemCount
+    );
+
+    private readonly ConcurrentDictionary<string, ReaderWriterLockSlim> shardLocks = new(StringComparer.Ordinal);
+
+    private readonly ConcurrentDictionary<string, CachedShardIndex> indexCache = new(StringComparer.Ordinal);
 
     public string CacheDirectory { get; } = cacheDirectory;
+
+    public void Dispose()
+    {
+        foreach (var shardLock in shardLocks.Values)
+            shardLock.Dispose();
+
+        shardLocks.Clear();
+        indexCache.Clear();
+    }
 
     public string GetPackPath
     (
@@ -84,9 +117,8 @@ public sealed class GroundTilePackStore
             var diveLayer = GroundTileCodec.ReadDiveLayer(reader);
             return new(cacheKey, shardKey, formatVersion, customizationVersion, buildSignature, tiles, diveLayer);
         }
-        catch
+        catch (Exception ex) when (ex is FileNotFoundException or EndOfStreamException or InvalidDataException)
         {
-            // ignored
             return null;
         }
     }
@@ -164,15 +196,23 @@ public sealed class GroundTilePackStore
     )
     {
         var shardLock = GetShardLock(shardKey);
+        shardLock.EnterReadLock();
 
-        lock (shardLock)
-            return ReadIndexUnsafe(shardKey);
+        try
+        {
+            return new(ReadIndexUnsafe(shardKey));
+        }
+        finally
+        {
+            shardLock.ExitReadLock();
+        }
     }
 
     public void AppendTiles
     (
         string                              shardKey,
-        IReadOnlyList<GroundTileDeltaEntry> entries
+        IReadOnlyList<GroundTileDeltaEntry> entries,
+        bool                                overwriteExisting = false
     )
     {
         ArgumentNullException.ThrowIfNull(entries);
@@ -183,65 +223,84 @@ public sealed class GroundTilePackStore
 
         Directory.CreateDirectory(CacheDirectory);
         var shardLock = GetShardLock(shardKey);
+        shardLock.EnterWriteLock();
 
-        lock (shardLock)
+        try
         {
-            var index      = ReadIndexUnsafe(shardKey);
-            var packPath   = GetPackPath(shardKey);
-            var newEntries = new List<GroundTileDeltaEntry>(entries.Count);
-            var seen       = new HashSet<GroundTileHash>();
+            var index        = new Dictionary<GroundTileHash, GroundTilePackEntry>(ReadIndexUnsafe(shardKey));
+            var packPath     = GetPackPath(shardKey);
+            var latestByHash = new Dictionary<GroundTileHash, GroundTileDeltaEntry>(entries.Count);
+            var hasPayload   = false;
 
             foreach (var entry in entries)
             {
-                if (index.ContainsKey(entry.Hash) ||
-                    !seen.Add(entry.Hash))
-                    continue;
+                latestByHash[entry.Hash] = entry;
 
-                newEntries.Add(entry);
-            }
-
-            if (newEntries.Count == 0)
-                return;
-
-            var hasPayload = false;
-
-            foreach (var entry in newEntries)
-            {
                 if (entry.CompressedData.Length > 0)
-                {
                     hasPayload = true;
-                    break;
-                }
             }
 
-            if (hasPayload)
-            {
-                using var packStream = new FileStream(packPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, 1 << 20);
-                EnsurePackHeader(packStream, index);
-                var offset = packStream.Seek(0, SeekOrigin.End);
+            FileStream? packStream = null;
+            var         resetPack  = false;
 
-                foreach (var entry in newEntries)
+            try
+            {
+                if (hasPayload)
                 {
-                    if (entry.CompressedData.Length == 0)
-                        index[entry.Hash] = new(entry.Hash, 0L, 0, 0, entry.DropDownLinks, entry.UpwardJumpLinks);
-                    else
-                    {
-                        packStream.Write(entry.CompressedData, 0, entry.CompressedData.Length);
-                        index[entry.Hash] = new
-                            (entry.Hash, offset, entry.CompressedData.Length, entry.UncompressedBytes, entry.DropDownLinks, entry.UpwardJumpLinks);
-                        offset += entry.CompressedData.Length;
-                    }
+                    packStream = new(packPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, 1 << 20);
+                    resetPack  = EnsurePackHeader(packStream, index);
                 }
 
-                packStream.Flush();
-            }
-            else
-            {
-                foreach (var entry in newEntries)
-                    index[entry.Hash] = new(entry.Hash, 0L, 0, 0, entry.DropDownLinks, entry.UpwardJumpLinks);
-            }
+                var entriesToWrite = new List<GroundTileDeltaEntry>(latestByHash.Count);
 
-            WriteIndexUnsafe(shardKey, index);
+                foreach (var entry in latestByHash.Values)
+                {
+                    if (!overwriteExisting &&
+                        index.ContainsKey(entry.Hash))
+                        continue;
+
+                    entriesToWrite.Add(entry);
+                }
+
+                if (entriesToWrite.Count == 0 &&
+                    !resetPack)
+                    return;
+
+                if (packStream != null)
+                {
+                    var offset = packStream.Seek(0, SeekOrigin.End);
+
+                    foreach (var entry in entriesToWrite)
+                    {
+                        if (entry.CompressedData.Length == 0)
+                            index[entry.Hash] = new(entry.Hash, 0L, 0, 0, entry.DropDownLinks, entry.UpwardJumpLinks);
+                        else
+                        {
+                            packStream.Write(entry.CompressedData, 0, entry.CompressedData.Length);
+                            index[entry.Hash] = new
+                                (entry.Hash, offset, entry.CompressedData.Length, entry.UncompressedBytes, entry.DropDownLinks, entry.UpwardJumpLinks);
+                            offset += entry.CompressedData.Length;
+                        }
+                    }
+
+                    packStream.Flush();
+                }
+                else
+                {
+                    foreach (var entry in entriesToWrite)
+                        index[entry.Hash] = new(entry.Hash, 0L, 0, 0, entry.DropDownLinks, entry.UpwardJumpLinks);
+                }
+
+                WriteIndexUnsafe(shardKey, index);
+            }
+            finally
+            {
+                packStream?.Dispose();
+            }
+        }
+        finally
+        {
+            shardLock.ExitWriteLock();
         }
     }
 
@@ -261,60 +320,146 @@ public sealed class GroundTilePackStore
         if (manifest == null)
             return null;
 
-        var index           = ReadIndex(manifest.ShardKey);
-        var entries         = new GroundTilePackEntry[manifest.Tiles.Count];
-        var compressedTotal = 0L;
-        var rawTotal        = 0L;
-        var totalDropDown   = 0;
-        var totalUpwardJump = 0;
-        var nonEmptyIndices = new List<int>(manifest.Tiles.Count);
+        var shardLock = GetShardLock(manifest.ShardKey);
+        shardLock.EnterReadLock();
 
-        for (var i = 0; i < manifest.Tiles.Count; ++i)
+        try
         {
-            var tileRef = manifest.Tiles[i];
+            var index           = ReadIndexUnsafe(manifest.ShardKey);
+            var entries         = new GroundTilePackEntry[manifest.Tiles.Count];
+            var compressedTotal = 0L;
+            var rawTotal        = 0L;
+            var totalDropDown   = 0;
+            var totalUpwardJump = 0;
+            var nonEmptyIndices = new List<int>(manifest.Tiles.Count);
 
-            if (!index.TryGetValue(tileRef.Hash, out var entry))
-                return null;
-
-            entries[i]      =  entry;
-            totalDropDown   += entry.DropDownLinks;
-            totalUpwardJump += entry.UpwardJumpLinks;
-
-            if (entry.CompressedBytes > 0)
+            for (var i = 0; i < manifest.Tiles.Count; ++i)
             {
-                compressedTotal += entry.CompressedBytes;
-                rawTotal        += entry.UncompressedBytes;
-                nonEmptyIndices.Add(i);
+                var tileRef = manifest.Tiles[i];
+
+                if (!index.TryGetValue(tileRef.Hash, out var entry))
+                    return null;
+
+                entries[i]      =  entry;
+                totalDropDown   += entry.DropDownLinks;
+                totalUpwardJump += entry.UpwardJumpLinks;
+
+                if (entry.CompressedBytes > 0)
+                {
+                    compressedTotal += entry.CompressedBytes;
+                    rawTotal        += entry.UncompressedBytes;
+                    nonEmptyIndices.Add(i);
+                }
             }
+
+            var spec    = GroundTileGridSpec.Create();
+            var navMesh = new DtNavMesh();
+            navMesh.Init(spec.CreateNavMeshParams(), GroundTileGridSpec.POLY_MAX_VERTS);
+
+            if (nonEmptyIndices.Count > 0)
+            {
+                var packPath = GetPackPath(manifest.ShardKey);
+
+                if (!File.Exists(packPath))
+                    return null;
+
+                using var handle = File.OpenHandle(packPath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
+
+                if (!ValidatePackHeader(handle))
+                    return null;
+
+                var packLength   = RandomAccess.GetLength(handle);
+                var decodedTiles = DecodeTilesFromPack(handle, packLength, entries, nonEmptyIndices, cancel);
+
+                foreach (var decodedTile in decodedTiles)
+                    navMesh.AddTile(decodedTile, 0, 0, out _);
+            }
+
+            var metadata = new NavDataMetadata(manifest.CacheKey, manifest.FormatVersion, manifest.CustomizationVersion, manifest.BuildSignature);
+            var ground   = new GroundNavData(metadata, navMesh, totalDropDown, totalUpwardJump, manifest.DiveLayer);
+            var duration = Stopwatch.GetElapsedTime(startTimestamp);
+            return new(ground, compressedTotal, rawTotal, duration);
         }
-
-        var spec    = GroundTileGridSpec.Create();
-        var navMesh = new DtNavMesh();
-        navMesh.Init(spec.CreateNavMeshParams(), GroundTileGridSpec.POLY_MAX_VERTS);
-
-        if (nonEmptyIndices.Count > 0)
+        finally
         {
-            var packPath = GetPackPath(manifest.ShardKey);
+            shardLock.ExitReadLock();
+        }
+    }
+
+    public Dictionary<int, GroundBuiltTile> TryReadCachedTiles
+    (
+        string                          shardKey,
+        IReadOnlyList<GroundTileBucket> buckets,
+        CancellationToken               cancel = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(buckets);
+        GroundTileCodec.EnsureLittleEndian();
+
+        var result = new Dictionary<int, GroundBuiltTile>();
+
+        if (buckets.Count == 0)
+            return result;
+
+        var shardLock = GetShardLock(shardKey);
+        shardLock.EnterReadLock();
+
+        try
+        {
+            var index           = ReadIndexUnsafe(shardKey);
+            var nonEmptyBuckets = new List<GroundTileBucket>(buckets.Count);
+            var nonEmptyEntries = new List<GroundTilePackEntry>(buckets.Count);
+
+            foreach (var bucket in buckets)
+            {
+                if (!index.TryGetValue(bucket.Hash, out var entry))
+                    continue;
+
+                if (entry.CompressedBytes == 0)
+                {
+                    result[bucket.TileIndex] = new(bucket.TileX, bucket.TileZ, bucket.Hash, null, entry.DropDownLinks, entry.UpwardJumpLinks);
+                    continue;
+                }
+
+                nonEmptyBuckets.Add(bucket);
+                nonEmptyEntries.Add(entry);
+            }
+
+            if (nonEmptyEntries.Count == 0)
+                return result;
+
+            var packPath = GetPackPath(shardKey);
 
             if (!File.Exists(packPath))
-                return null;
+                return result;
 
             using var handle = File.OpenHandle(packPath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
 
             if (!ValidatePackHeader(handle))
-                return null;
+                return result;
 
-            var packLength   = RandomAccess.GetLength(handle);
-            var decodedTiles = DecodeTilesFromPack(handle, packLength, entries, nonEmptyIndices, cancel);
+            var packLength      = RandomAccess.GetLength(handle);
+            var entryArray      = nonEmptyEntries.ToArray();
+            var nonEmptyIndices = new List<int>(entryArray.Length);
 
-            foreach (var decodedTile in decodedTiles)
-                navMesh.AddTile(decodedTile, 0, 0, out _);
+            for (var i = 0; i < entryArray.Length; ++i)
+                nonEmptyIndices.Add(i);
+
+            var decodedTiles = DecodeTilesFromPack(handle, packLength, entryArray, nonEmptyIndices, cancel);
+
+            for (var i = 0; i < nonEmptyBuckets.Count; ++i)
+            {
+                var bucket = nonEmptyBuckets[i];
+                var entry  = entryArray[i];
+                result[bucket.TileIndex] = new(bucket.TileX, bucket.TileZ, bucket.Hash, decodedTiles[i], entry.DropDownLinks, entry.UpwardJumpLinks);
+            }
+
+            return result;
         }
-
-        var metadata = new NavDataMetadata(manifest.CacheKey, manifest.FormatVersion, manifest.CustomizationVersion, manifest.BuildSignature);
-        var ground   = new GroundNavData(metadata, navMesh, totalDropDown, totalUpwardJump, manifest.DiveLayer);
-        var duration = Stopwatch.GetElapsedTime(startTimestamp);
-        return new(ground, compressedTotal, rawTotal, duration);
+        finally
+        {
+            shardLock.ExitReadLock();
+        }
     }
 
     public void CompactOrDeleteShard
@@ -327,8 +472,9 @@ public sealed class GroundTilePackStore
         GroundTileCodec.EnsureLittleEndian();
 
         var shardLock = GetShardLock(shardKey);
+        shardLock.EnterWriteLock();
 
-        lock (shardLock)
+        try
         {
             var packPath  = GetPackPath(shardKey);
             var indexPath = GetIndexPath(shardKey);
@@ -337,6 +483,7 @@ public sealed class GroundTilePackStore
             {
                 TryDelete(packPath);
                 TryDelete(indexPath);
+                indexCache.TryRemove(shardKey, out _);
                 return;
             }
 
@@ -346,6 +493,7 @@ public sealed class GroundTilePackStore
             {
                 TryDelete(packPath);
                 TryDelete(indexPath);
+                indexCache.TryRemove(shardKey, out _);
                 return;
             }
 
@@ -394,7 +542,11 @@ public sealed class GroundTilePackStore
             }
 
             if (!File.Exists(packPath))
+            {
+                TryDelete(indexPath);
+                indexCache.TryRemove(shardKey, out _);
                 return;
+            }
 
             var tempPackPath = CreateTempPath(packPath);
 
@@ -446,13 +598,17 @@ public sealed class GroundTilePackStore
                 TryDelete(tempPackPath);
             }
         }
+        finally
+        {
+            shardLock.ExitWriteLock();
+        }
     }
 
-    private Lock GetShardLock
+    private ReaderWriterLockSlim GetShardLock
     (
         string shardKey
     ) =>
-        shardLocks.GetOrAdd(shardKey, static _ => new());
+        shardLocks.GetOrAdd(shardKey, static _ => new(LockRecursionPolicy.NoRecursion));
 
     private Dictionary<GroundTileHash, GroundTilePackEntry> ReadIndexUnsafe
     (
@@ -460,10 +616,23 @@ public sealed class GroundTilePackStore
     )
     {
         var indexPath = GetIndexPath(shardKey);
-        var result    = new Dictionary<GroundTileHash, GroundTilePackEntry>();
+        var info      = new FileInfo(indexPath);
 
-        if (!File.Exists(indexPath))
-            return result;
+        if (!info.Exists)
+        {
+            indexCache.TryRemove(shardKey, out _);
+            return new();
+        }
+
+        var lastWriteTimeUtc = info.LastWriteTimeUtc;
+        var length           = info.Length;
+
+        if (indexCache.TryGetValue(shardKey, out var cached) &&
+            cached.LastWriteTimeUtc == lastWriteTimeUtc      &&
+            cached.Length           == length)
+            return cached.Entries;
+
+        var result = new Dictionary<GroundTileHash, GroundTilePackEntry>();
 
         try
         {
@@ -471,19 +640,28 @@ public sealed class GroundTilePackStore
             using var reader = new BinaryReader(stream, Encoding.UTF8, true);
 
             if (stream.Length < sizeof(uint) + sizeof(int) + sizeof(int))
+            {
+                indexCache.TryRemove(shardKey, out _);
                 return result;
+            }
 
             var magic   = reader.ReadUInt32();
             var version = reader.ReadInt32();
 
             if (magic   != INDEX_MAGIC ||
                 version != INDEX_FORMAT_VERSION)
+            {
+                indexCache.TryRemove(shardKey, out _);
                 return result;
+            }
 
             var count = reader.ReadInt32();
 
             if (count < 0)
+            {
+                indexCache.TryRemove(shardKey, out _);
                 return result;
+            }
 
             result.EnsureCapacity(count);
 
@@ -497,14 +675,16 @@ public sealed class GroundTilePackStore
                 var upwardJumpLinks   = reader.ReadInt32();
                 result[hash] = new(hash, offset, compressedBytes, uncompressedBytes, dropDownLinks, upwardJumpLinks);
             }
-        }
-        catch
-        {
-            // ignored
-            result.Clear();
-        }
 
-        return result;
+            indexCache[shardKey] = new(result, lastWriteTimeUtc, length);
+            return result;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or EndOfStreamException or InvalidDataException)
+        {
+            indexCache.TryRemove(shardKey, out _);
+            result.Clear();
+            return result;
+        }
     }
 
     private void WriteIndexUnsafe
@@ -540,6 +720,12 @@ public sealed class GroundTilePackStore
             }
 
             File.Move(tempPath, indexPath, true);
+            var info = new FileInfo(indexPath);
+
+            if (info.Exists)
+                indexCache[shardKey] = new(index, info.LastWriteTimeUtc, info.Length);
+            else
+                indexCache.TryRemove(shardKey, out _);
         }
         finally
         {
@@ -547,7 +733,7 @@ public sealed class GroundTilePackStore
         }
     }
 
-    private static void EnsurePackHeader
+    private static bool EnsurePackHeader
     (
         FileStream                                      packStream,
         Dictionary<GroundTileHash, GroundTilePackEntry> index
@@ -562,13 +748,14 @@ public sealed class GroundTilePackStore
 
             if (magic   == PACK_MAGIC &&
                 version == PACK_FORMAT_VERSION)
-                return;
+                return false;
         }
 
         packStream.SetLength(0);
         packStream.Position = 0;
         WritePackHeader(packStream);
         index.Clear();
+        return true;
     }
 
     private static void WritePackHeader
@@ -607,34 +794,55 @@ public sealed class GroundTilePackStore
         CancellationToken     cancel
     )
     {
-        var decodedTiles = new DtMeshData[nonEmptyIndices.Count];
-        var concurrency  = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        var items = new TileReadItem[nonEmptyIndices.Count];
+
+        for (var pos = 0; pos < nonEmptyIndices.Count; ++pos)
+        {
+            var entry = entries[nonEmptyIndices[pos]];
+
+            if (entry.Offset          < PACK_HEADER_BYTES ||
+                entry.CompressedBytes <= 0                ||
+                entry.Offset          > packLength - entry.CompressedBytes)
+                throw new InvalidDataException($"瓦片包偏移越界: offset={entry.Offset}, length={entry.CompressedBytes}, packSize={packLength}");
+
+            items[pos] = new(pos, entry);
+        }
+
+        Array.Sort(items, static (lhs, rhs) => lhs.Entry.Offset.CompareTo(rhs.Entry.Offset));
+
+        var batches = BuildReadBatches(items);
+        var decoded = new DtMeshData[nonEmptyIndices.Count];
+        var maxDeg  = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
 
         Parallel.For
         (
             0,
-            nonEmptyIndices.Count,
+            batches.Count,
             new ParallelOptions
             {
-                MaxDegreeOfParallelism = concurrency,
+                MaxDegreeOfParallelism = maxDeg,
                 CancellationToken      = cancel
             },
             () => new Decompressor(),
-            (pos, _, decompressor) =>
+            (batchIndex, _, decompressor) =>
             {
-                var entry = entries[nonEmptyIndices[pos]];
-
-                if (entry.Offset                         < PACK_HEADER_BYTES ||
-                    entry.Offset + entry.CompressedBytes > packLength)
-                    throw new InvalidDataException($"瓦片包偏移越界: offset={entry.Offset}, length={entry.CompressedBytes}, packSize={packLength}");
-
-                var compressedPool = ArrayPool<byte>.Shared.Rent(entry.CompressedBytes);
+                var batch          = batches[batchIndex];
+                var compressedPool = ArrayPool<byte>.Shared.Rent(batch.TotalBytes);
 
                 try
                 {
-                    var buffer = compressedPool.AsSpan(0, entry.CompressedBytes);
-                    ReadExactlyRandomAccess(handle, buffer, entry.Offset);
-                    decodedTiles[pos] = GroundTileCodec.DecompressTile(decompressor, buffer, entry.UncompressedBytes);
+                    var batchSpan = compressedPool.AsSpan(0, batch.TotalBytes);
+                    ReadExactlyRandomAccess(handle, batchSpan, batch.StartOffset);
+
+                    var endItem = batch.StartItem + batch.ItemCount;
+
+                    for (var i = batch.StartItem; i < endItem; ++i)
+                    {
+                        var item        = items[i];
+                        var localOffset = checked((int)(item.Entry.Offset - batch.StartOffset));
+                        var slice       = batchSpan.Slice(localOffset, item.Entry.CompressedBytes);
+                        decoded[item.ResultIndex] = GroundTileCodec.DecompressTile(decompressor, slice, item.Entry.UncompressedBytes);
+                    }
                 }
                 finally
                 {
@@ -646,7 +854,44 @@ public sealed class GroundTilePackStore
             decompressor => decompressor.Dispose()
         );
 
-        return decodedTiles;
+        return decoded;
+    }
+
+    private static List<ReadBatch> BuildReadBatches
+    (
+        TileReadItem[] sortedItems
+    )
+    {
+        var batches = new List<ReadBatch>();
+
+        if (sortedItems.Length == 0)
+            return batches;
+
+        var startItem   = 0;
+        var startOffset = sortedItems[0].Entry.Offset;
+        var endOffset   = startOffset + sortedItems[0].Entry.CompressedBytes;
+
+        for (var i = 1; i < sortedItems.Length; ++i)
+        {
+            var entry    = sortedItems[i].Entry;
+            var entryEnd = entry.Offset + entry.CompressedBytes;
+            var gap      = entry.Offset - endOffset;
+            var newSpan  = entryEnd     - startOffset;
+
+            if (gap     <= MERGE_GAP_BYTES &&
+                newSpan <= MAX_COALESCED_READ_BYTES)
+                endOffset = Math.Max(endOffset, entryEnd);
+            else
+            {
+                batches.Add(new(startOffset, checked((int)(endOffset - startOffset)), startItem, i - startItem));
+                startItem   = i;
+                startOffset = entry.Offset;
+                endOffset   = entryEnd;
+            }
+        }
+
+        batches.Add(new(startOffset, checked((int)(endOffset - startOffset)), startItem, sortedItems.Length - startItem));
+        return batches;
     }
 
     private static void ReadExactlyRandomAccess
@@ -714,6 +959,10 @@ public sealed class GroundTilePackStore
     private const int PACK_HEADER_BYTES = sizeof(uint) + sizeof(int);
 
     private const double COMPACT_DEAD_RATIO = 0.30d;
+
+    private const int MERGE_GAP_BYTES = 4096;
+
+    private const int MAX_COALESCED_READ_BYTES = 4 * 1024 * 1024;
 
     #endregion
 }

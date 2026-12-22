@@ -1,6 +1,6 @@
 using Navex.Core.Build.Ground;
 
-namespace Navex.Core.Codec;
+namespace Navex.Core.Storage;
 
 public readonly record struct GroundTilePackEntry
 (

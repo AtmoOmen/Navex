@@ -6,11 +6,12 @@ using Navex.Core.Build.Ground;
 using Navex.Core.Codec;
 using Navex.Core.Data;
 using Navex.Core.Data.Ground;
+using Navex.Core.Storage;
 using Navex.Hosting;
 
 namespace Navex.Runtime;
 
-public sealed class NavCacheStore
+public sealed class NavCacheStore : IDisposable
 {
     private readonly PluginConfigStore configStore;
 
@@ -38,6 +39,9 @@ public sealed class NavCacheStore
         packStore = new(CacheDirectory.FullName);
     }
 
+    public void Dispose() =>
+        packStore.Dispose();
+
     public NavCacheSummary GetSummary()
     {
         try
@@ -52,18 +56,13 @@ public sealed class NavCacheStore
             {
                 var name = file.Name;
 
-                if (name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
-                    name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase))
+                if (IsCacheEntryFile(name))
                 {
                     count++;
                     bytes += file.Length;
                 }
-                else if (name.EndsWith(GroundTilePackStore.PACK_EXTENSION,  StringComparison.OrdinalIgnoreCase) ||
-                         name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
-                         name.EndsWith(LEGACY_GROUND_EXTENSION,             StringComparison.OrdinalIgnoreCase))
-                {
+                else if (IsCacheDataFile(name))
                     bytes += file.Length;
-                }
             }
 
             return new(count, bytes);
@@ -87,15 +86,11 @@ public sealed class NavCacheStore
 
             foreach (var file in CacheDirectory.EnumerateFiles())
             {
-                var name = file.Name;
-                var isEntry = name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
-                              name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase);
-                var isData = isEntry                                                                                ||
-                             name.EndsWith(GroundTilePackStore.PACK_EXTENSION,  StringComparison.OrdinalIgnoreCase) ||
-                             name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
-                             name.EndsWith(LEGACY_GROUND_EXTENSION,             StringComparison.OrdinalIgnoreCase);
+                var name    = file.Name;
+                var isEntry = IsCacheEntryFile(name);
 
-                if (!isData)
+                if (!isEntry &&
+                    !IsCacheDataFile(name))
                     continue;
 
                 TryDelete(file.FullName);
@@ -149,6 +144,28 @@ public sealed class NavCacheStore
         {
             log.Warning($"[NavCacheStore] 读取地面缓存失败: {manifestPath}，原因: {ex.Message}");
             return null;
+        }
+    }
+
+    public Dictionary<int, GroundBuiltTile> TryReadCachedGroundTiles
+    (
+        string                          shardKey,
+        IReadOnlyList<GroundTileBucket> buckets,
+        CancellationToken               cancel = default
+    )
+    {
+        try
+        {
+            return packStore.TryReadCachedTiles(shardKey, buckets, cancel);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log.Warning($"[NavCacheStore] 读取分片缓存瓦片失败: {shardKey}，原因: {ex.Message}");
+            return [];
         }
     }
 
@@ -210,7 +227,8 @@ public sealed class NavCacheStore
         GroundBuildOptions              options,
         IReadOnlyList<GroundTileBucket> tiles,
         DiveLayerData                   diveLayer,
-        FileInfo                        deltaFile
+        FileInfo                        deltaFile,
+        bool                            overwriteExisting = false
     )
     {
         try
@@ -221,7 +239,7 @@ public sealed class NavCacheStore
             using (var reader = new BinaryReader(stream, Encoding.UTF8, true))
                 entries = GroundTileDeltaCodec.Read(reader);
 
-            packStore.AppendTiles(shardKey, entries);
+            packStore.AppendTiles(shardKey, entries, overwriteExisting);
             SaveGroundManifest(cacheKey, shardKey, options, tiles, diveLayer);
         }
         finally
@@ -301,12 +319,27 @@ public sealed class NavCacheStore
             foreach (var file in CacheDirectory.EnumerateFiles())
             {
                 var name = file.Name;
-                var isExpirable = name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
-                                  name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase) ||
-                                  name.EndsWith(LEGACY_GROUND_EXTENSION,                StringComparison.OrdinalIgnoreCase);
 
-                if (!isExpirable ||
-                    ReadAccessTime(file) > cutoff)
+                if (name.EndsWith(ACCESS_SUFFIX, StringComparison.OrdinalIgnoreCase))
+                {
+                    var hostPath = file.FullName[..^ACCESS_SUFFIX.Length];
+
+                    if (!File.Exists(hostPath))
+                        TryDelete(file.FullName);
+
+                    continue;
+                }
+
+                if (!IsCacheEntryFile(name))
+                    continue;
+
+                var isExpired = ReadAccessTime(file) <= cutoff;
+                var isCorruptManifest = !isExpired                                                                                &&
+                                        name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) &&
+                                        GroundTilePackStore.TryReadManifest(file.FullName) == null;
+
+                if (!isExpired &&
+                    !isCorruptManifest)
                     continue;
 
                 TryDelete(file.FullName);
@@ -317,7 +350,7 @@ public sealed class NavCacheStore
             CollectLiveHashesAndCompactShards();
 
             if (removed > 0)
-                log.Debug($"[NavCacheStore] 已清理 {removed} 个超过 {retentionDays} 天未访问的导航缓存");
+                log.Debug($"[NavCacheStore] 已清理 {removed} 个超过 {retentionDays} 天未访问或损坏的导航缓存");
         }
         catch (Exception ex)
         {
@@ -369,13 +402,27 @@ public sealed class NavCacheStore
         }
     }
 
+    private static bool IsCacheEntryFile
+    (
+        string name
+    ) =>
+        name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCacheDataFile
+    (
+        string name
+    ) =>
+        name.EndsWith(GroundTilePackStore.PACK_EXTENSION,  StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase);
+
     private void RecordAccess
     (
         FileInfo file
     )
     {
         var accessPath = file.FullName + ACCESS_SUFFIX;
-        var tempPath   = $"{accessPath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
+        var tempPath   = $"{accessPath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.{Guid.NewGuid():N}.tmp";
 
         try
         {
@@ -429,8 +476,6 @@ public sealed class NavCacheStore
     }
 
     #region 常量
-
-    private const string LEGACY_GROUND_EXTENSION = ".ground.nvx";
 
     private const string FLIGHT_EXTENSION = ".flight.nvx";
 

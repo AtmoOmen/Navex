@@ -6,14 +6,16 @@ using Navex.Core.Build.Flight;
 using Navex.Core.Build.Ground;
 using Navex.Core.Build.Models;
 using Navex.Core.Codec;
+using Navex.Core.Data.Ground;
 using Navex.Core.Geometry;
+using Navex.Core.Storage;
 
 namespace Navex.Tests;
 
 public sealed class NavmeshBuildAndSerializationTests
 {
     [Fact]
-    public void GroundAndFlightRoundTripThroughIndependentCodecs()
+    public void GroundAndFlightRoundTripThroughStorageAndCodec()
     {
         var scene = CreateFlatGround();
         var groundOptions = new GroundBuildOptions
@@ -27,25 +29,54 @@ public sealed class NavmeshBuildAndSerializationTests
 
         var groundBuilder = new GroundNavBuilder();
         var flightBuilder = new FlightNavBuilder();
-        var groundCodec   = new GroundNavCodec();
         var flightCodec   = new FlightNavCodec();
 
-        var groundData = groundBuilder.Build("flat-ground", scene, groundOptions);
-        var flightData = flightBuilder.Build("flat-ground", scene, flightOptions);
+        var groundSignature = groundOptions.ComputeBuildSignature();
+        var groundPlan      = GroundTileBucketer.CreatePlan(scene, groundOptions);
+        var builtTiles      = groundBuilder.BuildTiles(groundPlan, null, groundOptions);
+        var flightData      = flightBuilder.Build("flat-ground", scene, flightOptions);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"navex-roundtrip-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
 
         try
         {
-            using var groundStream = new MemoryStream();
+            using var    store     = new GroundTilePackStore(tempDir);
+            const string SHARD_KEY = "flat_shard";
+            const string CACHE_KEY = "flat-ground";
 
-            using (var writer = new BinaryWriter(groundStream, Encoding.UTF8, true))
-                groundCodec.Write(writer, groundData);
+            using var deltaStream = new MemoryStream();
 
-            groundStream.Position = 0;
-            using var groundReader   = new BinaryReader(groundStream, Encoding.UTF8, true);
-            var       restoredGround = groundCodec.TryRead(groundReader, groundOptions.CustomizationVersion, groundOptions.ComputeBuildSignature());
+            using (var writer = new BinaryWriter(deltaStream, Encoding.UTF8, true))
+                GroundTileDeltaCodec.Write(writer, builtTiles);
+
+            deltaStream.Position = 0;
+            IReadOnlyList<GroundTileDeltaEntry> deltaEntries;
+
+            using (var reader = new BinaryReader(deltaStream, Encoding.UTF8, true))
+                deltaEntries = GroundTileDeltaCodec.Read(reader);
+
+            store.AppendTiles(SHARD_KEY, deltaEntries);
+
+            var tileRefs = groundPlan.Tiles.Select(static b => new GroundZoneTileRef(b.TileX, b.TileZ, b.Hash)).ToArray();
+            var manifest = new GroundZoneManifest
+            (
+                CACHE_KEY,
+                SHARD_KEY,
+                GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+                groundOptions.CustomizationVersion,
+                groundSignature,
+                tileRefs,
+                DiveLayerData.Empty
+            );
+            var manifestPath = store.GetManifestPath(CACHE_KEY);
+            GroundTilePackStore.WriteManifest(manifestPath, manifest);
+
+            var restoredGround = store.TryLoadGround(manifestPath, groundOptions.CustomizationVersion, groundSignature);
 
             Assert.NotNull(restoredGround);
-            Assert.Equal(groundData.Metadata.BuildSignature, restoredGround.Data.Metadata.BuildSignature);
+            Assert.Equal(groundSignature,                             restoredGround.Data.Metadata.BuildSignature);
+            Assert.Equal(GroundTilePackStore.MANIFEST_FORMAT_VERSION, restoredGround.Data.Metadata.FormatVersion);
             Assert.NotEqual(0, restoredGround.Data.Mesh.GetMaxTiles());
             restoredGround.Data.Release();
 
@@ -64,7 +95,8 @@ public sealed class NavmeshBuildAndSerializationTests
         }
         finally
         {
-            groundData.Release();
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
         }
     }
 

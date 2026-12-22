@@ -7,10 +7,10 @@ using DotRecast.Detour.Extras.Jumplink;
 using DotRecast.Recast;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Ground.Enums;
-using Navex.Core.Codec;
 using Navex.Core.Data;
 using Navex.Core.Data.Ground;
 using Navex.Core.Extensions;
+using Navex.Core.Storage;
 using Navex.Core.World;
 
 namespace Navex.Core.Build.Ground;
@@ -81,7 +81,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var metadata = new NavDataMetadata
         (
             cacheKey,
-            GroundNavCodec.FORMAT_VERSION,
+            GroundTilePackStore.MANIFEST_FORMAT_VERSION,
             options.CustomizationVersion,
             options.ComputeBuildSignature()
         );

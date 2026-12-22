@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Text;
@@ -10,6 +9,7 @@ using Navex.Core.Build;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Worker;
 using Navex.Hosting;
+using System.Diagnostics;
 
 namespace Navex.Runtime;
 
@@ -43,12 +43,12 @@ public sealed class WorkerBuildClient
 
     public async Task<FileInfo> BuildGroundAsync
     (
-        string              cacheKey,
-        BuildScene          scene,
-        GroundBuildOptions  options,
-        IReadOnlyList<int>? groundTileIndices,
-        Action<double>?     onProgress,
-        CancellationToken   cancel
+        string                                 cacheKey,
+        BuildScene                             scene,
+        GroundBuildOptions                     options,
+        IReadOnlyList<WorkerGroundTileTarget>? groundTileTargets,
+        Action<double>?                        onProgress,
+        CancellationToken                      cancel
     )
     {
         var outputPath = CreateTempPath(cacheKey, "tiles.delta");
@@ -61,7 +61,7 @@ public sealed class WorkerBuildClient
                            null,
                            options,
                            null,
-                           groundTileIndices,
+                           groundTileTargets,
                            onProgress == null ?
                                null :
                                (_, progress) => onProgress(progress),
@@ -110,15 +110,15 @@ public sealed class WorkerBuildClient
 
     public async Task<FileInfo> BuildAllAsync
     (
-        string              cacheKey,
-        BuildScene          scene,
-        GroundBuildOptions  groundOptions,
-        FlightBuildOptions  flightOptions,
-        IReadOnlyList<int>? groundTileIndices,
-        Action<double>?     onGroundProgress,
-        Action<FileInfo>?   onGroundReady,
-        Action<double>?     onFlightProgress,
-        CancellationToken   cancel
+        string                                 cacheKey,
+        BuildScene                             scene,
+        GroundBuildOptions                     groundOptions,
+        FlightBuildOptions                     flightOptions,
+        IReadOnlyList<WorkerGroundTileTarget>? groundTileTargets,
+        Action<double>?                        onGroundProgress,
+        Action<FileInfo>?                      onGroundReady,
+        Action<double>?                        onFlightProgress,
+        CancellationToken                      cancel
     )
     {
         var groundOutputPath = CreateTempPath(cacheKey, "tiles.delta");
@@ -132,7 +132,7 @@ public sealed class WorkerBuildClient
                            flightOutputPath,
                            groundOptions,
                            flightOptions,
-                           groundTileIndices,
+                           groundTileTargets,
                            (stage, progress) =>
                            {
                                switch (stage)
@@ -158,17 +158,17 @@ public sealed class WorkerBuildClient
 
     private async Task<WorkerBuildResponse> RunWorkerAsync
     (
-        string                           cacheKey,
-        BuildScene                       scene,
-        BuildTargetKind                  target,
-        string?                          groundOutputPath,
-        string?                          flightOutputPath,
-        GroundBuildOptions?              groundOptions,
-        FlightBuildOptions?              flightOptions,
-        IReadOnlyList<int>?              groundTileIndices,
-        Action<BuildTargetKind, double>? onProgress,
-        Action<FileInfo>?                onGroundReady,
-        CancellationToken                cancel
+        string                                 cacheKey,
+        BuildScene                             scene,
+        BuildTargetKind                        target,
+        string?                                groundOutputPath,
+        string?                                flightOutputPath,
+        GroundBuildOptions?                    groundOptions,
+        FlightBuildOptions?                    flightOptions,
+        IReadOnlyList<WorkerGroundTileTarget>? groundTileTargets,
+        Action<BuildTargetKind, double>?       onProgress,
+        Action<FileInfo>?                      onGroundReady,
+        CancellationToken                      cancel
     )
     {
         paths.WorkerStateDirectory.Create();
@@ -196,16 +196,17 @@ public sealed class WorkerBuildClient
             flightOutputPath,
             groundOptions,
             flightOptions,
-            groundTileIndices != null ?
-                [.. groundTileIndices] :
+            groundTileTargets != null ?
+                [.. groundTileTargets] :
                 null
         );
 
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions), new UTF8Encoding(false), cancel);
 
-        await using var pipe     = new NamedPipeServerStream(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        using var       process  = StartWorker(pipeName, manifestPath, target);
-        var             exitTask = process.WaitForExitAsync(cancel);
+        await using var pipe       = new NamedPipeServerStream(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var       process    = StartWorker(pipeName, manifestPath, target);
+        var             stderrTask = ReadStderrLimitedAsync(process.StandardError, STDERR_LIMIT_CHARS);
+        var             exitTask   = process.WaitForExitAsync(cancel);
 
         try
         {
@@ -215,7 +216,8 @@ public sealed class WorkerBuildClient
             if (completedTask == exitTask)
             {
                 await exitTask;
-                throw new InvalidOperationException($"外置构建进程提前退出，退出码: {process.ExitCode}");
+                var stderr = await TryAwaitStderrAsync(stderrTask);
+                throw new InvalidOperationException(FormatDisconnectMessage("外置构建进程提前退出", process, stderr));
             }
 
             await connectTask;
@@ -224,7 +226,23 @@ public sealed class WorkerBuildClient
 
             while (response == null)
             {
-                var message = await ReadMessageAsync(pipe, cancel);
+                WorkerBuildMessage message;
+
+                try
+                {
+                    message = await ReadMessageAsync(pipe, cancel);
+                }
+                catch (EndOfStreamException)
+                {
+                    var exited = await WaitForProcessExitBrieflyAsync(process, DISCONNECT_EXIT_WAIT_MS);
+                    var stderr = await TryAwaitStderrAsync(stderrTask);
+                    throw new InvalidOperationException
+                    (
+                        exited ?
+                            FormatDisconnectMessage("外置构建管道提前断开",         process, stderr) :
+                            FormatDisconnectMessage("外置构建管道提前断开（进程尚未退出）", null,    stderr)
+                    );
+                }
 
                 switch (message.Type)
                 {
@@ -242,7 +260,7 @@ public sealed class WorkerBuildClient
                         {
                             if (string.IsNullOrWhiteSpace(message.StageResult.OutputPath) ||
                                 !File.Exists(message.StageResult.OutputPath))
-                                throw new InvalidOperationException("外置构建未生成地面缓存文件");
+                                throw new InvalidOperationException("外置构建未生成地面瓦片增量包");
 
                             onGroundReady?.Invoke(new(message.StageResult.OutputPath));
                         }
@@ -264,7 +282,10 @@ public sealed class WorkerBuildClient
             await exitTask;
 
             if (process.ExitCode != 0)
-                throw new InvalidOperationException($"外置构建进程退出码异常: {process.ExitCode}");
+            {
+                var stderr = await TryAwaitStderrAsync(stderrTask);
+                throw new InvalidOperationException(FormatDisconnectMessage("外置构建进程退出码异常", process, stderr));
+            }
 
             log.Debug($"[WorkerBuildClient] {target} 外置构建完成，耗时 {response.DurationMs:f1} ms");
             return response;
@@ -302,10 +323,12 @@ public sealed class WorkerBuildClient
 
         var startInfo = new ProcessStartInfo
         {
-            FileName         = workerPath,
-            WorkingDirectory = paths.PluginDirectory.FullName,
-            UseShellExecute  = false,
-            CreateNoWindow   = true
+            FileName              = workerPath,
+            WorkingDirectory      = paths.PluginDirectory.FullName,
+            UseShellExecute       = false,
+            CreateNoWindow        = true,
+            RedirectStandardError = true,
+            StandardErrorEncoding = Encoding.UTF8
         };
         startInfo.ArgumentList.Add("--pipe");
         startInfo.ArgumentList.Add(pipeName);
@@ -348,6 +371,98 @@ public sealed class WorkerBuildClient
         return $"{safe}.{Environment.ProcessId}.{Interlocked.Increment(ref nextBuildSequence):X}";
     }
 
+    private static async Task<string> ReadStderrLimitedAsync
+    (
+        StreamReader reader,
+        int          maxChars
+    )
+    {
+        var builder = new StringBuilder();
+        var buffer  = new char[512];
+
+        try
+        {
+            while (true)
+            {
+                var read = await reader.ReadAsync(buffer.AsMemory());
+
+                if (read == 0)
+                    break;
+
+                if (builder.Length < maxChars)
+                {
+                    var remaining = maxChars - builder.Length;
+                    builder.Append(buffer, 0, Math.Min(read, remaining));
+                }
+            }
+        }
+        catch
+        {
+            // ignored
+        }
+
+        return builder.ToString().Trim();
+    }
+
+    private static async Task<string> TryAwaitStderrAsync
+    (
+        Task<string> stderrTask
+    )
+    {
+        try
+        {
+            var completed = await Task.WhenAny(stderrTask, Task.Delay(STDERR_WAIT_MS));
+            return completed == stderrTask ?
+                       await stderrTask :
+                       string.Empty;
+        }
+        catch
+        {
+            // ignored
+            return string.Empty;
+        }
+    }
+
+    private static async Task<bool> WaitForProcessExitBrieflyAsync
+    (
+        Process process,
+        int     timeoutMs
+    )
+    {
+        if (process.HasExited)
+            return true;
+
+        try
+        {
+            using var waitCts = new CancellationTokenSource(timeoutMs);
+            await process.WaitForExitAsync(waitCts.Token);
+            return process.HasExited;
+        }
+        catch
+        {
+            // ignored
+            return process.HasExited;
+        }
+    }
+
+    private static string FormatDisconnectMessage
+    (
+        string   prefix,
+        Process? process,
+        string   stderr
+    )
+    {
+        var builder = new StringBuilder(prefix);
+
+        if (process is { HasExited: true })
+            builder.Append($"，退出码: 0x{process.ExitCode:X8} ({process.ExitCode})");
+
+        if (!string.IsNullOrEmpty(stderr))
+            builder.Append($"，stderr: {stderr}");
+
+        return builder.ToString();
+    }
+
     private static async Task<WorkerBuildMessage> ReadMessageAsync
     (
         Stream            stream,
@@ -383,7 +498,7 @@ public sealed class WorkerBuildClient
             var read = await stream.ReadAsync(buffer.AsMemory(offset), cancel);
 
             if (read == 0)
-                throw new InvalidOperationException("外置构建管道提前断开");
+                throw new EndOfStreamException("外置构建管道提前断开");
 
             offset += read;
         }
@@ -404,4 +519,14 @@ public sealed class WorkerBuildClient
             // ignored
         }
     }
+
+    #region 常量
+
+    private const int STDERR_LIMIT_CHARS = 4096;
+
+    private const int DISCONNECT_EXIT_WAIT_MS = 2000;
+
+    private const int STDERR_WAIT_MS = 500;
+
+    #endregion
 }

@@ -2,7 +2,9 @@ using Dalamud.Plugin.Services;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Ground;
 using Navex.Core.Build.Ground.Enums;
+using Navex.Core.Build.Worker;
 using Navex.Core.Data;
+using Navex.Core.Data.Ground;
 using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Game;
@@ -190,12 +192,17 @@ public sealed class NavDataLoader
                 }
                 else
                 {
-                    var missingTileIndices = new int[missingBuckets.Count];
+                    var tileTargets = new WorkerGroundTileTarget[missingBuckets.Count];
 
                     for (var i = 0; i < missingBuckets.Count; ++i)
-                        missingTileIndices[i] = missingBuckets[i].TileIndex;
+                    {
+                        var bucket = missingBuckets[i];
+                        tileTargets[i] = new(bucket.TileIndex, bucket.Hash);
+                    }
 
                     log.Debug($"[NavDataLoader] 地面瓦片命中 {tilePlan.Tiles.Count - missingBuckets.Count}/{tilePlan.Tiles.Count}，待构建 {missingBuckets.Count}: {cacheKey}");
+
+                    var overwriteExisting = !allowCache;
 
                     if (flightSupported &&
                         flightResult == null)
@@ -206,31 +213,31 @@ public sealed class NavDataLoader
                                                   extractedScene,
                                                   groundOptions,
                                                   flightOptions!,
-                                                  missingTileIndices,
+                                                  tileTargets,
                                                   p => Volatile.Write(ref groundProgress, (float)p),
                                                   builtDeltaFile =>
                                                   {
                                                       cancel.ThrowIfCancellationRequested();
-                                                      cacheStore.CommitGroundDelta(shardKey, cacheKey, groundOptions, tilePlan.Tiles, diveLayer, builtDeltaFile);
-                                                      var builtGround = cacheStore.TryReadGround(cacheKey, groundOptions.CustomizationVersion, groundSig, cancel) ??
-                                                                        throw new InvalidOperationException("地面缓存写入后读取失败");
-                                                      Volatile.Write(ref isFlightSupported, true);
-                                                      dataStore.PublishGround(cacheKey, builtGround.Data, links);
-                                                      Volatile.Write(ref groundProgress, -1f);
+                                                      var builtGround = CommitAndReadGround
+                                                      (
+                                                          shardKey,
+                                                          cacheKey,
+                                                          groundOptions,
+                                                          tilePlan.Tiles,
+                                                          diveLayer,
+                                                          builtDeltaFile,
+                                                          overwriteExisting,
+                                                          groundSig,
+                                                          cancel
+                                                      );
+                                                      PublishGround(cacheKey, builtGround, links, true);
                                                       Volatile.Write(ref flightProgress, 0f);
-                                                      log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
                                                   },
                                                   p => Volatile.Write(ref flightProgress, (float)p),
                                                   cancel
                                               );
 
-                        cacheStore.MoveToCache(builtFlightFile, flightFile!);
-                        flightResult = cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) ??
-                                       throw new InvalidOperationException("飞行缓存写入后读取失败");
-
-                        cancel.ThrowIfCancellationRequested();
-                        dataStore.TryAttachFlight(cacheKey, flightResult.Data);
-                        log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey}");
+                        CommitAndAttachFlight(cacheKey, builtFlightFile, flightFile!, flightOptions!, flightSig!, cancel);
                         return;
                     }
 
@@ -240,21 +247,32 @@ public sealed class NavDataLoader
                                         cacheKey,
                                         subsetScene,
                                         groundOptions,
-                                        missingTileIndices,
+                                        tileTargets,
                                         p => Volatile.Write(ref groundProgress, (float)p),
                                         cancel
                                     );
-                    cacheStore.CommitGroundDelta(shardKey, cacheKey, groundOptions, tilePlan.Tiles, diveLayer, builtFile);
-                    groundResult = cacheStore.TryReadGround(cacheKey, groundOptions.CustomizationVersion, groundSig, cancel) ??
-                                   throw new InvalidOperationException("地面缓存写入后读取失败");
+                    var committedGround = CommitAndReadGround
+                    (
+                        shardKey,
+                        cacheKey,
+                        groundOptions,
+                        tilePlan.Tiles,
+                        diveLayer,
+                        builtFile,
+                        overwriteExisting,
+                        groundSig,
+                        cancel
+                    );
+                    cancel.ThrowIfCancellationRequested();
+                    PublishGround(cacheKey, committedGround, links, flightSupported);
+                    goto LoadFlight;
                 }
             }
 
             cancel.ThrowIfCancellationRequested();
-            Volatile.Write(ref isFlightSupported, flightSupported);
-            dataStore.PublishGround(cacheKey, groundResult.Data, links);
-            Volatile.Write(ref groundProgress, -1f);
-            log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
+            PublishGround(cacheKey, groundResult.Data, links, flightSupported);
+
+            LoadFlight:
 
             if (!flightSupported)
             {
@@ -275,9 +293,8 @@ public sealed class NavDataLoader
                                     p => Volatile.Write(ref flightProgress, (float)p),
                                     cancel
                                 );
-                cacheStore.MoveToCache(builtFile, flightFile!);
-                flightResult = cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) ??
-                               throw new InvalidOperationException("飞行缓存写入后读取失败");
+                CommitAndAttachFlight(cacheKey, builtFile, flightFile!, flightOptions!, flightSig!, cancel);
+                return;
             }
 
             cancel.ThrowIfCancellationRequested();
@@ -297,6 +314,58 @@ public sealed class NavDataLoader
             Volatile.Write(ref groundProgress, -1f);
             Volatile.Write(ref flightProgress, -1f);
         }
+    }
+
+    private GroundNavData CommitAndReadGround
+    (
+        string                          shardKey,
+        string                          cacheKey,
+        GroundBuildOptions              options,
+        IReadOnlyList<GroundTileBucket> tiles,
+        DiveLayerData                   diveLayer,
+        FileInfo                        deltaFile,
+        bool                            overwriteExisting,
+        string                          groundSig,
+        CancellationToken               cancel
+    )
+    {
+        cacheStore.CommitGroundDelta(shardKey, cacheKey, options, tiles, diveLayer, deltaFile, overwriteExisting);
+        var builtGround = cacheStore.TryReadGround(cacheKey, options.CustomizationVersion, groundSig, cancel) ??
+                          throw new InvalidOperationException("地面缓存写入后读取失败");
+        return builtGround.Data;
+    }
+
+    private void PublishGround
+    (
+        string         cacheKey,
+        GroundNavData  groundData,
+        LogicalLinkSet links,
+        bool           flightSupported
+    )
+    {
+        Volatile.Write(ref isFlightSupported, flightSupported);
+        dataStore.PublishGround(cacheKey, groundData, links);
+        Volatile.Write(ref groundProgress, -1f);
+        log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
+    }
+
+    private void CommitAndAttachFlight
+    (
+        string             cacheKey,
+        FileInfo           builtFlightFile,
+        FileInfo           flightFile,
+        FlightBuildOptions flightOptions,
+        string             flightSig,
+        CancellationToken  cancel
+    )
+    {
+        cacheStore.MoveToCache(builtFlightFile, flightFile);
+        var flightResult = cacheStore.TryReadFlight(flightFile, flightOptions.CustomizationVersion, flightSig, cancel) ??
+                           throw new InvalidOperationException("飞行缓存写入后读取失败");
+
+        cancel.ThrowIfCancellationRequested();
+        dataStore.TryAttachFlight(cacheKey, flightResult.Data);
+        log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey}");
     }
 
     private SceneExtractor ExtractBuildScene

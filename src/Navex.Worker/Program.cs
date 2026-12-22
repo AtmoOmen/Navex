@@ -80,7 +80,7 @@ try
                               (
                                   scene,
                                   options,
-                                  manifest.GroundTileIndices,
+                                  manifest.GroundTileTargets,
                                   outputPath,
                                   reporter,
                                   0,
@@ -218,7 +218,7 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
                               (
                                   scene,
                                   groundOptions,
-                                  manifest.GroundTileIndices,
+                                  manifest.GroundTileTargets,
                                   groundOutputPath,
                                   groundReporter,
                                   groundMaxConcurrency,
@@ -254,26 +254,36 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
 
 static async Task<string> BuildAndWriteGroundAsync
 (
-    BuildScene             scene,
-    GroundBuildOptions     options,
-    int[]?                 tileIndices,
-    string                 outputPath,
-    IBuildProgressReporter reporter,
-    int                    maxDegreeOfParallelism,
-    SemaphoreSlim?         concurrencySlots,
-    CancellationToken      cancel
+    BuildScene                scene,
+    GroundBuildOptions        options,
+    WorkerGroundTileTarget[]? tileTargets,
+    string                    outputPath,
+    IBuildProgressReporter    reporter,
+    int                       maxDegreeOfParallelism,
+    SemaphoreSlim?            concurrencySlots,
+    CancellationToken         cancel
 )
 {
-    var plan = GroundTileBucketer.CreatePlan(scene, options);
-    HashSet<int>? tileIndexFilter = tileIndices != null ?
-                                        [.. tileIndices] :
-                                        null;
+    GroundTilePlan plan;
+
+    if (tileTargets != null)
+    {
+        var targetMap = new Dictionary<int, GroundTileHash>(tileTargets.Length);
+
+        foreach (var target in tileTargets)
+            targetMap[target.TileIndex] = target.Hash;
+
+        plan = GroundTileBucketer.CreateGeometryBuckets(scene, targetMap);
+    }
+    else
+        plan = GroundTileBucketer.CreatePlan(scene, options);
+
     var groundBuilder = new GroundNavBuilder
     {
         MaxDegreeOfParallelism = maxDegreeOfParallelism,
         ConcurrencySlots       = concurrencySlots
     };
-    var builtTiles = groundBuilder.BuildTiles(plan, tileIndexFilter, options, reporter, cancel);
+    var builtTiles = groundBuilder.BuildTiles(plan, null, options, reporter, cancel);
 
     Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
 

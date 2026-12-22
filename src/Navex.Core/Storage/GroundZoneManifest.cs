@@ -1,6 +1,6 @@
 using Navex.Core.Data.Ground;
 
-namespace Navex.Core.Codec;
+namespace Navex.Core.Storage;
 
 public sealed record GroundZoneManifest
 (
