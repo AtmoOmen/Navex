@@ -84,7 +84,7 @@
 
 ## 致谢与渊源
 
-- 本项目最初起源于对 [awgil/ffxiv_navmesh](https://github.com/awgil/ffxiv_navmesh)（原作者 `veyn`）的本地化与改进，现已演进为底层架构、构建管线、寻路算法与对外 IPC 均完全重写的独立导航项目。
+- 本项目最初灵感源自对 [awgil/ffxiv_navmesh](https://github.com/awgil/ffxiv_navmesh)（原作者 `veyn`）的本地化与改进（见 [AtmoOmen/ffxiv_navmesh-cn](https://github.com/AtmoOmen/ffxiv_navmesh-cn)）。现为底层架构、构建管线、寻路算法与对外 IPC 均完全不同的独立项目。
 - 导航网格构建与查询基于 [DotRecast](src/DotRecast/LICENSE.txt)（zlib License）。
 
 ## 免责声明
