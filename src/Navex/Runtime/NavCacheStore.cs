@@ -1,25 +1,22 @@
 using System.Globalization;
 using System.Text;
 using Dalamud.Plugin.Services;
+using Navex.Core.Build.Abstractions;
+using Navex.Core.Build.Ground;
 using Navex.Core.Codec;
 using Navex.Core.Data;
+using Navex.Core.Data.Ground;
 using Navex.Hosting;
 
 namespace Navex.Runtime;
 
 public sealed class NavCacheStore
 {
-    private const string GROUND_EXTENSION = ".ground.nvx";
-
-    private const string FLIGHT_EXTENSION = ".flight.nvx";
-
-    private const string ACCESS_SUFFIX = ".lastaccess";
-
     private readonly PluginConfigStore configStore;
 
-    private readonly IGroundNavCodec groundCodec;
-
     private readonly IFlightNavCodec flightCodec;
+
+    private readonly GroundTilePackStore packStore;
 
     private readonly IPluginLog log;
 
@@ -29,17 +26,16 @@ public sealed class NavCacheStore
     (
         PluginPaths       paths,
         PluginConfigStore configStore,
-        IGroundNavCodec   groundCodec,
         IFlightNavCodec   flightCodec,
         IPluginLog        log
     )
     {
         this.configStore = configStore;
-        this.groundCodec = groundCodec;
         this.flightCodec = flightCodec;
         this.log         = log;
         CacheDirectory   = paths.MeshCacheDirectory;
         CacheDirectory.Create();
+        packStore = new(CacheDirectory.FullName);
     }
 
     public NavCacheSummary GetSummary()
@@ -52,10 +48,22 @@ public sealed class NavCacheStore
             var count = 0;
             var bytes = 0L;
 
-            foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
+            foreach (var file in CacheDirectory.EnumerateFiles())
             {
-                count++;
-                bytes += file.Length;
+                var name = file.Name;
+
+                if (name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase))
+                {
+                    count++;
+                    bytes += file.Length;
+                }
+                else if (name.EndsWith(GroundTilePackStore.PACK_EXTENSION,  StringComparison.OrdinalIgnoreCase) ||
+                         name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
+                         name.EndsWith(LEGACY_GROUND_EXTENSION,             StringComparison.OrdinalIgnoreCase))
+                {
+                    bytes += file.Length;
+                }
             }
 
             return new(count, bytes);
@@ -77,11 +85,24 @@ public sealed class NavCacheStore
             if (!CacheDirectory.Exists)
                 return 0;
 
-            foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
+            foreach (var file in CacheDirectory.EnumerateFiles())
             {
+                var name = file.Name;
+                var isEntry = name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
+                              name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase);
+                var isData = isEntry                                                                                ||
+                             name.EndsWith(GroundTilePackStore.PACK_EXTENSION,  StringComparison.OrdinalIgnoreCase) ||
+                             name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
+                             name.EndsWith(LEGACY_GROUND_EXTENSION,             StringComparison.OrdinalIgnoreCase);
+
+                if (!isData)
+                    continue;
+
                 TryDelete(file.FullName);
                 TryDelete(file.FullName + ACCESS_SUFFIX);
-                removed++;
+
+                if (isEntry)
+                    removed++;
             }
         }
         catch (Exception ex)
@@ -92,12 +113,6 @@ public sealed class NavCacheStore
         return removed;
     }
 
-    public FileInfo GetGroundCacheFile
-    (
-        string cacheKey
-    ) =>
-        new(Path.Combine(CacheDirectory.FullName, cacheKey + GROUND_EXTENSION));
-
     public FileInfo GetFlightCacheFile
     (
         string cacheKey
@@ -106,23 +121,23 @@ public sealed class NavCacheStore
 
     public NavCodecReadResult<GroundNavData>? TryReadGround
     (
-        FileInfo          file,
+        string            cacheKey,
         int               expectedCustomizationVersion,
         string            expectedBuildSignature,
         CancellationToken cancel = default
     )
     {
-        if (!File.Exists(file.FullName))
+        var manifestPath = packStore.GetManifestPath(cacheKey);
+
+        if (!File.Exists(manifestPath))
             return null;
 
         try
         {
-            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-            using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-            var       result = groundCodec.TryRead(reader, expectedCustomizationVersion, expectedBuildSignature, cancel);
+            var result = packStore.TryLoadGround(manifestPath, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
-                RecordAccess(file);
+                RecordAccess(new(manifestPath));
 
             return result;
         }
@@ -132,8 +147,86 @@ public sealed class NavCacheStore
         }
         catch (Exception ex)
         {
-            log.Warning($"[NavCacheStore] 读取地面缓存失败: {file.FullName}，原因: {ex.Message}");
+            log.Warning($"[NavCacheStore] 读取地面缓存失败: {manifestPath}，原因: {ex.Message}");
             return null;
+        }
+    }
+
+    public List<GroundTileBucket> FindMissingTiles
+    (
+        string                          shardKey,
+        IReadOnlyList<GroundTileBucket> tiles
+    )
+    {
+        var index   = packStore.ReadIndex(shardKey);
+        var missing = new List<GroundTileBucket>();
+
+        foreach (var tile in tiles)
+        {
+            if (!index.ContainsKey(tile.Hash))
+                missing.Add(tile);
+        }
+
+        return missing;
+    }
+
+    public void SaveGroundManifest
+    (
+        string                          cacheKey,
+        string                          shardKey,
+        GroundBuildOptions              options,
+        IReadOnlyList<GroundTileBucket> tiles,
+        DiveLayerData                   diveLayer
+    )
+    {
+        var tileRefs = new GroundZoneTileRef[tiles.Count];
+
+        for (var i = 0; i < tiles.Count; ++i)
+        {
+            var tile = tiles[i];
+            tileRefs[i] = new(tile.TileX, tile.TileZ, tile.Hash);
+        }
+
+        var manifest = new GroundZoneManifest
+        (
+            cacheKey,
+            shardKey,
+            GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+            options.CustomizationVersion,
+            options.ComputeBuildSignature(),
+            tileRefs,
+            diveLayer
+        );
+
+        var manifestPath = packStore.GetManifestPath(cacheKey);
+        GroundTilePackStore.WriteManifest(manifestPath, manifest);
+        RecordAccess(new(manifestPath));
+    }
+
+    public void CommitGroundDelta
+    (
+        string                          shardKey,
+        string                          cacheKey,
+        GroundBuildOptions              options,
+        IReadOnlyList<GroundTileBucket> tiles,
+        DiveLayerData                   diveLayer,
+        FileInfo                        deltaFile
+    )
+    {
+        try
+        {
+            IReadOnlyList<GroundTileDeltaEntry> entries;
+
+            using (var stream = new FileStream(deltaFile.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan))
+            using (var reader = new BinaryReader(stream, Encoding.UTF8, true))
+                entries = GroundTileDeltaCodec.Read(reader);
+
+            packStore.AppendTiles(shardKey, entries);
+            SaveGroundManifest(cacheKey, shardKey, options, tiles, diveLayer);
+        }
+        finally
+        {
+            TryDelete(deltaFile.FullName);
         }
     }
 
@@ -205,15 +298,23 @@ public sealed class NavCacheStore
         {
             var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
 
-            foreach (var file in CacheDirectory.EnumerateFiles("*.nvx"))
+            foreach (var file in CacheDirectory.EnumerateFiles())
             {
-                if (ReadAccessTime(file) > cutoff)
+                var name = file.Name;
+                var isExpirable = name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) ||
+                                  name.EndsWith(FLIGHT_EXTENSION,                       StringComparison.OrdinalIgnoreCase) ||
+                                  name.EndsWith(LEGACY_GROUND_EXTENSION,                StringComparison.OrdinalIgnoreCase);
+
+                if (!isExpirable ||
+                    ReadAccessTime(file) > cutoff)
                     continue;
 
                 TryDelete(file.FullName);
                 TryDelete(file.FullName + ACCESS_SUFFIX);
                 removed++;
             }
+
+            CollectLiveHashesAndCompactShards();
 
             if (removed > 0)
                 log.Debug($"[NavCacheStore] 已清理 {removed} 个超过 {retentionDays} 天未访问的导航缓存");
@@ -224,6 +325,48 @@ public sealed class NavCacheStore
         }
 
         return removed;
+    }
+
+    private void CollectLiveHashesAndCompactShards()
+    {
+        var liveByShard = new Dictionary<string, HashSet<GroundTileHash>>(StringComparer.Ordinal);
+        var shardKeys   = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in CacheDirectory.EnumerateFiles())
+        {
+            var name = file.Name;
+
+            if (name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase))
+            {
+                var manifest = GroundTilePackStore.TryReadManifest(file.FullName);
+
+                if (manifest == null)
+                    continue;
+
+                if (!liveByShard.TryGetValue(manifest.ShardKey, out var liveSet))
+                {
+                    liveSet                        = [];
+                    liveByShard[manifest.ShardKey] = liveSet;
+                }
+
+                foreach (var tile in manifest.Tiles)
+                    liveSet.Add(tile.Hash);
+
+                shardKeys.Add(manifest.ShardKey);
+            }
+            else if (name.EndsWith(GroundTilePackStore.PACK_EXTENSION, StringComparison.OrdinalIgnoreCase))
+                shardKeys.Add(name[..^GroundTilePackStore.PACK_EXTENSION.Length]);
+            else if (name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase))
+                shardKeys.Add(name[..^GroundTilePackStore.INDEX_EXTENSION.Length]);
+        }
+
+        foreach (var shardKey in shardKeys)
+        {
+            IReadOnlySet<GroundTileHash> liveHashes = liveByShard.TryGetValue(shardKey, out var set) ?
+                                                          set :
+                                                          [];
+            packStore.CompactOrDeleteShard(shardKey, liveHashes);
+        }
     }
 
     private void RecordAccess
@@ -284,4 +427,14 @@ public sealed class NavCacheStore
             // ignored
         }
     }
+
+    #region 常量
+
+    private const string LEGACY_GROUND_EXTENSION = ".ground.nvx";
+
+    private const string FLIGHT_EXTENSION = ".flight.nvx";
+
+    private const string ACCESS_SUFFIX = ".lastaccess";
+
+    #endregion
 }

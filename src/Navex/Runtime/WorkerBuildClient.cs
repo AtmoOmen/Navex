@@ -43,14 +43,15 @@ public sealed class WorkerBuildClient
 
     public async Task<FileInfo> BuildGroundAsync
     (
-        string             cacheKey,
-        BuildScene         scene,
-        GroundBuildOptions options,
-        Action<double>?    onProgress,
-        CancellationToken  cancel
+        string              cacheKey,
+        BuildScene          scene,
+        GroundBuildOptions  options,
+        IReadOnlyList<int>? groundTileIndices,
+        Action<double>?     onProgress,
+        CancellationToken   cancel
     )
     {
-        var outputPath = CreateTempPath(cacheKey, "ground.nvx");
+        var outputPath = CreateTempPath(cacheKey, "tiles.delta");
         var response = await RunWorkerAsync
                        (
                            cacheKey,
@@ -60,6 +61,7 @@ public sealed class WorkerBuildClient
                            null,
                            options,
                            null,
+                           groundTileIndices,
                            onProgress == null ?
                                null :
                                (_, progress) => onProgress(progress),
@@ -69,7 +71,7 @@ public sealed class WorkerBuildClient
 
         return string.IsNullOrWhiteSpace(response.GroundOutputPath) ||
                !File.Exists(response.GroundOutputPath) ?
-                   throw new InvalidOperationException("外置构建未生成地面缓存文件") :
+                   throw new InvalidOperationException("外置构建未生成地面瓦片增量包") :
                    new(response.GroundOutputPath);
     }
 
@@ -92,6 +94,7 @@ public sealed class WorkerBuildClient
                            outputPath,
                            null,
                            options,
+                           null,
                            onProgress == null ?
                                null :
                                (_, progress) => onProgress(progress),
@@ -107,17 +110,18 @@ public sealed class WorkerBuildClient
 
     public async Task<FileInfo> BuildAllAsync
     (
-        string             cacheKey,
-        BuildScene         scene,
-        GroundBuildOptions groundOptions,
-        FlightBuildOptions flightOptions,
-        Action<double>?    onGroundProgress,
-        Action<FileInfo>?  onGroundReady,
-        Action<double>?    onFlightProgress,
-        CancellationToken  cancel
+        string              cacheKey,
+        BuildScene          scene,
+        GroundBuildOptions  groundOptions,
+        FlightBuildOptions  flightOptions,
+        IReadOnlyList<int>? groundTileIndices,
+        Action<double>?     onGroundProgress,
+        Action<FileInfo>?   onGroundReady,
+        Action<double>?     onFlightProgress,
+        CancellationToken   cancel
     )
     {
-        var groundOutputPath = CreateTempPath(cacheKey, "ground.nvx");
+        var groundOutputPath = CreateTempPath(cacheKey, "tiles.delta");
         var flightOutputPath = CreateTempPath(cacheKey, "flight.nvx");
         var response = await RunWorkerAsync
                        (
@@ -128,6 +132,7 @@ public sealed class WorkerBuildClient
                            flightOutputPath,
                            groundOptions,
                            flightOptions,
+                           groundTileIndices,
                            (stage, progress) =>
                            {
                                switch (stage)
@@ -160,6 +165,7 @@ public sealed class WorkerBuildClient
         string?                          flightOutputPath,
         GroundBuildOptions?              groundOptions,
         FlightBuildOptions?              flightOptions,
+        IReadOnlyList<int>?              groundTileIndices,
         Action<BuildTargetKind, double>? onProgress,
         Action<FileInfo>?                onGroundReady,
         CancellationToken                cancel
@@ -189,7 +195,10 @@ public sealed class WorkerBuildClient
             groundOutputPath,
             flightOutputPath,
             groundOptions,
-            flightOptions
+            flightOptions,
+            groundTileIndices != null ?
+                [.. groundTileIndices] :
+                null
         );
 
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions), new UTF8Encoding(false), cancel);

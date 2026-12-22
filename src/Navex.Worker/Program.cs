@@ -78,9 +78,9 @@ try
             var reporter = new ScaledProgressReporter(channel.SetProgress, BuildTargetKind.Ground, 0d, 0.99d);
             builtGroundPath = await BuildAndWriteGroundAsync
                               (
-                                  manifest.CacheKey,
                                   scene,
                                   options,
+                                  manifest.GroundTileIndices,
                                   outputPath,
                                   reporter,
                                   0,
@@ -216,9 +216,9 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
 
         var builtGroundPath = await BuildAndWriteGroundAsync
                               (
-                                  manifest.CacheKey,
                                   scene,
                                   groundOptions,
+                                  manifest.GroundTileIndices,
                                   groundOutputPath,
                                   groundReporter,
                                   groundMaxConcurrency,
@@ -254,9 +254,9 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
 
 static async Task<string> BuildAndWriteGroundAsync
 (
-    string                 cacheKey,
     BuildScene             scene,
     GroundBuildOptions     options,
+    int[]?                 tileIndices,
     string                 outputPath,
     IBuildProgressReporter reporter,
     int                    maxDegreeOfParallelism,
@@ -264,28 +264,24 @@ static async Task<string> BuildAndWriteGroundAsync
     CancellationToken      cancel
 )
 {
+    var plan = GroundTileBucketer.CreatePlan(scene, options);
+    HashSet<int>? tileIndexFilter = tileIndices != null ?
+                                        [.. tileIndices] :
+                                        null;
     var groundBuilder = new GroundNavBuilder
     {
         MaxDegreeOfParallelism = maxDegreeOfParallelism,
         ConcurrencySlots       = concurrencySlots
     };
-    var groundData = groundBuilder.Build(cacheKey, scene, options, reporter, cancel);
+    var builtTiles = groundBuilder.BuildTiles(plan, tileIndexFilter, options, reporter, cancel);
 
-    try
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
-        var codec = new GroundNavCodec();
+    Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
 
-        await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
-        await using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-        codec.Write(writer, groundData);
-        writer.Flush();
-        await stream.FlushAsync(cancel);
-    }
-    finally
-    {
-        groundData.Release();
-    }
+    await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
+    await using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
+    GroundTileDeltaCodec.Write(writer, builtTiles);
+    writer.Flush();
+    await stream.FlushAsync(cancel);
 
     return outputPath;
 }

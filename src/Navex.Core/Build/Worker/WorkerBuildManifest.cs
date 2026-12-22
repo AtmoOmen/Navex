@@ -10,5 +10,6 @@ public sealed record WorkerBuildManifest
     string?             GroundOutputPath,
     string?             FlightOutputPath,
     GroundBuildOptions? GroundOptions,
-    FlightBuildOptions? FlightOptions
+    FlightBuildOptions? FlightOptions,
+    int[]?              GroundTileIndices = null
 );

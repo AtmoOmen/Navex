@@ -2,27 +2,19 @@ using System.Numerics;
 using DotRecast.Recast;
 using Navex.Core.Build.Enums;
 using Navex.Core.Build.Ground.Enums;
-using Navex.Core.Build.Models;
 using Navex.Core.Geometry;
 
 namespace Navex.Core.Build.Ground;
 
 internal static class GroundRasterizer
 {
-    public readonly record struct TileJob
-    (
-        MeshPart     Part,
-        MeshInstance Instance,
-        AABB         WorldBounds
-    );
-
     public static void RasterizeJobs
     (
-        ReadOnlySpan<TileJob> jobs,
-        RcHeightfield         heightfield,
-        float                 walkableNormalThresholdSq,
-        int                   walkableClimbVoxels,
-        Func<int, Vector3[]>  ensureVertexBuffer
+        ReadOnlySpan<GroundTileJob> jobs,
+        RcHeightfield               heightfield,
+        float                       walkableNormalThresholdSq,
+        int                         walkableClimbVoxels,
+        Func<int, Vector3[]>        ensureVertexBuffer
     )
     {
         var tileMinX = heightfield.bmin.X;

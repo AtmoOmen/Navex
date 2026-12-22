@@ -73,6 +73,18 @@ public sealed unsafe class GameLayoutService
         return $"{territory?.Bg}//{filterKey:X}//{FormatFestivals(layout->ActiveFestivals)}//{string.Join('.', sharedGroups)}";
     }
 
+    public string GetShardKey
+    (
+        SceneDefinition scene
+    )
+    {
+        var territory = worldState.GetLuminaRow<TerritoryType>(scene.TerritoryID);
+        var bg        = territory?.Bg.ToString();
+        return string.IsNullOrWhiteSpace(bg) ?
+                   $"territory_{scene.TerritoryID}" :
+                   bg.Replace('/', '_');
+    }
+
     public string GetCacheKey
     (
         SceneDefinition scene
@@ -83,11 +95,7 @@ public sealed unsafe class GameLayoutService
         var filterKey = filter != null ?
                             filter->Key :
                             0;
-        var territoryID = filter != null ?
-                              filter->TerritoryTypeId :
-                              layout->TerritoryTypeId;
-        var territory = worldState.GetLuminaRow<TerritoryType>(territoryID);
-        return $"{territory?.Bg.ToString().Replace('/', '_')}__{filterKey:X}__{FormatHexNumbers(scene.FestivalLayers)}__{FormatHexNumbers(scene.ZoneSGs)}";
+        return $"{GetShardKey(scene)}__{filterKey:X}__{FormatHexNumbers(scene.FestivalLayers)}__{FormatHexNumbers(scene.ZoneSGs)}";
     }
 
     public SceneDefinition CaptureActiveScene()

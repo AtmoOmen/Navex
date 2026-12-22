@@ -6,7 +6,7 @@ using Navex.Core.World;
 
 namespace Navex.Core.Build.Ground;
 
-internal static class DiveLayerBuilder
+public static class DiveLayerBuilder
 {
     private readonly record struct DiveTriangle
     (
