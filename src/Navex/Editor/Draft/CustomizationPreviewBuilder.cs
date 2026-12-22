@@ -97,16 +97,19 @@ internal sealed class CustomizationPreviewBuilder
                 token.ThrowIfCancellationRequested();
                 customization.CustomizeScene(extractor);
 
-                if (mode is Operation.Extract or Operation.Original)
-                    return new Result(mode, extractor, null, null);
-
-                var links = NavDataLoader.BuildLogicalLinks(customization);
-
-                if (mode == Operation.Import)
+                switch (mode)
                 {
-                    var imported = CustomizationDraftSeedBuilder.Capture(scene, extractor, customization, links, customizationSource, dataManager, token);
-                    return new Result(mode, extractor, null, imported);
+                    case Operation.Extract or Operation.Original:
+                        return new Result(mode, extractor, null, null);
+                    case Operation.Import:
+                    {
+                        var manualLinks = NavDataLoader.BuildLogicalLinks(customization);
+                        var imported = CustomizationDraftSeedBuilder.Capture(scene, extractor, customization, manualLinks, customizationSource, dataManager, token);
+                        return new Result(mode, extractor, null, imported);
+                    }
                 }
+
+                var links = NavDataLoader.BuildLogicalLinks(scene, customization);
 
                 var key           = $"editor-{scene.TerritoryID}-{Guid.NewGuid():N}";
                 var groundOptions = NavDataLoader.CreateGroundOptions(scene, customization);

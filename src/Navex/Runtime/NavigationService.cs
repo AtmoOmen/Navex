@@ -277,7 +277,7 @@ public sealed class NavigationService : IDisposable
         return hybridQuery.ResolveMapPoint
         (
             navData,
-            new(worldXZ, referencePos, useFlight)
+            new(worldXZ, referencePos, useFlight, ActiveConditionMask: gameControl.GetActiveLinkConditionMask())
         );
     }
 
@@ -327,7 +327,7 @@ public sealed class NavigationService : IDisposable
         var resolved = hybridQuery.ResolveMapPoint
         (
             navData,
-            new(marker.Position, worldState.ReferencePosition, useFlight, minSearchRadius)
+            new(marker.Position, worldState.ReferencePosition, useFlight, minSearchRadius, gameControl.GetActiveLinkConditionMask())
         );
 
         if (resolved is not { } validPosition)
@@ -365,7 +365,7 @@ public sealed class NavigationService : IDisposable
             gameControl.IsDiveUnlocked(),
             resolvedTol,
             avoidance,
-            0,
+            gameControl.GetActiveLinkConditionMask(),
             startInDive,
             startInFlight
         );

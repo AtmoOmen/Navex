@@ -77,7 +77,7 @@ public sealed class HybridPlanner
 
         return (startUnderwater, endUnderwater) switch
         {
-            (true, true)   => PlanUnderwaterToUnderwater(flight, request, cancel),
+            (true, true)   => PlanUnderwaterToUnderwater(flight, data.Links, request, cancel),
             (false, true)  => PlanSurfaceToUnderwater(ground, flight, data.Links, diveLayer, request, cancel),
             (true, false)  => PlanUnderwaterToSurface(ground, flight, data.Links, diveLayer, request, cancel),
             (false, false) => PlanSurfaceToSurface(ground, flight, data.Links, request, cancel)
@@ -104,7 +104,7 @@ public sealed class HybridPlanner
         }
 
         if (ground == null)
-            return WithMode(flightPlanner.Plan(flight!, ToFlightRequest(request), cancel), request.Mode);
+            return WithMode(flightPlanner.Plan(flight!, links, ToFlightRequest(request), cancel), request.Mode);
 
         var delta  = request.Destination - request.Start;
         var distSq = delta.LengthSquared();
@@ -133,6 +133,7 @@ public sealed class HybridPlanner
     private NavigationPath PlanUnderwaterToUnderwater
     (
         FlightNavData?     flight,
+        LogicalLinkSet     links,
         HybridQueryRequest request,
         CancellationToken  cancel
     )
@@ -141,7 +142,7 @@ public sealed class HybridPlanner
             flight == null)
             return NavigationPath.Failed(request.Mode, request.Destination, request.DestinationTolerance);
 
-        var rawPath = flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
+        var rawPath = flightPlanner.Plan(flight, links, ToFlightRequest(request), cancel);
         return rawPath.Succeeded ?
                    ConvertFlightStepsToDive(rawPath, request.Mode) :
                    WithMode(rawPath, request.Mode);
@@ -179,7 +180,8 @@ public sealed class HybridPlanner
         var underwaterPath = flightPlanner.Plan
         (
             flight,
-            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance),
+            links,
+            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
             cancel
         );
 
@@ -200,7 +202,7 @@ public sealed class HybridPlanner
             };
             surfacePath = ground != null ?
                               TryPlanFlightWithTransitions(ground, flight, links, surfaceRequest, null, false, cancel) :
-                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+                              flightPlanner.Plan(flight, links, ToFlightRequest(surfaceRequest), cancel);
         }
 
         if (!surfacePath.Succeeded &&
@@ -261,7 +263,8 @@ public sealed class HybridPlanner
         var underwaterPath = flightPlanner.Plan
         (
             flight,
-            new(request.Start, underwaterExit, 0.75f, request.Avoidance),
+            links,
+            new(request.Start, underwaterExit, 0.75f, request.Avoidance, request.ActiveConditionMask),
             cancel
         );
 
@@ -281,7 +284,7 @@ public sealed class HybridPlanner
             };
             surfacePath = ground != null ?
                               TryPlanFlightWithTransitions(ground, flight, links, surfaceRequest, false, true, cancel) :
-                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+                              flightPlanner.Plan(flight, links, ToFlightRequest(surfaceRequest), cancel);
         }
 
         if (!surfacePath.Succeeded &&
@@ -318,7 +321,7 @@ public sealed class HybridPlanner
 
         var directPath = ground != null ?
                              TryPlanFlightWithTransitions(ground, flight, links, request, null, true, cancel) :
-                             flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
+                             flightPlanner.Plan(flight, links, ToFlightRequest(request), cancel);
 
         if (!directPath.Succeeded)
             return false;
@@ -346,7 +349,7 @@ public sealed class HybridPlanner
         };
         var surfacePath = ground != null ?
                               TryPlanFlightWithTransitions(ground, flight, links, surfaceRequest, null, false, cancel) :
-                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+                              flightPlanner.Plan(flight, links, ToFlightRequest(surfaceRequest), cancel);
 
         if (!surfacePath.Succeeded)
             return false;
@@ -356,7 +359,8 @@ public sealed class HybridPlanner
         var underwaterPath = flightPlanner.Plan
         (
             flight,
-            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance),
+            links,
+            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
             cancel
         );
 
@@ -385,7 +389,7 @@ public sealed class HybridPlanner
                                     null;
         var directPath = ground != null ?
                              TryPlanFlightWithTransitions(ground, flight, links, request, takeoffOverride, true, cancel) :
-                             flightPlanner.Plan(flight, ToFlightRequest(request), cancel);
+                             flightPlanner.Plan(flight, links, ToFlightRequest(request), cancel);
 
         if (!directPath.Succeeded)
             return false;
@@ -422,7 +426,7 @@ public sealed class HybridPlanner
         };
         var surfacePath = ground != null ?
                               TryPlanFlightWithTransitions(ground, flight, links, surfaceRequest, false, true, cancel) :
-                              flightPlanner.Plan(flight, ToFlightRequest(surfaceRequest), cancel);
+                              flightPlanner.Plan(flight, links, ToFlightRequest(surfaceRequest), cancel);
 
         if (!surfacePath.Succeeded)
             return false;
@@ -444,7 +448,11 @@ public sealed class HybridPlanner
         for (var i = 0; i < steps.Count; ++i)
         {
             var step = steps[i];
-            var len  = Vector3.Distance(step.Start, step.End);
+
+            if (step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath)
+                continue;
+
+            var len = Vector3.Distance(step.Start, step.End);
 
             if (len <= 1e-3f)
                 continue;
@@ -546,10 +554,12 @@ public sealed class HybridPlanner
 
             steps.Add
             (
-                step with
-                {
-                    Action = NavigationActionKind.DiveMove
-                }
+                step.Action == NavigationActionKind.Fly ?
+                    step with
+                    {
+                        Action = NavigationActionKind.DiveMove
+                    } :
+                    step
             );
         }
 
@@ -587,10 +597,12 @@ public sealed class HybridPlanner
         foreach (var step in underwaterPath.Steps)
             combinedSteps.Add
             (
-                step with
-                {
-                    Action = NavigationActionKind.DiveMove
-                }
+                step.Action == NavigationActionKind.Fly ?
+                    step with
+                    {
+                        Action = NavigationActionKind.DiveMove
+                    } :
+                    step
             );
 
         return new
@@ -618,10 +630,12 @@ public sealed class HybridPlanner
         foreach (var step in underwaterSteps)
             combinedSteps.Add
             (
-                step with
-                {
-                    Action = NavigationActionKind.DiveMove
-                }
+                step.Action == NavigationActionKind.Fly ?
+                    step with
+                    {
+                        Action = NavigationActionKind.DiveMove
+                    } :
+                    step
             );
 
         combinedSteps.Add(new(NavigationActionKind.ExitDive, underwaterExit, surfaceStart, 0f));
@@ -680,10 +694,12 @@ public sealed class HybridPlanner
         foreach (var step in rawPath.Steps)
             steps.Add
             (
-                step with
-                {
-                    Action = NavigationActionKind.DiveMove
-                }
+                step.Action == NavigationActionKind.Fly ?
+                    step with
+                    {
+                        Action = NavigationActionKind.DiveMove
+                    } :
+                    step
             );
 
         return new
@@ -785,7 +801,8 @@ public sealed class HybridPlanner
         var airResult = flightPlanner.Plan
         (
             flight,
-            new(airStart, airEnd, airTolerance, request.Avoidance),
+            links,
+            new(airStart, airEnd, airTolerance, request.Avoidance, request.ActiveConditionMask),
             cancel
         );
 
@@ -896,6 +913,7 @@ public sealed class HybridPlanner
             request.Start,
             request.Destination,
             request.DestinationTolerance,
-            request.Avoidance
+            request.Avoidance,
+            request.ActiveConditionMask
         );
 }

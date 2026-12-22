@@ -5,6 +5,7 @@ using FFXIVClientStructs.Expansion.FFXIV.Client.Game.Control.MoveControl;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using Navex.Core.Data;
 using Navex.Core.World;
 using NativeControl = FFXIVClientStructs.FFXIV.Client.Game.Control.Control;
 
@@ -68,6 +69,26 @@ public sealed unsafe class GameControlService
         return uiState != null               &&
                uiState->PlayerState.IsLoaded &&
                uiState->IsUnlockLinkUnlocked(DIVE_UNLOCK_LINK_ID);
+    }
+
+    public bool IsLocalPlayerLalafell()
+    {
+        var localPlayer = Control.GetLocalPlayer();
+        return localPlayer                              != null &&
+               localPlayer->DrawData.CustomizeData.Race == LALAFELL_RACE_ID;
+    }
+
+    public uint GetActiveLinkConditionMask()
+    {
+        var mask = LogicalLinkConditions.NONE;
+
+        if (IsDiveUnlocked())
+            mask |= LogicalLinkConditions.DIVE_UNLOCKED;
+
+        if (IsLocalPlayerLalafell())
+            mask |= LogicalLinkConditions.LALAFELL_ONLY;
+
+        return mask;
     }
 
     public bool TryStartDive()
@@ -193,6 +214,8 @@ public sealed unsafe class GameControlService
     #region 常量
 
     private const uint DIVE_UNLOCK_LINK_ID = 340;
+
+    private const byte LALAFELL_RACE_ID = 3;
 
     #endregion
 }

@@ -163,7 +163,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         Vector3           halfExtents,
         CancellationToken cancel = default
     ) =>
-        FindNearestOpenPointCore(volume, null, point, halfExtents, -1, cancel);
+        FindNearestOpenPointCore(volume, null, point, halfExtents, -1, float.NegativeInfinity, cancel);
 
     internal static Vector3? FindNearestOpenPointInComponent
     (
@@ -172,9 +172,10 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         Vector3           point,
         Vector3           halfExtents,
         int               requiredComponentId,
+        float             minY   = float.NegativeInfinity,
         CancellationToken cancel = default
     ) =>
-        FindNearestOpenPointCore(volume, graph, point, halfExtents, requiredComponentId, cancel);
+        FindNearestOpenPointCore(volume, graph, point, halfExtents, requiredComponentId, minY, cancel);
 
     private static Vector3? FindNearestOpenPointCore
     (
@@ -183,6 +184,7 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         Vector3           point,
         Vector3           halfExtents,
         int               requiredComponentId,
+        float             minY,
         CancellationToken cancel
     )
     {
@@ -190,7 +192,10 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
             !halfExtents.IsFinite())
             return null;
 
-        if (volume.TryWorldToVoxel(point, out var cx, out var cy, out var cz) &&
+        var hasMinY = float.IsFinite(minY);
+
+        if ((!hasMinY || point.Y >= minY)                                     &&
+            volume.TryWorldToVoxel(point, out var cx, out var cy, out var cz) &&
             IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
             return point;
 
@@ -201,8 +206,18 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
         cy = Math.Clamp((int)MathF.Floor((clampedY - volume.BoundsMin.Y) * volume.InvLeafCellHeight), 0, volume.TotalVoxelsY - 1);
         cz = Math.Clamp((int)MathF.Floor((clampedZ - volume.BoundsMin.Z) * volume.InvLeafCellSize),   0, volume.TotalVoxelsZ - 1);
 
-        if (IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
-            return volume.VoxelToWorldCenter(cx, cy, cz);
+        var minAllowedVy = hasMinY ?
+                               Math.Clamp((int)MathF.Floor((minY - volume.BoundsMin.Y) * volume.InvLeafCellHeight), 0, volume.TotalVoxelsY - 1) :
+                               0;
+
+        if (cy >= minAllowedVy &&
+            IsMatchingOpenVoxel(volume, graph, cx, cy, cz, requiredComponentId))
+        {
+            var centerCandidate = volume.VoxelToWorldCenter(cx, cy, cz);
+
+            if (!hasMinY || centerCandidate.Y >= minY)
+                return centerCandidate;
+        }
 
         var maxRx       = Math.Max(0,     (int)MathF.Ceiling(halfExtents.X * volume.InvLeafCellSize));
         var maxRy       = Math.Max(0,     (int)MathF.Ceiling(halfExtents.Y * volume.InvLeafCellHeight));
@@ -222,14 +237,14 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                 (r - 1) * minCellSize >= bestScore)
                 break;
 
-            var minX = Math.Max(0, cx               - Math.Min(r,         maxRx));
-            var maxX = Math.Min(volume.TotalVoxelsX - 1, cx + Math.Min(r, maxRx));
-            var minY = Math.Max(0, cy               - Math.Min(r,         maxRy));
-            var maxY = Math.Min(volume.TotalVoxelsY - 1, cy + Math.Min(r, maxRy));
-            var minZ = Math.Max(0, cz               - Math.Min(r,         maxRz));
-            var maxZ = Math.Min(volume.TotalVoxelsZ - 1, cz + Math.Min(r, maxRz));
+            var minX  = Math.Max(0, cx               - Math.Min(r,         maxRx));
+            var maxX  = Math.Min(volume.TotalVoxelsX - 1, cx + Math.Min(r, maxRx));
+            var minVy = Math.Max(minAllowedVy, cy    - Math.Min(r,         maxRy));
+            var maxVy = Math.Min(volume.TotalVoxelsY - 1, cy + Math.Min(r, maxRy));
+            var minZ  = Math.Max(0, cz               - Math.Min(r,         maxRz));
+            var maxZ  = Math.Min(volume.TotalVoxelsZ - 1, cz + Math.Min(r, maxRz));
 
-            for (var y = minY; y <= maxY; ++y)
+            for (var y = minVy; y <= maxVy; ++y)
             {
                 var onYBorder = Math.Abs(y - cy) == r;
 
@@ -246,7 +261,11 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                                 continue;
 
                             var candidate = volume.VoxelToWorldCenter(x, y, z);
-                            var score     = ComputeSnapScore(point, candidate);
+
+                            if (hasMinY && candidate.Y < minY)
+                                continue;
+
+                            var score = ComputeSnapScore(point, candidate);
 
                             if (score < bestScore)
                             {
@@ -264,13 +283,17 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                             IsMatchingOpenVoxel(volume, graph, leftX, y, z, requiredComponentId))
                         {
                             var candidate = volume.VoxelToWorldCenter(leftX, y, z);
-                            var score     = ComputeSnapScore(point, candidate);
 
-                            if (score < bestScore)
+                            if (!hasMinY || candidate.Y >= minY)
                             {
-                                bestScore = score;
-                                bestPoint = candidate;
-                                found     = true;
+                                var score = ComputeSnapScore(point, candidate);
+
+                                if (score < bestScore)
+                                {
+                                    bestScore = score;
+                                    bestPoint = candidate;
+                                    found     = true;
+                                }
                             }
                         }
 
@@ -280,13 +303,17 @@ public sealed class FlightSpatialQuery : IFlightSpatialQuery
                             IsMatchingOpenVoxel(volume, graph, rightX, y, z, requiredComponentId))
                         {
                             var candidate = volume.VoxelToWorldCenter(rightX, y, z);
-                            var score     = ComputeSnapScore(point, candidate);
 
-                            if (score < bestScore)
+                            if (!hasMinY || candidate.Y >= minY)
                             {
-                                bestScore = score;
-                                bestPoint = candidate;
-                                found     = true;
+                                var score = ComputeSnapScore(point, candidate);
+
+                                if (score < bestScore)
+                                {
+                                    bestScore = score;
+                                    bestPoint = candidate;
+                                    found     = true;
+                                }
                             }
                         }
                     }

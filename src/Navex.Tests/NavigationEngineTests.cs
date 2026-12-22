@@ -40,7 +40,7 @@ public sealed class NavigationEngineTests
             Assert.Equal(PathfindStatus.Complete, groundPath.Status);
             Assert.NotEmpty(groundPath.Steps);
 
-            var flightPath = flightPlanner.Plan(flightData, new(from + new Vector3(0f, 4f, 0f), to + new Vector3(0f, 4f, 0f)));
+            var flightPath = flightPlanner.Plan(flightData, LogicalLinkSet.Empty, new(from + new Vector3(0f, 4f, 0f), to + new Vector3(0f, 4f, 0f)));
             Assert.True(flightPath.Succeeded);
             Assert.NotEmpty(flightPath.Steps);
 

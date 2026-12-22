@@ -39,6 +39,8 @@ public sealed class NavigationMoveExecutor
 
     private const float STUCK_MIN_PROGRESS = 0.2f;
 
+    private const float STUCK_RECOVERY_DISTANCE_SQ = 2.0f * 2.0f;
+
     private const int MAX_STUCK_RETRIES = 3;
 
     private const float JUMP_COOLDOWN_SECONDS = 0.55f;
@@ -102,6 +104,8 @@ public sealed class NavigationMoveExecutor
     private long lastProgressTimestamp;
 
     private float? bestStepDistanceSq;
+
+    private Vector3? stuckOriginPosition;
 
     private int stuckRetryCount;
 
@@ -420,6 +424,7 @@ public sealed class NavigationMoveExecutor
         recoveryClimbTargetY = null;
         takeoffFailCount     = 0;
         stuckRetryCount      = 0;
+        stuckOriginPosition  = null;
         bestStepDistanceSq   = null;
         ResetJumpState();
         ResetHooks();
@@ -477,7 +482,11 @@ public sealed class NavigationMoveExecutor
                     }
                     else if (planID == 0UL ||
                              planStore.TryBeginDirectExecution(planID, planEpoch, result))
+                    {
+                        stuckRetryCount     = 0;
+                        stuckOriginPosition = null;
                         BeginPath(result);
+                    }
                     else
                         currentPlanID = 0UL;
                 }
@@ -557,8 +566,15 @@ public sealed class NavigationMoveExecutor
             takeoffGroundY       = null;
             recoveryClimbTargetY = null;
             takeoffFailCount     = 0;
-            stuckRetryCount      = 0;
             bestStepDistanceSq   = null;
+
+            if (step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.EnterDive or NavigationActionKind.ExitDive ||
+                HasRecoveredFromStuck(currentPos))
+            {
+                stuckRetryCount     = 0;
+                stuckOriginPosition = null;
+            }
+
             ResetJumpState();
             ResetStuckClock(currentPos);
         }
@@ -730,9 +746,14 @@ public sealed class NavigationMoveExecutor
         var dx = step.End.X - currentPos.X;
         var dz = step.End.Z - currentPos.Z;
         var dy = MathF.Abs(step.End.Y - currentPos.Y);
-        var r  = MathF.Max(1.0f, tolerance);
-        return (dx * dx) + (dz * dz) <= r * r &&
-               dy                    <= 2.0f;
+        var r  = MathF.Max(3.0f, tolerance);
+
+        if ((dx * dx) + (dz * dz) > r * r ||
+            dy                    > 4.5f)
+            return false;
+
+        return Vector3.DistanceSquared(currentPos, step.Start) >= Vector3.DistanceSquared(currentPos, step.End) ||
+               Vector3.DistanceSquared(step.Start, step.End)   <= 4f * 4f;
     }
 
     private bool IsJumpStepReached
@@ -1310,15 +1331,19 @@ public sealed class NavigationMoveExecutor
             return true;
         }
 
-        var dxStart = step.Start.X - currentPos.X;
-        var dzStart = step.Start.Z - currentPos.Z;
-        var target = (dxStart * dxStart) + (dzStart * dzStart) > 0.75f * 0.75f ?
+        var allowVertical = gameControl.IsDiving() || gameControl.IsFlying();
+        var dxStart       = step.Start.X - currentPos.X;
+        var dzStart       = step.Start.Z - currentPos.Z;
+        var distToStartSq = allowVertical ?
+                                Vector3.DistanceSquared(currentPos, step.Start) :
+                                (dxStart * dxStart) + (dzStart * dzStart);
+        var target = distToStartSq > 0.75f * 0.75f ?
                          step.Start :
                          step.End;
 
         movement.Enabled              = true;
         movement.DesiredPosition      = target;
-        movement.AllowVerticalControl = false;
+        movement.AllowVerticalControl = allowVertical;
         movement.Precision            = MIN_FINAL_TOLERANCE;
 
         gameControl.ResetAFKTime();
@@ -1371,6 +1396,13 @@ public sealed class NavigationMoveExecutor
             pendingPlanTask != null)
             return;
 
+        if (stuckRetryCount > 0 &&
+            HasRecoveredFromStuck(currentPos))
+        {
+            stuckRetryCount     = 0;
+            stuckOriginPosition = null;
+        }
+
         var stepDistSq = Vector3.DistanceSquared(currentPos, step.End);
         var improvedGoal = bestStepDistanceSq is not { } bestDistSq ||
                            MathF.Sqrt(bestDistSq) - MathF.Sqrt(stepDistSq) >= STUCK_MIN_PROGRESS;
@@ -1411,6 +1443,7 @@ public sealed class NavigationMoveExecutor
             return;
 
         stuckRetryCount++;
+        stuckOriginPosition ??= currentPos;
 
         if (stuckRetryCount > MAX_STUCK_RETRIES)
         {
@@ -1441,6 +1474,13 @@ public sealed class NavigationMoveExecutor
         pendingIsRepath           = true;
         pendingPlanTask           = navigationService.PlanAsync(currentPos, target, mode, tol, avoidance, pendingRepathCancelSource.Token);
     }
+
+    private bool HasRecoveredFromStuck
+    (
+        Vector3 currentPos
+    ) =>
+        stuckOriginPosition is not { } origin ||
+        Vector3.DistanceSquared(currentPos, origin) >= STUCK_RECOVERY_DISTANCE_SQ;
 
     private bool CanPlanMove
     (

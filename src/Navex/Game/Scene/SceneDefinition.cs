@@ -3,6 +3,7 @@ using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Group;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
 using Lumina.Excel.Sheets;
+using Navex.Core.Data;
 
 namespace Navex.Game.Scene;
 
@@ -20,6 +21,7 @@ public class SceneDefinition
     public List<(ulong key, Transform transform, uint crc, ulong matId, ulong matMask, bool analytic)> BgParts = [];
     public List<(ulong key, Transform transform, uint crc, ulong matId, ulong matMask, ColliderType type)> Colliders = [];
     public List<(ulong key, Transform transform)> ExitRanges = [];
+    public List<SceneTeleportLink> IntraZoneTeleports = [];
 
     public unsafe void FillFromActiveLayout
     (
@@ -132,8 +134,47 @@ public class SceneDefinition
 
         if (exitRanges != null)
         {
+            var popPositions = new Dictionary<uint, Vector3>();
+            var popRanges    = layout->InstancesByType.FindPtr(InstanceType.PopRange);
+
+            if (popRanges != null)
+            {
+                foreach (var (_, popEntry) in *popRanges)
+                {
+                    var pop = (PopRangeLayoutInstance*)popEntry.Value;
+                    if (pop != null)
+                        popPositions[pop->Id.InstanceKey] = popEntry.Value->GetTransformImpl()->Translation;
+                }
+            }
+
             foreach (var (k, v) in *exitRanges)
-                ExitRanges.Add((k, *v.Value->GetTransformImpl()));
+            {
+                var cast      = (ExitRangeLayoutInstance*)v.Value;
+                var transform = *v.Value->GetTransformImpl();
+
+                switch (cast->ExitType)
+                {
+                    case ExitRangeType.ZoneLine:
+                        ExitRanges.Add((k, transform));
+                        break;
+                    case ExitRangeType.Invisible
+                        when cast->TerritoryType  == 0    &&
+                             cast->DestInstanceId != 0    &&
+                             cast->Collider       != null &&
+                             popPositions.TryGetValue(cast->DestInstanceId, out var destPos):
+                    {
+                        var restrictionType = *(ushort*)((byte*)cast + 0x9C);
+                        var conditionMask = restrictionType switch
+                        {
+                            1      => LogicalLinkConditions.DIVE_UNLOCKED,
+                            3 or 4 => LogicalLinkConditions.LALAFELL_ONLY,
+                            _      => LogicalLinkConditions.NONE
+                        };
+                        IntraZoneTeleports.Add(new(k, transform.Translation, destPos, conditionMask));
+                        break;
+                    }
+                }
+            }
         }
     }
 

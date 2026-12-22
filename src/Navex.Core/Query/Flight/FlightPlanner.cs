@@ -52,6 +52,8 @@ public sealed class FlightPlanner : IFlightPlanner
 
     private static readonly Vector3 PortalSnapHalfExtents = new(8f, 16f, 8f);
 
+    private static readonly Vector3 TeleportSnapHalfExtents = new(3f, 4f, 3f);
+
     private static readonly int[] NeighborDX = [1, -1, 0, 0, 0, 0];
     private static readonly int[] NeighborDY = [0, 0, 1, -1, 0, 0];
     private static readonly int[] NeighborDZ = [0, 0, 0, 0, 1, -1];
@@ -65,10 +67,20 @@ public sealed class FlightPlanner : IFlightPlanner
     [ThreadStatic]
     private static LocalBrickSearchScratch? BackwardBrickScratch;
 
+    private readonly record struct FlightOverlayEdge
+    (
+        int         TargetNodeIndex,
+        Vector3     EntryPoint,
+        Vector3     ExitPoint,
+        LogicalLink Link,
+        float       Cost
+    );
+
     private readonly record struct AnchorPoint
     (
-        Vector3 Position,
-        bool    NeedsLocalBridge
+        Vector3            Position,
+        bool               NeedsLocalBridge,
+        FlightOverlayEdge? IncomingOverlay = null
     );
 
     private struct HighLevelNodeState
@@ -78,6 +90,8 @@ public sealed class FlightPlanner : IFlightPlanner
         public Vector3 Position;
 
         public Vector3 BridgePortalPoint;
+
+        public FlightOverlayEdge? IncomingOverlay;
 
         public float G;
 
@@ -301,11 +315,13 @@ public sealed class FlightPlanner : IFlightPlanner
     public NavigationPath Plan
     (
         FlightNavData      data,
+        LogicalLinkSet     links,
         FlightQueryRequest request,
         CancellationToken  cancel = default
     )
     {
         ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(links);
 
         if (!request.Start.IsFinite() ||
             !request.Destination.IsFinite())
@@ -344,7 +360,10 @@ public sealed class FlightPlanner : IFlightPlanner
             !graph.TryFindNode(volume, end,   out var endNode))
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
-        if (!graph.AreConnected(startNode, endNode))
+        var overlayMap = BuildOverlayAdjacency(volume, graph, links, request.ActiveConditionMask, cancel);
+
+        if (!graph.AreConnected(startNode, endNode) &&
+            !AreConnectedViaOverlay(graph, overlayMap, startNode, endNode))
         {
             if (!TryReconcileDisconnectedEndpoints(volume, graph, request.Start, request.Destination, ref start, ref startNode, ref end, ref endNode, cancel))
                 return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
@@ -353,24 +372,93 @@ public sealed class FlightPlanner : IFlightPlanner
                 return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
         }
 
-        var anchors = FindHighLevelAnchors(volume, graph, start, end, startNode, endNode, request.Avoidance, cancel);
+        var heuristicWeight = overlayMap.Count > 0 && links.HasHeuristicSensitiveLinks ?
+                                  0f :
+                                  1f;
+        var anchors = FindHighLevelAnchors(volume, graph, overlayMap, start, end, startNode, endNode, heuristicWeight, request.Avoidance, cancel);
 
         if (anchors.Count < 2)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
-        var rawWaypoints = new List<Vector3>(anchors.Count * 2)
+        var steps          = new List<NavigationStep>(anchors.Count * 2);
+        var segmentAnchors = new List<AnchorPoint>(anchors.Count);
+        var fullyConnected = true;
+
+        foreach (var anchor in anchors)
         {
-            anchors[0].Position
+            if (anchor.IncomingOverlay is { } overlay)
+            {
+                if (segmentAnchors.Count >= 2 &&
+                    !AppendFlightSegmentSteps(volume, segmentAnchors, request.Avoidance, steps, cancel))
+                {
+                    fullyConnected = false;
+                    break;
+                }
+
+                steps.Add(new(NavigationActionKind.Teleport, overlay.Link.Start, overlay.Link.End, 0f));
+                segmentAnchors.Clear();
+                segmentAnchors.Add(new(anchor.Position, false));
+                continue;
+            }
+
+            segmentAnchors.Add(anchor);
+        }
+
+        if (fullyConnected            &&
+            segmentAnchors.Count >= 2 &&
+            !AppendFlightSegmentSteps(volume, segmentAnchors, request.Avoidance, steps, cancel))
+            fullyConnected = false;
+
+        if (steps.Count == 0)
+        {
+            if (!fullyConnected)
+                return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
+
+            steps.Add(new(NavigationActionKind.Fly, start, end, request.DestinationTolerance));
+        }
+        else if (request.DestinationTolerance > 0f)
+        {
+            steps[^1] = steps[^1] with
+            {
+                Tolerance = request.DestinationTolerance
+            };
+        }
+
+        var finalDestination = steps[^1].End;
+        var status           = ResolveStatus(fullyConnected, finalDestination, request.Destination, request.DestinationTolerance);
+        return new
+        (
+            status,
+            NavigationMode.Flight,
+            request.Destination,
+            finalDestination,
+            request.DestinationTolerance,
+            steps
+        );
+    }
+
+    private static bool AppendFlightSegmentSteps
+    (
+        FlightVolume         volume,
+        List<AnchorPoint>    segmentAnchors,
+        AvoidanceConstraint? avoidance,
+        List<NavigationStep> outputSteps,
+        CancellationToken    cancel
+    )
+    {
+        var rawWaypoints = new List<Vector3>(segmentAnchors.Count * 2)
+        {
+            segmentAnchors[0].Position
         };
 
         var fullyConnected = true;
         var currentIndex   = 0;
 
-        while (currentIndex < anchors.Count - 1)
+        while (currentIndex < segmentAnchors.Count - 1)
         {
             cancel.ThrowIfCancellationRequested();
 
-            var nextAnchor = anchors[currentIndex + 1];
+            var nextAnchor = segmentAnchors[currentIndex + 1];
 
             if (!nextAnchor.NeedsLocalBridge)
             {
@@ -381,13 +469,13 @@ public sealed class FlightPlanner : IFlightPlanner
 
             var segStart  = rawWaypoints[^1];
             var connected = false;
-            var maxLook   = Math.Min(anchors.Count - 1, currentIndex + 3);
+            var maxLook   = Math.Min(segmentAnchors.Count - 1, currentIndex + 3);
 
             for (var targetIndex = maxLook; targetIndex >= currentIndex + 1; --targetIndex)
             {
-                var segEnd = anchors[targetIndex].Position;
+                var segEnd = segmentAnchors[targetIndex].Position;
 
-                if (!FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, request.Avoidance, cancel))
+                if (!FlightSpatialQuery.HasLineOfSight(volume, segStart, segEnd, avoidance, cancel))
                     continue;
 
                 AppendWaypoint(rawWaypoints, segEnd);
@@ -400,9 +488,9 @@ public sealed class FlightPlanner : IFlightPlanner
             {
                 for (var targetIndex = currentIndex + 1; targetIndex <= maxLook; ++targetIndex)
                 {
-                    var segEnd = anchors[targetIndex].Position;
+                    var segEnd = segmentAnchors[targetIndex].Position;
 
-                    if (!TryFindLocalVoxelPath(volume, segStart, segEnd, request.Avoidance, cancel, out var localPath))
+                    if (!TryFindLocalVoxelPath(volume, segStart, segEnd, avoidance, cancel, out var localPath))
                         continue;
 
                     foreach (var pt in localPath)
@@ -421,24 +509,156 @@ public sealed class FlightPlanner : IFlightPlanner
             }
         }
 
-        var smoothed  = SmoothByLineOfSight(volume, rawWaypoints, request.Avoidance, cancel);
-        var tightened = TightenPath(volume, smoothed, request.Avoidance, cancel);
+        var smoothed  = SmoothByLineOfSight(volume, rawWaypoints, avoidance, cancel);
+        var tightened = TightenPath(volume, smoothed, avoidance, cancel);
 
-        return tightened.Count < 2 ?
-                   NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance) :
-                   BuildResult(start, tightened[^1], request.Destination, request.DestinationTolerance, tightened, fullyConnected);
+        for (var i = 0; i < tightened.Count - 1; ++i)
+            outputSteps.Add(new(NavigationActionKind.Fly, tightened[i], tightened[i + 1], 0f));
+
+        return fullyConnected;
+    }
+
+    private static Dictionary<int, List<FlightOverlayEdge>> BuildOverlayAdjacency
+    (
+        FlightVolume      volume,
+        FlightGraph       graph,
+        LogicalLinkSet    links,
+        uint              activeConditionMask,
+        CancellationToken cancel
+    )
+    {
+        var map = new Dictionary<int, List<FlightOverlayEdge>>();
+
+        if (links.Count == 0)
+            return map;
+
+        var checkedCount = 0;
+
+        foreach (var link in links.Links)
+        {
+            if ((checkedCount++ & 63) == 0)
+                cancel.ThrowIfCancellationRequested();
+
+            if (link.Kind                                   != LogicalLinkKind.Teleport ||
+                (link.ConditionMask & ~activeConditionMask) != 0)
+                continue;
+
+            var startOpt = FlightSpatialQuery.FindNearestOpenPoint(volume, link.Start, TeleportSnapHalfExtents, cancel);
+            var endOpt   = FlightSpatialQuery.FindNearestOpenPoint(volume, link.End,   TeleportSnapHalfExtents, cancel);
+
+            if (startOpt is not { } startPt ||
+                endOpt is not { } endPt)
+                continue;
+
+            if (!graph.TryFindNode(volume, startPt, out var startNode) ||
+                !graph.TryFindNode(volume, endPt,   out var endNode))
+                continue;
+
+            var cost = MathF.Max(0.01f, link.EstimateCost());
+            AddEdge(map, startNode, new(endNode, startPt, endPt, link, cost));
+
+            if (link.Bidirectional)
+                AddEdge(map, endNode, new(startNode, endPt, startPt, link, cost));
+        }
+
+        return map;
+
+        static void AddEdge
+        (
+            Dictionary<int, List<FlightOverlayEdge>> target,
+            int                                      fromNode,
+            FlightOverlayEdge                        edge
+        )
+        {
+            if (!target.TryGetValue(fromNode, out var list))
+            {
+                list             = [];
+                target[fromNode] = list;
+            }
+
+            list.Add(edge);
+        }
+    }
+
+    private static bool AreConnectedViaOverlay
+    (
+        FlightGraph                              graph,
+        Dictionary<int, List<FlightOverlayEdge>> overlayMap,
+        int                                      startNode,
+        int                                      endNode
+    )
+    {
+        if (overlayMap.Count == 0)
+            return false;
+
+        var startComp = graph.Nodes[startNode].ComponentId;
+        var endComp   = graph.Nodes[endNode].ComponentId;
+
+        if (startComp == endComp)
+            return true;
+
+        var adjacency = new Dictionary<int, List<int>>();
+
+        foreach (var (fromNode, edges) in overlayMap)
+        {
+            var fromComp = graph.Nodes[fromNode].ComponentId;
+
+            foreach (var edge in edges)
+            {
+                var toComp = graph.Nodes[edge.TargetNodeIndex].ComponentId;
+
+                if (fromComp == toComp)
+                    continue;
+
+                if (!adjacency.TryGetValue(fromComp, out var list))
+                {
+                    list                = [];
+                    adjacency[fromComp] = list;
+                }
+
+                list.Add(toComp);
+            }
+        }
+
+        var visited = new HashSet<int>
+        {
+            startComp
+        };
+        var queue = new Queue<int>();
+        queue.Enqueue(startComp);
+
+        while (queue.Count > 0)
+        {
+            var curr = queue.Dequeue();
+
+            if (!adjacency.TryGetValue(curr, out var nextComps))
+                continue;
+
+            foreach (var next in nextComps)
+            {
+                if (next == endComp)
+                    return true;
+
+                if (visited.Add(next))
+                    queue.Enqueue(next);
+            }
+        }
+
+        return false;
     }
 
     private static List<AnchorPoint> FindHighLevelAnchors
     (
-        FlightVolume         volume,
-        FlightGraph          graph,
-        Vector3              start,
-        Vector3              end,
-        int                  startNode,
-        int                  endNode,
-        AvoidanceConstraint? avoidance,
-        CancellationToken    cancel
+        FlightVolume                             volume,
+        FlightGraph                              graph,
+        Dictionary<int, List<FlightOverlayEdge>> overlayMap,
+        Vector3                                  start,
+        Vector3                                  end,
+        int                                      startNode,
+        int                                      endNode,
+        float                                    heuristicWeight,
+        AvoidanceConstraint?                     avoidance,
+        CancellationToken                        cancel
     )
     {
         var scratch = HighLevelScratch ??= new();
@@ -461,10 +681,11 @@ public sealed class FlightPlanner : IFlightPlanner
         startState.ParentNodeIndex   = FlightGraph.NO_NODE;
         startState.Position          = start;
         startState.BridgePortalPoint = start;
+        startState.IncomingOverlay   = null;
         startState.G                 = 0f;
         startState.Closed            = false;
         startState.NeedsLocalBridge  = false;
-        openSet.Enqueue(startNode, Vector3.Distance(start, end));
+        openSet.Enqueue(startNode, heuristicWeight * Vector3.Distance(start, end));
 
         var reached    = false;
         var iterations = 0;
@@ -511,6 +732,7 @@ public sealed class FlightPlanner : IFlightPlanner
                     endState.ParentNodeIndex   = currentIdx;
                     endState.Position          = end;
                     endState.BridgePortalPoint = end;
+                    endState.IncomingOverlay   = null;
                     endState.G                 = directEndG;
                     endState.Closed            = false;
                     endState.NeedsLocalBridge  = false;
@@ -518,8 +740,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 }
             }
 
-            var candidateParent = current.ParentNodeIndex != FlightGraph.NO_NODE &&
-                                  !current.NeedsLocalBridge ?
+            var candidateParent = current is { ParentNodeIndex: not FlightGraph.NO_NODE, NeedsLocalBridge: false, IncomingOverlay: null } ?
                                       current.ParentNodeIndex :
                                       currentIdx;
             var parentPos = states[candidateParent].Position;
@@ -553,10 +774,44 @@ public sealed class FlightPlanner : IFlightPlanner
                 nextState.ParentNodeIndex   = candidateParent;
                 nextState.Position          = nextPos;
                 nextState.BridgePortalPoint = portal.PortalPoint;
+                nextState.IncomingOverlay   = null;
                 nextState.G                 = tentativeG;
                 nextState.Closed            = false;
                 nextState.NeedsLocalBridge  = false;
-                openSet.Enqueue(nextIdx, tentativeG + Vector3.Distance(nextPos, end));
+                openSet.Enqueue(nextIdx, tentativeG + (heuristicWeight * Vector3.Distance(nextPos, end)));
+            }
+
+            if (overlayMap.TryGetValue(currentIdx, out var overlayEdges))
+            {
+                foreach (var edge in overlayEdges)
+                {
+                    var nextIdx = edge.TargetNodeIndex;
+                    var visited = scratch.IsVisited(nextIdx);
+
+                    if (visited &&
+                        states[nextIdx].Closed)
+                        continue;
+
+                    var tentativeG = current.G + Vector3.Distance(current.Position, edge.EntryPoint) + edge.Cost;
+
+                    if (visited)
+                    {
+                        if (tentativeG >= states[nextIdx].G)
+                            continue;
+                    }
+                    else
+                        scratch.MarkVisited(nextIdx);
+
+                    ref var nextState = ref states[nextIdx];
+                    nextState.ParentNodeIndex   = currentIdx;
+                    nextState.Position          = edge.ExitPoint;
+                    nextState.BridgePortalPoint = edge.ExitPoint;
+                    nextState.IncomingOverlay   = edge;
+                    nextState.G                 = tentativeG;
+                    nextState.Closed            = false;
+                    nextState.NeedsLocalBridge  = false;
+                    openSet.Enqueue(nextIdx, tentativeG + (heuristicWeight * Vector3.Distance(edge.ExitPoint, end)));
+                }
             }
         }
 
@@ -576,12 +831,16 @@ public sealed class FlightPlanner : IFlightPlanner
             }
 
             ref readonly var state = ref states[cursor];
-            anchors.Add(new(state.Position, state.NeedsLocalBridge));
+            anchors.Add(new(state.Position, state.NeedsLocalBridge, state.IncomingOverlay));
 
             if (cursor == startNode)
                 break;
 
-            if (state.NeedsLocalBridge)
+            if (state.IncomingOverlay is { } overlay)
+            {
+                anchors.Add(new(overlay.EntryPoint, true));
+            }
+            else if (state.NeedsLocalBridge)
             {
                 var portalPt = !volume.IsSolidWorld(state.BridgePortalPoint) ?
                                    state.BridgePortalPoint :
@@ -607,9 +866,13 @@ public sealed class FlightPlanner : IFlightPlanner
         AvoidanceConstraint?   avoidance
     )
     {
-        var     states    = scratch.States;
-        ref var current   = ref states[currentIdx];
-        var     parentIdx = current.ParentNodeIndex;
+        var     states  = scratch.States;
+        ref var current = ref states[currentIdx];
+
+        if (current.IncomingOverlay != null)
+            return;
+
+        var parentIdx = current.ParentNodeIndex;
 
         if (parentIdx == FlightGraph.NO_NODE)
             return;
@@ -731,11 +994,19 @@ public sealed class FlightPlanner : IFlightPlanner
     {
         var endComponent   = graph.Nodes[endNode].ComponentId;
         var startComponent = graph.Nodes[startNode].ComponentId;
+        var startMinY = start.Y >= requestedStart.Y ?
+                            requestedStart.Y :
+                            float.NegativeInfinity;
+        var endMinY = end.Y >= requestedEnd.Y ?
+                          requestedEnd.Y :
+                          float.NegativeInfinity;
         var altStart = volume.IsSolidWorld(requestedStart) ?
-                           FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedStart, ReconcileSolidHalfExtents, endComponent, cancel) :
+                           FlightSpatialQuery.FindNearestOpenPointInComponent
+                               (volume, graph, requestedStart, ReconcileSolidHalfExtents, endComponent, startMinY, cancel) :
                            null;
         var altEnd = volume.IsSolidWorld(requestedEnd) ?
-                         FlightSpatialQuery.FindNearestOpenPointInComponent(volume, graph, requestedEnd, ReconcileSolidHalfExtents, startComponent, cancel) :
+                         FlightSpatialQuery.FindNearestOpenPointInComponent
+                             (volume, graph, requestedEnd, ReconcileSolidHalfExtents, startComponent, endMinY, cancel) :
                          null;
 
         var altStartNode = FlightGraph.NO_NODE;
@@ -1107,19 +1378,16 @@ public sealed class FlightPlanner : IFlightPlanner
 
         var exists = activeScratch.TryFindNode(nextKey, out var existingIndex);
 
-        if (exists &&
-            activeScratch.Nodes[existingIndex].Closed)
-            return false;
-
-        if (exists &&
-            tentativeG >= activeScratch.Nodes[existingIndex].G)
-            return false;
-
         int nextIndex;
 
         if (exists)
         {
             ref var existing = ref activeScratch.Nodes[existingIndex];
+
+            if (existing.Closed ||
+                tentativeG >= existing.G)
+                return false;
+
             existing.ParentIndex       = currentIndex;
             existing.ExitLocalInParent = (short)exitLocalInParent;
             existing.EntryLocalInChild = (short)entryLocalInChild;

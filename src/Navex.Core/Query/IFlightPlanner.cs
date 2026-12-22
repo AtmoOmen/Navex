@@ -8,6 +8,7 @@ public interface IFlightPlanner
     NavigationPath Plan
     (
         FlightNavData      data,
+        LogicalLinkSet     links,
         FlightQueryRequest request,
         CancellationToken  cancel = default
     );

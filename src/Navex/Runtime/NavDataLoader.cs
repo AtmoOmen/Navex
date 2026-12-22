@@ -148,7 +148,7 @@ public sealed class NavDataLoader
             var customization   = customizationSource.ResolveForScene(scene);
             var groundOptions   = CreateGroundOptions(scene, customization);
             var groundSig       = groundOptions.ComputeBuildSignature();
-            var links           = BuildLogicalLinks(customization);
+            var links           = BuildLogicalLinks(scene, customization);
             var flightSupported = customization.IsFlyingSupported(scene);
 
             var groundResult = allowCache ?
@@ -390,6 +390,26 @@ public sealed class NavDataLoader
         {
             CustomizationVersion = customization.Version
         };
+
+    internal static LogicalLinkSet BuildLogicalLinks
+    (
+        SceneDefinition      scene,
+        NavmeshCustomization customization
+    )
+    {
+        var baseLinks = BuildLogicalLinks(customization);
+
+        if (scene.IntraZoneTeleports.Count == 0)
+            return baseLinks;
+
+        var autoLinks  = new List<LogicalLink>(scene.IntraZoneTeleports.Count);
+        var nextAutoID = -1;
+
+        foreach (var tp in scene.IntraZoneTeleports)
+            autoLinks.Add(new(nextAutoID--, tp.Start, tp.End, LogicalLinkKind.Teleport, false, 0f, 0.5f, tp.ConditionMask));
+
+        return baseLinks.AddRange(autoLinks);
+    }
 
     internal static LogicalLinkSet BuildLogicalLinks
     (
