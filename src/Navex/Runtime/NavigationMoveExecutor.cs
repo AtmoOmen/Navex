@@ -339,7 +339,7 @@ public sealed class NavigationMoveExecutor
         var prevPos = previousPosition ?? currentPos;
         previousPosition = currentPos;
 
-        AdvanceCompletedSteps(currentPos, prevPos);
+        var completedTransfer = AdvanceCompletedSteps(currentPos, prevPos);
 
         if (activePath      == null ||
             activeStepIndex >= activePath.Steps.Count)
@@ -349,6 +349,14 @@ public sealed class NavigationMoveExecutor
         }
 
         var step = activePath.Steps[activeStepIndex];
+
+        if (completedTransfer &&
+            HasPostTransferDomainMismatch(step))
+        {
+            ResetHooks();
+            TriggerTransitionRepath(currentPos, "传送后移动域变化，衔接后续路径");
+            return;
+        }
 
         if (step.Action == NavigationActionKind.Land &&
             !gameControl.IsFlying()                  &&
@@ -545,13 +553,14 @@ public sealed class NavigationMoveExecutor
         ResetStuckClock(startPos);
     }
 
-    private void AdvanceCompletedSteps
+    private bool AdvanceCompletedSteps
     (
         Vector3 currentPos,
         Vector3 prevPos
     )
     {
         var previousStepIndex = activeStepIndex;
+        var completedTransfer = false;
 
         while (activePath      != null &&
                activeStepIndex < activePath.Steps.Count)
@@ -562,13 +571,17 @@ public sealed class NavigationMoveExecutor
             if (!IsStepReached(step, currentPos, prevPos, isFinalStep))
                 break;
 
+            var isTransfer = step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath;
+            completedTransfer |= isTransfer;
+
             activeStepIndex++;
             takeoffGroundY       = null;
             recoveryClimbTargetY = null;
             takeoffFailCount     = 0;
             bestStepDistanceSq   = null;
 
-            if (step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.EnterDive or NavigationActionKind.ExitDive ||
+            if (isTransfer                                                                     ||
+                step.Action is NavigationActionKind.EnterDive or NavigationActionKind.ExitDive ||
                 HasRecoveredFromStuck(currentPos))
             {
                 stuckRetryCount     = 0;
@@ -591,7 +604,18 @@ public sealed class NavigationMoveExecutor
                     NavigationPlanState.Moving
             );
         }
+
+        return completedTransfer;
     }
+
+    private bool HasPostTransferDomainMismatch
+    (
+        NavigationStep nextStep
+    ) =>
+        gameControl.IsDiving() ?
+            nextStep.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff or NavigationActionKind.Land or NavigationActionKind.Walk
+                or NavigationActionKind.Jump :
+            nextStep.Action is NavigationActionKind.DiveMove or NavigationActionKind.ExitDive;
 
     private bool IsStepReached
     (
@@ -1436,20 +1460,39 @@ public sealed class NavigationMoveExecutor
         Vector3 currentPos,
         string  reason,
         bool    withAvoidance
+    ) =>
+        StartRepath(currentPos, reason, withAvoidance, true);
+
+    private void TriggerTransitionRepath
+    (
+        Vector3 currentPos,
+        string  reason
+    ) =>
+        StartRepath(currentPos, reason, false, false);
+
+    private void StartRepath
+    (
+        Vector3 currentPos,
+        string  reason,
+        bool    withAvoidance,
+        bool    countAsStuck
     )
     {
         if (activePath      == null ||
             pendingPlanTask != null)
             return;
 
-        stuckRetryCount++;
-        stuckOriginPosition ??= currentPos;
-
-        if (stuckRetryCount > MAX_STUCK_RETRIES)
+        if (countAsStuck)
         {
-            log.Warning($"[NavigationMoveExecutor] 连续重算已达上限 ({MAX_STUCK_RETRIES} 次)，停止导航: {reason}");
-            StopInternal(NavigationPlanState.StuckAborted);
-            return;
+            stuckRetryCount++;
+            stuckOriginPosition ??= currentPos;
+
+            if (stuckRetryCount > MAX_STUCK_RETRIES)
+            {
+                log.Warning($"[NavigationMoveExecutor] 连续重算已达上限 ({MAX_STUCK_RETRIES} 次)，停止导航: {reason}");
+                StopInternal(NavigationPlanState.StuckAborted);
+                return;
+            }
         }
 
         var target = activePath.RequestedDestination;
@@ -1462,13 +1505,21 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
-        log.Warning($"[NavigationMoveExecutor] {reason}，触发重算，模式 = {mode}，目标 = {target:f2}");
+        if (countAsStuck)
+            log.Warning($"[NavigationMoveExecutor] {reason}，触发重算，模式 = {mode}，目标 = {target:f2}");
+        else
+            log.Debug($"[NavigationMoveExecutor] {reason}，模式 = {mode}，目标 = {target:f2}");
+
         ResetStuckClock(currentPos);
 
-        var avoidanceRadius = 1.5f + ((stuckRetryCount - 1) * 0.75f);
-        AvoidanceConstraint? avoidance = withAvoidance ?
-                                             new(currentPos, MathF.Max(1.5f, avoidanceRadius)) :
-                                             null;
+        AvoidanceConstraint? avoidance = null;
+
+        if (countAsStuck &&
+            withAvoidance)
+        {
+            var avoidanceRadius = 1.5f + ((stuckRetryCount - 1) * 0.75f);
+            avoidance = new(currentPos, MathF.Max(1.5f, avoidanceRadius));
+        }
 
         pendingRepathCancelSource = new();
         pendingIsRepath           = true;
