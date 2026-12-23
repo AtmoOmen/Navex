@@ -13,7 +13,6 @@ public readonly record struct GroundTileGridSpec
     float InvTileWorldSize,
     int   WalkableClimbVoxels,
     int   WalkableHeightVoxels,
-    int   WalkableRadiusVoxels,
     float WalkableNormalThresholdSq,
     int   BorderSizeVoxels,
     float BorderSizeWorld,
@@ -26,7 +25,7 @@ public readonly record struct GroundTileGridSpec
         var tilesPerAxis         = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / TILE_WORLD_SIZE));
         var tileWorldSize        = WorldBounds.EXTENT / tilesPerAxis;
         var walkableClimbVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT          / CELL_HEIGHT);
-        var walkableHeightVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.CHARACTER_HEIGHT        / CELL_HEIGHT);
+        var walkableHeightVoxels = (int)MathF.Floor(WorldCharacterPhysics.CHARACTER_HEIGHT          / CELL_HEIGHT);
         var walkableRadiusVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.COLLISION_SPHERE_RADIUS / CELL_SIZE);
         var normalCos            = MathF.Cos(WorldCharacterPhysics.MAX_WALKABLE_SLOPE_DEG * (MathF.PI / 180f));
         var borderSizeVoxels     = 3 + walkableRadiusVoxels;
@@ -40,7 +39,6 @@ public readonly record struct GroundTileGridSpec
             1.0f / tileWorldSize,
             walkableClimbVoxels,
             walkableHeightVoxels,
-            walkableRadiusVoxels,
             normalCos * normalCos,
             borderSizeVoxels,
             borderSizeWorld,

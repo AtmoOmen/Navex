@@ -4,15 +4,12 @@ using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Core.Plan;
 using Navex.Core.World;
-using Navex.Game;
 
 namespace Navex.Runtime.Execution;
 
 internal sealed class JumpStepDriver
 (
-    GameWorldState     worldState,
-    GameControlService gameControl,
-    MovementInputHook  movement
+    StepDriveContext context
 )
 {
     private enum JumpExecutionPhase
@@ -30,8 +27,6 @@ internal sealed class JumpStepDriver
     private long phaseTimestamp;
 
     private long runUpProgressTimestamp;
-
-    private long nextJumpAllowedTimestamp;
 
     private int runUpAttempts;
 
@@ -59,12 +54,14 @@ internal sealed class JumpStepDriver
         Vector3        currentPos
     )
     {
+        var gameControl = context.GameControl;
+
         if (!gameControl.IsFlying() &&
             !gameControl.IsDiving() &&
             gameControl.IsJumping())
         {
             phase = JumpExecutionPhase.Airborne;
-            DriveGroundTo(step.End);
+            context.DriveTo(step.End, false);
             return StepDriveResult.Continue;
         }
 
@@ -72,7 +69,7 @@ internal sealed class JumpStepDriver
         {
             phase = JumpExecutionPhase.None;
 
-            if (currentPos.Y < step.End.Y - JUMP_LAND_MAX_DY_BELOW)
+            if (currentPos.Y < step.End.Y - StepArrivalEvaluator.JUMP_LAND_MAX_DY_BELOW)
             {
                 FailCount++;
                 runUpAttempts    = 0;
@@ -92,7 +89,7 @@ internal sealed class JumpStepDriver
 
         if (deltaY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
         {
-            DriveGroundTo(step.End);
+            context.DriveTo(step.End, false);
             TryExecuteFlatJump(step, currentPos);
             return StepDriveResult.Continue;
         }
@@ -116,7 +113,7 @@ internal sealed class JumpStepDriver
 
         if (linkDirXZ.LengthSquared() < 1e-4f)
         {
-            DriveGroundTo(step.End);
+            context.DriveTo(step.End, false);
             return StepDriveResult.Continue;
         }
 
@@ -151,7 +148,7 @@ internal sealed class JumpStepDriver
             }
             else
             {
-                DriveGroundTo(runUpTarget);
+                context.DriveTo(runUpTarget, false);
                 return StepDriveResult.Continue;
             }
         }
@@ -165,7 +162,7 @@ internal sealed class JumpStepDriver
                 phaseTimestamp         = now;
                 runUpAnchorPos         = currentPos;
                 runUpProgressTimestamp = now;
-                DriveGroundTo(runUpTarget);
+                context.DriveTo(runUpTarget, false);
                 return StepDriveResult.Continue;
             }
 
@@ -173,7 +170,7 @@ internal sealed class JumpStepDriver
         }
 
         phase = JumpExecutionPhase.RunAndLaunch;
-        DriveGroundTo(step.End);
+        context.DriveTo(step.End, false);
 
         var canLaunchDistance = allowCloseLaunch ?
                                     distXZ <= maxDist :
@@ -185,28 +182,13 @@ internal sealed class JumpStepDriver
         if (canLaunchDistance               &&
             canLaunchSpeed                  &&
             IsAlignedWithDirection(toEndXZ) &&
-            now >= nextJumpAllowedTimestamp &&
-            gameControl.CanJump())
+            context.TryExecuteJump())
         {
-            gameControl.ExecuteJump();
-            nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
-            phase                    = JumpExecutionPhase.Airborne;
-            allowCloseLaunch         = false;
+            phase            = JumpExecutionPhase.Airborne;
+            allowCloseLaunch = false;
         }
 
         return StepDriveResult.Continue;
-    }
-
-    private void DriveGroundTo
-    (
-        Vector3 target
-    )
-    {
-        movement.Enabled              = true;
-        movement.DesiredPosition      = target;
-        movement.AllowVerticalControl = false;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
     }
 
     private bool IsAlignedWithDirection
@@ -214,7 +196,7 @@ internal sealed class JumpStepDriver
         Vector3 directionXZ
     )
     {
-        var player = worldState.LocalPlayer;
+        var player = context.WorldState.LocalPlayer;
 
         if (player                      == null ||
             directionXZ.LengthSquared() < 1e-4f)
@@ -231,6 +213,8 @@ internal sealed class JumpStepDriver
         Vector3        currentPos
     )
     {
+        var gameControl = context.GameControl;
+
         if (gameControl.IsFlying() ||
             gameControl.IsDiving() ||
             gameControl.IsJumping())
@@ -248,22 +232,11 @@ internal sealed class JumpStepDriver
         if ((dxEnd * dxEnd) + (dzEnd * dzEnd) <= 0.75f * 0.75f)
             return;
 
-        var now = Stopwatch.GetTimestamp();
-
-        if (now < nextJumpAllowedTimestamp ||
-            !gameControl.CanJump())
-            return;
-
-        gameControl.ExecuteJump();
-        nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
-        phase                    = JumpExecutionPhase.Airborne;
+        if (context.TryExecuteJump())
+            phase = JumpExecutionPhase.Airborne;
     }
 
     #region 常量
-
-    private const float JUMP_COOLDOWN_SECONDS = 0.55f;
-
-    private const float JUMP_LAND_MAX_DY_BELOW = 0.35f;
 
     private const float JUMP_RUN_UP_TIMEOUT_SECONDS = 1.2f;
 

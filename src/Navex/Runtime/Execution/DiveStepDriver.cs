@@ -1,17 +1,18 @@
 using System.Diagnostics;
 using System.Numerics;
 using Navex.Core.Plan;
-using Navex.Game;
 
 namespace Navex.Runtime.Execution;
 
 internal sealed class DiveStepDriver
 (
-    GameControlService gameControl,
-    MovementInputHook  movement
+    StepDriveContext context
 )
 {
     private long nextDiveTransitionTimestamp;
+
+    public void Reset() =>
+        nextDiveTransitionTimestamp = 0;
 
     public StepDriveResult DriveEnterDive
     (
@@ -19,9 +20,11 @@ internal sealed class DiveStepDriver
         Vector3        currentPos
     )
     {
+        var gameControl = context.GameControl;
+
         if (gameControl.IsDiving())
         {
-            movement.Enabled = false;
+            context.Movement.Enabled = false;
             return StepDriveResult.Continue;
         }
 
@@ -40,11 +43,7 @@ internal sealed class DiveStepDriver
                                    Y = entryPoint.Y + 0.5f
                                } :
                                entryPoint;
-            movement.Enabled              = true;
-            movement.DesiredPosition      = approach;
-            movement.AllowVerticalControl = isFlying;
-            movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-            gameControl.ResetAFKTime();
+            context.DriveTo(approach, isFlying);
             return StepDriveResult.Continue;
         }
 
@@ -58,18 +57,18 @@ internal sealed class DiveStepDriver
 
         if (isFlying)
         {
-            movement.Enabled = true;
-            movement.DesiredPosition = entryPoint with
-            {
-                Y = entryPoint.Y - 1.5f
-            };
-            movement.AllowVerticalControl = true;
-            movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
+            context.DriveTo
+            (
+                entryPoint with
+                {
+                    Y = entryPoint.Y - 1.5f
+                },
+                true
+            );
         }
         else
-            movement.Enabled = false;
+            context.StopMovement();
 
-        gameControl.ResetAFKTime();
         return StepDriveResult.Continue;
     }
 
@@ -79,9 +78,11 @@ internal sealed class DiveStepDriver
         Vector3        currentPos
     )
     {
+        var gameControl = context.GameControl;
+
         if (!gameControl.IsDiving())
         {
-            movement.Enabled = false;
+            context.Movement.Enabled = false;
             return StepDriveResult.Continue;
         }
 
@@ -108,11 +109,7 @@ internal sealed class DiveStepDriver
                                   Y = step.End.Y + 2.0f
                               };
 
-        movement.Enabled              = true;
-        movement.DesiredPosition      = climbTarget;
-        movement.AllowVerticalControl = true;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
+        context.DriveTo(climbTarget, true);
         return StepDriveResult.Continue;
     }
 
@@ -121,11 +118,7 @@ internal sealed class DiveStepDriver
         NavigationStep step
     )
     {
-        movement.Enabled              = true;
-        movement.DesiredPosition      = step.End;
-        movement.AllowVerticalControl = true;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
+        context.DriveTo(step.End, true);
         return StepDriveResult.Continue;
     }
 

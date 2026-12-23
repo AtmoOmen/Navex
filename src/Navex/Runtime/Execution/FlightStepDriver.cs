@@ -10,13 +10,10 @@ namespace Navex.Runtime.Execution;
 
 internal sealed class FlightStepDriver
 (
-    GameControlService gameControl,
-    MovementInputHook  movement,
-    IPluginLog         log
+    StepDriveContext context,
+    IPluginLog       log
 )
 {
-    private long nextJumpAllowedTimestamp;
-
     private long nextTakeoffAllowedTimestamp;
 
     private float? takeoffGroundY;
@@ -38,7 +35,8 @@ internal sealed class FlightStepDriver
         Vector3        currentPos
     )
     {
-        movement.Enabled = false;
+        var gameControl = context.GameControl;
+        context.Movement.Enabled = false;
 
         if (gameControl.IsDiving())
             return StepDriveResult.Repath("飞行或起飞阶段处于潜水状态", false);
@@ -54,7 +52,7 @@ internal sealed class FlightStepDriver
 
         if (status != Control.FlightAllowedStatus.CanFly)
         {
-            log.Warning($"[NavigationMoveExecutor] 当前状态无法起飞，中止飞行路径: Status={status}");
+            log.Warning($"[FlightStepDriver] 当前状态无法起飞，中止飞行路径: Status={status}");
             return StepDriveResult.Stop;
         }
 
@@ -67,13 +65,8 @@ internal sealed class FlightStepDriver
         {
             takeoffGroundY = currentPos.Y;
 
-            if (!gameControl.IsJumping()        &&
-                now >= nextJumpAllowedTimestamp &&
-                gameControl.CanJump())
-            {
-                gameControl.ExecuteJump();
-                nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
-            }
+            if (!gameControl.IsJumping())
+                context.TryExecuteJump();
 
             gameControl.ResetAFKTime();
             return StepDriveResult.Continue;
@@ -135,11 +128,7 @@ internal sealed class FlightStepDriver
             }
         }
 
-        movement.Enabled              = true;
-        movement.DesiredPosition      = target;
-        movement.AllowVerticalControl = true;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
+        context.DriveTo(target, true);
         return StepDriveResult.Continue;
     }
 
@@ -163,17 +152,11 @@ internal sealed class FlightStepDriver
         else
             target.Y -= LAND_DESCEND_OFFSET;
 
-        movement.Enabled              = true;
-        movement.DesiredPosition      = target;
-        movement.AllowVerticalControl = true;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
+        context.DriveTo(target, true);
         return StepDriveResult.Continue;
     }
 
     #region 常量
-
-    private const float JUMP_COOLDOWN_SECONDS = 0.55f;
 
     private const float TAKEOFF_COOLDOWN_SECONDS = 0.35f;
 

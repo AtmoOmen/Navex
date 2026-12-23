@@ -285,14 +285,6 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
-        if (step.Action == NavigationActionKind.Land &&
-            !gameControl.IsFlying()                  &&
-            !StepArrivalEvaluator.CanWalkToLandTarget(step, currentPos))
-        {
-            TriggerRepath(currentPos, "降落阶段提前触地且偏离目标过远", false);
-            return;
-        }
-
         var driveResult = reconciler.Drive(step, currentPos);
 
         if (driveResult.StopExecution)
@@ -302,7 +294,10 @@ public sealed class NavigationMoveExecutor
         }
 
         if (driveResult.RepathReason != null)
+        {
             TriggerRepath(currentPos, driveResult.RepathReason, driveResult.RepathWithAvoidance);
+            return;
+        }
 
         if (driveResult.PauseStuckTimer ||
             !movement.NativeInputAllowed)

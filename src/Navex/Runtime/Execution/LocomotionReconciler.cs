@@ -6,16 +6,25 @@ using Navex.Game;
 namespace Navex.Runtime.Execution;
 
 internal sealed class LocomotionReconciler
-(
-    GameWorldState     worldState,
-    GameControlService gameControl,
-    MovementInputHook  movement,
-    IPluginLog         log
-)
 {
-    private readonly JumpStepDriver   jumpDriver   = new(worldState, gameControl, movement);
-    private readonly FlightStepDriver flightDriver = new(gameControl, movement, log);
-    private readonly DiveStepDriver   diveDriver   = new(gameControl, movement);
+    private readonly StepDriveContext context;
+    private readonly JumpStepDriver   jumpDriver;
+    private readonly FlightStepDriver flightDriver;
+    private readonly DiveStepDriver   diveDriver;
+
+    public LocomotionReconciler
+    (
+        GameWorldState     worldState,
+        GameControlService gameControl,
+        MovementInputHook  movement,
+        IPluginLog         log
+    )
+    {
+        context      = new(worldState, gameControl, movement);
+        jumpDriver   = new(context);
+        flightDriver = new(context, log);
+        diveDriver   = new(context);
+    }
 
     public string JumpPhaseName =>
         jumpDriver.PhaseName;
@@ -30,6 +39,7 @@ internal sealed class LocomotionReconciler
     {
         jumpDriver.Reset();
         flightDriver.ResetStepState();
+        diveDriver.Reset();
     }
 
     public StepDriveResult Drive
@@ -38,6 +48,7 @@ internal sealed class LocomotionReconciler
         Vector3        currentPos
     )
     {
+        var gameControl = context.GameControl;
         gameControl.CancelAutoControl();
 
         var isFlying = gameControl.IsFlying();
@@ -52,14 +63,17 @@ internal sealed class LocomotionReconciler
                            flightDriver.DriveTakeoff(step, currentPos);
 
             case NavigationActionKind.Land:
-                return isFlying ?
-                           flightDriver.DriveAerialApproachAndLand(step, currentPos, true) :
+                if (isFlying)
+                    return flightDriver.DriveAerialApproachAndLand(step, currentPos, true);
+
+                return !StepArrivalEvaluator.CanWalkToLandTarget(step, currentPos) ?
+                           StepDriveResult.Repath("降落阶段提前触地且偏离目标过远", false) :
                            DriveGroundWalk(step);
 
             case NavigationActionKind.DiveMove:
                 if (!isDiving)
                 {
-                    movement.Enabled = false;
+                    context.Movement.Enabled = false;
                     return StepDriveResult.Repath("水下移动阶段已脱离潜水状态", false);
                 }
 
@@ -96,11 +110,7 @@ internal sealed class LocomotionReconciler
         NavigationStep step
     )
     {
-        movement.Enabled              = true;
-        movement.DesiredPosition      = step.End;
-        movement.AllowVerticalControl = false;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
+        context.DriveTo(step.End, false);
         return StepDriveResult.Continue;
     }
 
@@ -111,10 +121,9 @@ internal sealed class LocomotionReconciler
         bool           allowVertical
     )
     {
-        if (!movement.NativeInputAllowed)
+        if (!context.Movement.NativeInputAllowed)
         {
-            movement.Enabled = false;
-            gameControl.ResetAFKTime();
+            context.StopMovement();
             return StepDriveResult.PauseTimer;
         }
 
@@ -127,11 +136,7 @@ internal sealed class LocomotionReconciler
                          step.Start :
                          step.End;
 
-        movement.Enabled              = true;
-        movement.DesiredPosition      = target;
-        movement.AllowVerticalControl = allowVertical;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
-        gameControl.ResetAFKTime();
+        context.DriveTo(target, allowVertical);
         return StepDriveResult.Continue;
     }
 }

@@ -320,7 +320,7 @@ internal static class StepArrivalEvaluator
 
     private const float INTERMEDIATE_FLIGHT_TOLERANCE = 0.65f;
 
-    private const float JUMP_LAND_MAX_DY_BELOW = 0.35f;
+    internal const float JUMP_LAND_MAX_DY_BELOW = 0.35f;
 
     private const float LAND_GROUND_WALK_MAX_DIST_SQ = 6f * 6f;
 
