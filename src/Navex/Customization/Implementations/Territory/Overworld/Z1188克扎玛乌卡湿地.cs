@@ -25,11 +25,4 @@ internal class Z1188克扎玛乌卡湿地 : NavmeshCustomization
             mesh.UpdateInstanceTransform(instance, transform);
         }
     }
-
-    public override void CustomizeOffMeshConnections
-    (
-        OffMeshConnectionBuilder builder
-    ) =>
-        // 奸臣的展示台
-        builder.AddOffMeshConnection(new(379.16513f, 132.05937f, 686.66486f), new(378.89407f, 132.15149f, 693.27045f));
 }

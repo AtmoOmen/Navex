@@ -10,41 +10,7 @@ namespace Navex.Customization.Implementations.Territory.Alexandar;
 [CustomizationTerritory(444)]
 internal class Z0444启动之章3 : NavmeshCustomization
 {
-    public override int Version => 5;
-
-    public override void CustomizeScene
-    (
-        SceneExtractor scene
-    )
-    {
-        scene.InsertAABoxCollider
-        (
-            new AABB
-            {
-                Min = new(-17.823376f, -0.12699986f, 5.392f),
-                Max = new(19.035625f, 3.019f, 24.518f)
-            },
-            PrimitiveFlags.ForceUnwalkable
-        );
-        scene.InsertAABoxCollider
-        (
-            new AABB
-            {
-                Min = new(5.84f, -1.561f, 0.6084976f),
-                Max = new(26.05f, 3.361f, 38.433502f)
-            },
-            PrimitiveFlags.ForceUnwalkable
-        );
-        scene.InsertAABoxCollider
-        (
-            new AABB
-            {
-                Min = new(-3.0751038f, 19.204956f, -33.202503f),
-                Max = new(12.815897f, 23.276955f, -19.051498f)
-            },
-            PrimitiveFlags.ForceUnwalkable
-        );
-    }
+    public override int Version => 6;
 
     public override void CustomizeOffMeshConnections
     (
@@ -59,9 +25,5 @@ internal class Z0444启动之章3 : NavmeshCustomization
 
         // 传送带
         builder.AddTeleportConnection(new(58.524216f, 0.011983752f, -21.014153f), new(58.992924f, -9f, -42.920166f));
-
-        // 门前1 / 门前2
-        builder.AddTeleportConnection(new(35.091225f, 9.536743E-07f, -6.1722064f), new(38.528137f, 9.536743E-07f, 0.020476937f), bidirectional: true);
-        builder.AddTeleportConnection(new(38.509922f, -9.536743E-07f, -0.274802f), new(48.962902f, 0f, -0.06897486f),            bidirectional: true);
     }
 }
