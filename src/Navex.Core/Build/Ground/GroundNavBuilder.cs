@@ -411,6 +411,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 -DROP_DOWN_MAX_HEIGHT,
                 -DROP_DOWN_MIN_HEIGHT,
                 WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
+                DROP_DOWN_MIN_EDGE_LENGTH,
+                WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + 0.10f,
                 walkableDetourRatio: DROP_DOWN_WALKABLE_DETOUR_RATIO,
                 walkableDetourMargin: DROP_DOWN_WALKABLE_DETOUR_MARGIN,
                 sampleSpacing: DROP_DOWN_SAMPLE_SPACING,
@@ -553,6 +555,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const float DROP_DOWN_MIN_HEIGHT = 0.45f;
 
     private const float DROP_DOWN_MAX_HEIGHT = 8f;
+
+    private const float DROP_DOWN_MIN_EDGE_LENGTH = 0.60f;
 
     private const float DROP_DOWN_WALKABLE_DETOUR_RATIO = 1.5f;
 
