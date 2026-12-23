@@ -65,7 +65,7 @@ public readonly record struct GroundTileGridSpec
 
     public const float CELL_SIZE = 0.2f;
 
-    public const float CELL_HEIGHT = 0.1f;
+    public const float CELL_HEIGHT = 0.02f;
 
     public const float TILE_WORLD_SIZE = 64f;
 

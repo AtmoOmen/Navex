@@ -542,13 +542,13 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
     private const float DETAIL_SAMPLE_DIST = 6f;
 
-    private const float DETAIL_MAX_SAMPLE_ERROR = 1f;
+    private const float DETAIL_MAX_SAMPLE_ERROR = 2.5f;
 
-    private const float DROP_DOWN_MIN_HEIGHT = 0.55f;
+    private const float DROP_DOWN_MIN_HEIGHT = 0.45f;
 
     private const float DROP_DOWN_MAX_HEIGHT = 8f;
 
-    private const float UPWARD_JUMP_MIN_HEIGHT = 0.55f;
+    private const float UPWARD_JUMP_MIN_HEIGHT = 0.45f;
 
     private const float UPWARD_JUMP_MIN_EDGE_LENGTH = 0.30f;
 
