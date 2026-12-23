@@ -139,35 +139,35 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 parallelOptions,
                 (_, state) =>
                 {
-                    ConcurrencySlots?.Wait(cancel);
+                    if (Volatile.Read(ref nextTile) >= totalTiles - 1)
+                        return;
 
-                    try
+                    var scratch = new ThreadScratch(plan.Spec.TileSizeXVoxels * plan.Spec.TileSizeZVoxels);
+
+                    while (!state.ShouldExitCurrentIteration)
                     {
-                        if (Volatile.Read(ref nextTile) >= totalTiles - 1)
-                            return;
+                        var index = Interlocked.Increment(ref nextTile);
 
-                        var scratch = new ThreadScratch(plan.Spec.TileSizeXVoxels * plan.Spec.TileSizeZVoxels);
+                        if (index >= totalTiles)
+                            break;
 
-                        while (!state.ShouldExitCurrentIteration)
+                        cancel.ThrowIfCancellationRequested();
+                        ConcurrencySlots?.Wait(cancel);
+
+                        try
                         {
-                            var index = Interlocked.Increment(ref nextTile);
-
-                            if (index >= totalTiles)
-                                break;
-
-                            cancel.ThrowIfCancellationRequested();
                             var bucket = targetBuckets[index];
                             scratch.Reset();
 
                             builtResults[index] = BuildTile(bucket, options, plan.Spec, scratch);
-
-                            var done = Interlocked.Increment(ref completedTiles);
-                            progress?.Report(done / (double)totalTiles);
                         }
-                    }
-                    finally
-                    {
-                        ConcurrencySlots?.Release();
+                        finally
+                        {
+                            ConcurrencySlots?.Release();
+                        }
+
+                        var done = Interlocked.Increment(ref completedTiles);
+                        progress?.Report(done / (double)totalTiles);
                     }
                 }
             );

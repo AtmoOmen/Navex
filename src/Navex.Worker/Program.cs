@@ -160,10 +160,8 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
     var groundOptions = manifest.GroundOptions ?? new GroundBuildOptions();
     var flightOptions = manifest.FlightOptions ?? new FlightBuildOptions();
 
-    var groundMaxConcurrency = totalSlots > 20 ?
-                                   Math.Max(20, totalSlots - 6) :
-                                   totalSlots;
-    var flightStartThreshold = groundMaxConcurrency < totalSlots ?
+    var flightMaxConcurrency = Math.Min(6, totalSlots);
+    var flightStartThreshold = totalSlots > 6 ?
                                    0.001d :
                                    0.80d;
 
@@ -185,7 +183,7 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
                 flightOptions,
                 flightOutputPath,
                 channel,
-                totalSlots,
+                flightMaxConcurrency,
                 concurrencySlots,
                 flightToken
             ),
@@ -221,7 +219,7 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
                                   manifest.GroundTileTargets,
                                   groundOutputPath,
                                   groundReporter,
-                                  groundMaxConcurrency,
+                                  totalSlots,
                                   concurrencySlots,
                                   flightToken
                               );
