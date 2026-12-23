@@ -1,5 +1,8 @@
 using System.Numerics;
+using DotRecast.Detour;
+using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Data;
+using Navex.Core.Extensions;
 using Navex.UI.Debug.Common;
 using Navex.UI.Debug.Common.Components;
 
@@ -8,34 +11,61 @@ namespace Navex.UI.Debug.Mesh;
 public sealed class DebugLinks
 (
     LogicalLinkSet linkSet,
+    DtNavMesh?     navMesh,
     DebugDrawer    dd
 )
 {
+    private readonly record struct OffMeshLinkEntry
+    (
+        Vector3         Start,
+        Vector3         End,
+        LogicalLinkKind Kind,
+        bool            Bidirectional
+    );
+
     private readonly UITree tree = new();
+
+    private readonly OffMeshLinkEntry[] offMeshLinks = ExtractOffMeshLinks(navMesh);
 
     public void DrawOverlay
     (
-        bool showDrop,
-        bool showJump,
-        bool showShortcut,
-        bool showTeleport,
-        bool showClientPath
+        bool  showDrop,
+        bool  showJump,
+        bool  showShortcut,
+        bool  showTeleport,
+        bool  showClientPath,
+        float horizontalDistance,
+        float verticalDistance
     )
     {
         foreach (var link in linkSet.Links)
         {
-            var visible = link.Kind switch
-            {
-                LogicalLinkKind.Drop       => showDrop,
-                LogicalLinkKind.Jump       => showJump,
-                LogicalLinkKind.Shortcut   => showShortcut,
-                LogicalLinkKind.Teleport   => showTeleport,
-                LogicalLinkKind.ClientPath => showClientPath,
-                _                          => true
-            };
-
-            if (visible)
+            if (IsVisible(link.Kind, showDrop, showJump, showShortcut, showTeleport, showClientPath))
                 DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
+        }
+
+        if (offMeshLinks.Length == 0)
+            return;
+
+        var origin  = dd.Origin;
+        var maxHDsq = horizontalDistance * horizontalDistance;
+
+        foreach (var link in offMeshLinks)
+        {
+            if (!IsVisible(link.Kind, showDrop, showJump, showShortcut, showTeleport, showClientPath))
+                continue;
+
+            var midX = (link.Start.X + link.End.X) * 0.5f;
+            var midY = (link.Start.Y + link.End.Y) * 0.5f;
+            var midZ = (link.Start.Z + link.End.Z) * 0.5f;
+            var dx   = midX - origin.X;
+            var dz   = midZ - origin.Z;
+
+            if ((dx * dx) + (dz * dz)      > maxHDsq ||
+                MathF.Abs(midY - origin.Y) > verticalDistance)
+                continue;
+
+            DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
         }
     }
 
@@ -60,6 +90,74 @@ public sealed class DebugLinks
                     DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
             }
         }
+    }
+
+    private static bool IsVisible
+    (
+        LogicalLinkKind kind,
+        bool            showDrop,
+        bool            showJump,
+        bool            showShortcut,
+        bool            showTeleport,
+        bool            showClientPath
+    ) =>
+        kind switch
+        {
+            LogicalLinkKind.Drop       => showDrop,
+            LogicalLinkKind.Jump       => showJump,
+            LogicalLinkKind.Shortcut   => showShortcut,
+            LogicalLinkKind.Teleport   => showTeleport,
+            LogicalLinkKind.ClientPath => showClientPath,
+            _                          => true
+        };
+
+    private static OffMeshLinkEntry[] ExtractOffMeshLinks
+    (
+        DtNavMesh? navMesh
+    )
+    {
+        if (navMesh == null)
+            return [];
+
+        var maxTiles = navMesh.GetMaxTiles();
+        var results  = new List<OffMeshLinkEntry>();
+
+        for (var i = 0; i < maxTiles; ++i)
+        {
+            var tile = navMesh.GetTile(i);
+
+            if (tile.data?.offMeshCons == null)
+                continue;
+
+            var conCount = tile.data.header.offMeshConCount;
+
+            for (var j = 0; j < conCount; ++j)
+            {
+                ref readonly var con  = ref tile.data.offMeshCons[j];
+                var              poly = tile.data.polys[con.poly];
+                var kind = (NavmeshArea)poly.GetArea() switch
+                {
+                    NavmeshArea.GeneratedDropDown   => LogicalLinkKind.Drop,
+                    NavmeshArea.GeneratedUpwardJump => LogicalLinkKind.Jump,
+                    NavmeshArea.Teleport            => LogicalLinkKind.Teleport,
+                    NavmeshArea.ClientPath          => LogicalLinkKind.ClientPath,
+                    _                               => LogicalLinkKind.Shortcut
+                };
+
+                results.Add
+                (
+                    new
+                    (
+                        con.pos[0].ToSystem(),
+                        con.pos[1].ToSystem(),
+                        kind,
+                        (con.flags & DtDetour.DT_OFFMESH_CON_BIDIR) != 0
+                    )
+                );
+            }
+        }
+
+        return [.. results];
     }
 
     private void DrawLink

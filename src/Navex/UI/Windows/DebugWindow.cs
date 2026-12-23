@@ -147,7 +147,16 @@ internal sealed partial class DebugWindow : Window, IDisposable
             detourVisualizer?.DrawPersistentOverlay(groundHorizontalDistance, groundVerticalDistance);
 
         if (showLogicalLinksOverlay)
-            linksVisualizer?.DrawOverlay(showLinkDrop, showLinkJump, showLinkShortcut, showLinkTeleport, showLinkClientPath);
+            linksVisualizer?.DrawOverlay
+            (
+                showLinkDrop,
+                showLinkJump,
+                showLinkShortcut,
+                showLinkTeleport,
+                showLinkClientPath,
+                groundHorizontalDistance,
+                groundVerticalDistance
+            );
 
         if (showFlightNodesOverlay ||
             showFlightPortalsOverlay)
@@ -266,7 +275,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
         var current     = dataStore.Current;
         var territoryID = worldState.CurrentTerritoryID;
         var territory   = worldState.GetLuminaRow<TerritoryType>(territoryID);
-        var zoneName    = territory?.PlaceName.ValueNullable?.Name.ExtractText() ?? "未知区域";
+        var zoneName    = territory?.PlaceName.ValueNullable?.Name.ToString() ?? "未知区域";
         var sceneKey = string.IsNullOrEmpty(dataStore.CurrentSceneKey) ?
                            "<无>" :
                            dataStore.CurrentSceneKey;
@@ -594,7 +603,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
                                new DebugDetourNavmesh(ground.Mesh, null, [], meshTree, debugDrawer) :
                                null;
         linksVisualizer = data != null ?
-                              new DebugLinks(data.Links, debugDrawer) :
+                              new DebugLinks(data.Links, data.Ground?.Mesh, debugDrawer) :
                               null;
         flightVisualizer = data?.Flight is { } flight ?
                                new DebugFlightGraph(flight, debugDrawer) :

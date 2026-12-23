@@ -160,7 +160,7 @@ internal sealed partial class CustomizationEditorView
                 visualization = preview.Ground is { } ground ?
                                     new DebugDetourNavmesh(ground.Mesh, null, [], new(), drawer) :
                                     null;
-                links           = new(preview.Links, drawer);
+                links           = new(preview.Links, preview.Ground?.Mesh, drawer);
                 previewRevision = buildRevision;
                 status          = "构建完成，可在预览页检查导航网格";
             }

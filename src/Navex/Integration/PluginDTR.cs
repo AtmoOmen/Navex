@@ -243,7 +243,7 @@ internal sealed class PluginDTR
     )
     {
         var territory     = worldState.GetLuminaRow<TerritoryType>(territoryID);
-        var territoryName = territory?.PlaceName.ValueNullable?.Name.ExtractText();
+        var territoryName = territory?.PlaceName.ValueNullable?.Name.ToString();
 
         if (string.IsNullOrWhiteSpace(territoryName))
             territoryName = loc.UnknownZone;

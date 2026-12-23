@@ -91,7 +91,7 @@ internal sealed class SettingsView
         var scale       = ImGuiHelpers.GlobalScale;
         var territoryID = worldState.CurrentTerritoryID;
         var territory   = worldState.GetLuminaRow<TerritoryType>(territoryID);
-        var zoneName    = territory?.PlaceName.ValueNullable?.Name.ExtractText();
+        var zoneName    = territory?.PlaceName.ValueNullable?.Name.ToString();
 
         if (string.IsNullOrWhiteSpace(zoneName))
             zoneName = loc.UnknownZone;
