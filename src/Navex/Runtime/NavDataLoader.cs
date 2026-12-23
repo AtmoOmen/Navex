@@ -133,7 +133,7 @@ public sealed class NavDataLoader
         {
             while (worldState.IsInCutscene ||
                    !worldState.IsTerritoryFullyLoaded)
-                await Task.Delay(100, cancel);
+                await Task.Delay(16, cancel);
 
             var (cacheKey, shardKey, scene) = await framework.Run
                                               (
