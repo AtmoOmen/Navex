@@ -255,7 +255,6 @@ public sealed class GroundNavBuilder : IGroundBuilder
         );
 
         RcFilters.FilterLowHangingWalkableObstacles(telemetry, spec.WalkableClimbVoxels, shf);
-        RcFilters.FilterLedgeSpans(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
         RcFilters.FilterWalkableLowHeightSpans(telemetry, spec.WalkableHeightVoxels, shf);
 
         var chf = RcCompacts.BuildCompactHeightfield(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
@@ -263,7 +262,14 @@ public sealed class GroundNavBuilder : IGroundBuilder
         if (chf.spanCount == 0)
             return new(tileX, tileZ, bucket.Hash, null, 0, 0);
 
-        RcAreas.ErodeWalkableArea(telemetry, spec.WalkableRadiusVoxels, chf);
+        RcAreas.ErodeWalkableAreaBySphere
+        (
+            telemetry,
+            shf,
+            chf,
+            WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
+            WorldCharacterPhysics.COLLISION_SPHERE_RADIUS
+        );
 
         RcRegions.BuildRegionsMonotone(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA);
 
@@ -343,7 +349,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
             if (options.GenerateDropDownLinks)
             {
-                var cfg = new DtJumpLinkBuilderConfig
+                var dropConfig = new DtJumpLinkBuilderConfig
                 (
                     GroundTileGridSpec.CELL_SIZE,
                     GroundTileGridSpec.CELL_HEIGHT,
@@ -362,47 +368,48 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 dropDownCount = AddJumpLinks
                 (
                     createParams,
-                    jumpLinkBuilder.Build(cfg, DtJumpLinkType.EDGE_CLIMB_DOWN),
+                    jumpLinkBuilder.Build(dropConfig, DtJumpLinkType.EDGE_CLIMB_DOWN),
                     NavmeshArea.GeneratedDropDown,
                     NavmeshPolyFlags.GeneratedDropDown,
                     NavmeshOffMeshKind.GeneratedDropDown,
+                    DROP_DOWN_MAX_HEIGHT + WorldCharacterPhysics.CHARACTER_HEIGHT,
                     acceptedLinks
                 );
             }
 
             if (options.GenerateUpwardJumpLinks)
             {
-                var upwardLinks = UpwardJumpLinkGenerator.Generate(builderResult, jumpLinkBuilder.GetEdges()[0]);
-
-                foreach (var link in upwardLinks)
-                {
-                    var key = new LinkDedupeKey
-                    (
-                        (int)NavmeshOffMeshKind.GeneratedUpwardJump,
-                        Quantize(link.Start.X),
-                        Quantize(link.Start.Y),
-                        Quantize(link.Start.Z),
-                        Quantize(link.End.X),
-                        Quantize(link.End.Y),
-                        Quantize(link.End.Z)
-                    );
-
-                    if (!acceptedLinks.Add(key))
-                        continue;
-
-                    createParams.AddOffMeshConnection
-                    (
-                        link.Start,
-                        link.End,
-                        WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
-                        false,
-                        0,
-                        NavmeshArea.GeneratedUpwardJump,
-                        NavmeshPolyFlags.GeneratedUpwardJump,
-                        NavmeshOffMeshKind.GeneratedUpwardJump
-                    );
-                    upwardJumpCount++;
-                }
+                var upwardConfig = new DtJumpLinkBuilderConfig
+                (
+                    GroundTileGridSpec.CELL_SIZE,
+                    GroundTileGridSpec.CELL_HEIGHT,
+                    WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+                    WorldCharacterPhysics.CHARACTER_HEIGHT,
+                    WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+                    WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+                    -GroundTileGridSpec.CELL_SIZE * 0.5f,
+                    0f,
+                    WorldCharacterPhysics.MOVE_SPEED,
+                    WorldCharacterPhysics.JUMP_SPEED,
+                    WorldCharacterPhysics.GRAVITY,
+                    UPWARD_JUMP_MIN_HEIGHT,
+                    WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT,
+                    UPWARD_JUMP_MIN_EDGE_LENGTH,
+                    WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + 0.10f,
+                    UPWARD_JUMP_MAX_SCAN_DIST,
+                    UPWARD_JUMP_WALKABLE_DETOUR_RATIO,
+                    UPWARD_JUMP_WALKABLE_DETOUR_MARGIN
+                );
+                upwardJumpCount = AddJumpLinks
+                (
+                    createParams,
+                    jumpLinkBuilder.Build(upwardConfig, DtJumpLinkType.EDGE_CLIMB_UP),
+                    NavmeshArea.GeneratedUpwardJump,
+                    NavmeshPolyFlags.GeneratedUpwardJump,
+                    NavmeshOffMeshKind.GeneratedUpwardJump,
+                    WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT + 0.10f,
+                    acceptedLinks
+                );
             }
         }
 
@@ -417,6 +424,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         NavmeshArea            area,
         NavmeshPolyFlags       flags,
         NavmeshOffMeshKind     kind,
+        float                  maxVerticalDistance,
         HashSet<LinkDedupeKey> acceptedLinks
     )
     {
@@ -445,7 +453,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                     verticalDistanceAbs  <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT        * 1.25f)
                     continue;
 
-                if (verticalDistanceAbs > DROP_DOWN_MAX_HEIGHT + WorldCharacterPhysics.CHARACTER_HEIGHT)
+                if (verticalDistanceAbs > maxVerticalDistance)
                     continue;
 
                 var key = new LinkDedupeKey
@@ -479,7 +487,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
     #region 常量
 
-    private const int REGION_MIN_AREA = 64;
+    private const int REGION_MIN_AREA = 16;
 
     private const int REGION_MERGE_AREA = 400;
 
@@ -494,6 +502,16 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const float DROP_DOWN_MIN_HEIGHT = 0.55f;
 
     private const float DROP_DOWN_MAX_HEIGHT = 8f;
+
+    private const float UPWARD_JUMP_MIN_HEIGHT = 0.55f;
+
+    private const float UPWARD_JUMP_MIN_EDGE_LENGTH = 0.30f;
+
+    private const float UPWARD_JUMP_MAX_SCAN_DIST = 2.80f;
+
+    private const float UPWARD_JUMP_WALKABLE_DETOUR_RATIO = 1.6f;
+
+    private const float UPWARD_JUMP_WALKABLE_DETOUR_MARGIN = 1.0f;
 
     private const float GROUND_TOLERANCE = 0.3f;
 
