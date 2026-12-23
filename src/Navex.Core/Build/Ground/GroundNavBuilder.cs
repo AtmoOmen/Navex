@@ -335,69 +335,74 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var upwardJumpCount = 0;
         var acceptedLinks   = new HashSet<LinkDedupeKey>();
 
-        if (options.GenerateDropDownLinks)
+        if (options.GenerateDropDownLinks ||
+            options.GenerateUpwardJumpLinks)
         {
             var builderResult   = new RcBuilderResult(tileX, tileZ, shf, chf, cset, pmesh, dmesh, telemetry);
             var jumpLinkBuilder = new DtJumpLinkBuilder([builderResult]);
-            var cfg = new DtJumpLinkBuilderConfig
-            (
-                GroundTileGridSpec.CELL_SIZE,
-                GroundTileGridSpec.CELL_HEIGHT,
-                WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
-                WorldCharacterPhysics.CHARACTER_HEIGHT,
-                WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
-                GROUND_TOLERANCE,
-                -WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.2f,
-                0f,
-                WorldCharacterPhysics.MOVE_SPEED,
-                0f,
-                WorldCharacterPhysics.GRAVITY,
-                -DROP_DOWN_MAX_HEIGHT,
-                -DROP_DOWN_MIN_HEIGHT
-            );
-            dropDownCount = AddJumpLinks
-            (
-                createParams,
-                jumpLinkBuilder.Build(cfg, DtJumpLinkType.EDGE_CLIMB_DOWN),
-                NavmeshArea.GeneratedDropDown,
-                NavmeshPolyFlags.GeneratedDropDown,
-                NavmeshOffMeshKind.GeneratedDropDown,
-                acceptedLinks
-            );
-        }
 
-        if (options.GenerateUpwardJumpLinks)
-        {
-            var upwardLinks = UpwardJumpLinkGenerator.Generate(chf, spec.WalkableRadiusVoxels);
-
-            foreach (var link in upwardLinks)
+            if (options.GenerateDropDownLinks)
             {
-                var key = new LinkDedupeKey
+                var cfg = new DtJumpLinkBuilderConfig
                 (
-                    (int)NavmeshOffMeshKind.GeneratedUpwardJump,
-                    Quantize(link.Start.X),
-                    Quantize(link.Start.Y),
-                    Quantize(link.Start.Z),
-                    Quantize(link.End.X),
-                    Quantize(link.End.Y),
-                    Quantize(link.End.Z)
-                );
-
-                if (!acceptedLinks.Add(key))
-                    continue;
-
-                createParams.AddOffMeshConnection
-                (
-                    link.Start,
-                    link.End,
+                    GroundTileGridSpec.CELL_SIZE,
+                    GroundTileGridSpec.CELL_HEIGHT,
                     WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
-                    false,
-                    0,
-                    NavmeshArea.GeneratedUpwardJump,
-                    NavmeshPolyFlags.GeneratedUpwardJump,
-                    NavmeshOffMeshKind.GeneratedUpwardJump
+                    WorldCharacterPhysics.CHARACTER_HEIGHT,
+                    WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+                    GROUND_TOLERANCE,
+                    -WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.2f,
+                    0f,
+                    WorldCharacterPhysics.MOVE_SPEED,
+                    0f,
+                    WorldCharacterPhysics.GRAVITY,
+                    -DROP_DOWN_MAX_HEIGHT,
+                    -DROP_DOWN_MIN_HEIGHT
                 );
-                upwardJumpCount++;
+                dropDownCount = AddJumpLinks
+                (
+                    createParams,
+                    jumpLinkBuilder.Build(cfg, DtJumpLinkType.EDGE_CLIMB_DOWN),
+                    NavmeshArea.GeneratedDropDown,
+                    NavmeshPolyFlags.GeneratedDropDown,
+                    NavmeshOffMeshKind.GeneratedDropDown,
+                    acceptedLinks
+                );
+            }
+
+            if (options.GenerateUpwardJumpLinks)
+            {
+                var upwardLinks = UpwardJumpLinkGenerator.Generate(builderResult, jumpLinkBuilder.GetEdges()[0]);
+
+                foreach (var link in upwardLinks)
+                {
+                    var key = new LinkDedupeKey
+                    (
+                        (int)NavmeshOffMeshKind.GeneratedUpwardJump,
+                        Quantize(link.Start.X),
+                        Quantize(link.Start.Y),
+                        Quantize(link.Start.Z),
+                        Quantize(link.End.X),
+                        Quantize(link.End.Y),
+                        Quantize(link.End.Z)
+                    );
+
+                    if (!acceptedLinks.Add(key))
+                        continue;
+
+                    createParams.AddOffMeshConnection
+                    (
+                        link.Start,
+                        link.End,
+                        WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+                        false,
+                        0,
+                        NavmeshArea.GeneratedUpwardJump,
+                        NavmeshPolyFlags.GeneratedUpwardJump,
+                        NavmeshOffMeshKind.GeneratedUpwardJump
+                    );
+                    upwardJumpCount++;
+                }
             }
         }
 
