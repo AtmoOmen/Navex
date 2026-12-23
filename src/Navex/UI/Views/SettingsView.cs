@@ -349,6 +349,19 @@ internal sealed class SettingsView
                 );
 
                 ImGui.Spacing();
+
+                DrawSliderInt
+                (
+                    loc.CacheMaxSizeMegabytes,
+                    config.CacheMaxSizeMegabytes,
+                    value => config.CacheMaxSizeMegabytes = value,
+                    0,
+                    8192,
+                    "%d",
+                    loc.CacheMaxSizeMegabytesHelp
+                );
+
+                ImGui.Spacing();
                 ImGui.TextUnformatted($"{loc.CacheSummary}: {cachedSummary.FileCount} · {FormatBytes(cachedSummary.TotalBytes)}");
                 ImGui.Spacing();
 

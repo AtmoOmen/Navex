@@ -122,7 +122,7 @@ public static class GroundTileDeltaCodec
 
     public const uint MAGIC = 0x4C445856u;
 
-    public const int FORMAT_VERSION = 1;
+    public const int FORMAT_VERSION = 2;
 
     #endregion
 }

@@ -13,6 +13,8 @@ public sealed class PluginConfig : IPluginConfiguration
 
     public int CacheRetentionDays { get; set; } = 7;
 
+    public int CacheMaxSizeMegabytes { get; set; } = 1024;
+
     public bool RenderWhenGameUIHidden { get; set; }
 
     public bool ShowWaypoints { get; set; } = true;

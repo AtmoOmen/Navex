@@ -498,7 +498,6 @@ public sealed class GroundTilePackStore
             }
 
             var liveBytes     = 0L;
-            var deadBytes     = 0L;
             var hasDeadEntry  = false;
             var liveEntries   = new List<GroundTilePackEntry>(liveHashes.Count);
             var hasLiveChunks = false;
@@ -514,19 +513,20 @@ public sealed class GroundTilePackStore
                         hasLiveChunks = true;
                 }
                 else
-                {
-                    hasDeadEntry =  true;
-                    deadBytes    += entry.CompressedBytes;
-                }
+                    hasDeadEntry = true;
             }
 
-            if (!hasDeadEntry)
+            var actualPackPayload = File.Exists(packPath) ?
+                                        Math.Max(0L, new FileInfo(packPath).Length - PACK_HEADER_BYTES) :
+                                        0L;
+            var deadBytes = Math.Max(0L, actualPackPayload - liveBytes);
+
+            if (!hasDeadEntry &&
+                deadBytes == 0L)
                 return;
 
-            var totalBytes = liveBytes + deadBytes;
-
-            if (totalBytes                     > 0 &&
-                (double)deadBytes / totalBytes <= COMPACT_DEAD_RATIO)
+            if (actualPackPayload                     > 0L &&
+                (double)deadBytes / actualPackPayload <= COMPACT_DEAD_RATIO)
                 return;
 
             var newIndex = new Dictionary<GroundTileHash, GroundTilePackEntry>(liveEntries.Count);
@@ -946,19 +946,19 @@ public sealed class GroundTilePackStore
 
     public const uint PACK_MAGIC = 0x4B505856u;
 
-    public const int PACK_FORMAT_VERSION = 1;
+    public const int PACK_FORMAT_VERSION = 2;
 
     public const uint INDEX_MAGIC = 0x58495856u;
 
-    public const int INDEX_FORMAT_VERSION = 1;
+    public const int INDEX_FORMAT_VERSION = 2;
 
     public const uint MANIFEST_MAGIC = 0x4D475856u;
 
-    public const int MANIFEST_FORMAT_VERSION = 1;
+    public const int MANIFEST_FORMAT_VERSION = 2;
 
     private const int PACK_HEADER_BYTES = sizeof(uint) + sizeof(int);
 
-    private const double COMPACT_DEAD_RATIO = 0.30d;
+    private const double COMPACT_DEAD_RATIO = 0.25d;
 
     private const int MERGE_GAP_BYTES = 4096;
 

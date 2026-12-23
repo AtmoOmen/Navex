@@ -116,6 +116,28 @@ internal readonly struct Localization
         "새 탐색 데이터 생성이 완료될 때마다 지정한 기간보다 오래 사용하지 않은 탐색 캐시를 확인하고 삭제합니다. 0으로 설정하면 모두 보관합니다."
     );
 
+    public string CacheMaxSizeMegabytes => Select
+    (
+        "缓存容量上限（MB）",
+        "Cache size limit (MB)",
+        "キャッシュ容量上限 (MB)",
+        "Maximale Cache-Größe (MB)",
+        "Limite de taille du cache (Mo)",
+        "快取容量上限（MB）",
+        "캐시 용량 상한 (MB)"
+    );
+
+    public string CacheMaxSizeMegabytesHelp => Select
+    (
+        "超出上限时按最久未访问顺序自动淘汰旧缓存并回收碎片；设为0表示不限制容量。",
+        "When exceeded, automatically evicts least recently used caches and compacts shards. Set to 0 for no size limit.",
+        "上限を超えた場合、最も長く使用していないキャッシュから自動で削除し断片化を回収します。0 にすると無制限になります。",
+        "Bei Überschreitung werden die am längsten ungenutzten Caches automatisch entfernt und Fragmente bereinigt. 0 deaktiviert das Limit.",
+        "En cas de dépassement, supprime automatiquement les caches les moins récemment utilisés et compacte les fragments. 0 désactive la limite.",
+        "超出上限時按最久未存取順序自動淘汰舊快取並回收碎片；設為 0 表示不限制容量。",
+        "상한을 초과하면 가장 오래 사용하지 않은 캐시부터 자동으로 정리하고 조각을 회수합니다. 0으로 설정하면 제한하지 않습니다."
+    );
+
     public string CacheSummary => Select("缓存占用", "Cache Usage", "キャッシュ使用量", "Cache-Nutzung", "Utilisation du cache", "快取佔用", "캐시 사용량");
 
     public string OpenCacheFolder => Select("打开缓存目录", "Open Cache Folder", "フォルダを開く", "Cache-Ordner öffnen", "Ouvrir le dossier", "開啟快取目錄", "캐시 폴더 열기");

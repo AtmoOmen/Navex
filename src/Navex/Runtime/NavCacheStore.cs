@@ -11,8 +11,16 @@ using Navex.Hosting;
 
 namespace Navex.Runtime;
 
-public sealed class NavCacheStore : IDisposable
+public sealed class NavCacheStore : IPluginLifecycle, IDisposable
 {
+    private readonly record struct EvictionCandidate
+    (
+        FileInfo File,
+        DateTime LastAccessUtc,
+        string?  ShardKey,
+        long     DirectBytes
+    );
+
     private readonly PluginConfigStore configStore;
 
     private readonly IFlightNavCodec flightCodec;
@@ -20,6 +28,14 @@ public sealed class NavCacheStore : IDisposable
     private readonly GroundTilePackStore packStore;
 
     private readonly IPluginLog log;
+
+    private readonly Lock maintenanceLock = new();
+
+    private int maintenanceRunning;
+
+    private int maintenancePending;
+
+    private volatile bool isStopped;
 
     public DirectoryInfo CacheDirectory { get; }
 
@@ -39,8 +55,20 @@ public sealed class NavCacheStore : IDisposable
         packStore = new(CacheDirectory.FullName);
     }
 
-    public void Dispose() =>
+    public void Start()
+    {
+        isStopped = false;
+        ScheduleMaintenance();
+    }
+
+    public void Stop() =>
+        isStopped = true;
+
+    public void Dispose()
+    {
+        isStopped = true;
         packStore.Dispose();
+    }
 
     public NavCacheSummary GetSummary()
     {
@@ -241,6 +269,7 @@ public sealed class NavCacheStore : IDisposable
 
             packStore.AppendTiles(shardKey, entries, overwriteExisting);
             SaveGroundManifest(cacheKey, shardKey, options, tiles, diveLayer);
+            ScheduleMaintenance();
         }
         finally
         {
@@ -301,20 +330,62 @@ public sealed class NavCacheStore : IDisposable
 
         destinationFile.Refresh();
         RecordAccess(destinationFile);
+        ScheduleMaintenance();
     }
 
     public int RemoveExpired()
     {
-        var retentionDays = configStore.Current.CacheRetentionDays;
+        lock (maintenanceLock)
+            return RunMaintenanceCore();
+    }
 
-        if (retentionDays <= 0)
+    private void ScheduleMaintenance()
+    {
+        if (isStopped)
+            return;
+
+        Interlocked.Exchange(ref maintenancePending, 1);
+
+        if (Interlocked.CompareExchange(ref maintenanceRunning, 1, 0) != 0)
+            return;
+
+        _ = Task.Run
+        (() =>
+            {
+                try
+                {
+                    while (!isStopped &&
+                           Interlocked.Exchange(ref maintenancePending, 0) != 0)
+                    {
+                        lock (maintenanceLock)
+                            RunMaintenanceCore();
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref maintenanceRunning, 0);
+
+                    if (!isStopped &&
+                        Volatile.Read(ref maintenancePending) != 0)
+                        ScheduleMaintenance();
+                }
+            }
+        );
+    }
+
+    private int RunMaintenanceCore()
+    {
+        if (!CacheDirectory.Exists)
             return 0;
 
         var removed = 0;
 
         try
         {
-            var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+            var retentionDays = configStore.Current.CacheRetentionDays;
+            var cutoff = retentionDays > 0 ?
+                             DateTime.UtcNow.AddDays(-retentionDays) :
+                             DateTime.MinValue;
 
             foreach (var file in CacheDirectory.EnumerateFiles())
             {
@@ -333,7 +404,7 @@ public sealed class NavCacheStore : IDisposable
                 if (!IsCacheEntryFile(name))
                     continue;
 
-                var isExpired = ReadAccessTime(file) <= cutoff;
+                var isExpired = retentionDays > 0 && ReadAccessTime(file) <= cutoff;
                 var isCorruptManifest = !isExpired                                                                                &&
                                         name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase) &&
                                         GroundTilePackStore.TryReadManifest(file.FullName) == null;
@@ -349,15 +420,105 @@ public sealed class NavCacheStore : IDisposable
 
             CollectLiveHashesAndCompactShards();
 
+            var lruRemoved = EnforceDiskQuota();
+            removed += lruRemoved;
+
             if (removed > 0)
-                log.Debug($"[NavCacheStore] 已清理 {removed} 个超过 {retentionDays} 天未访问或损坏的导航缓存");
+                log.Debug($"[NavCacheStore] 缓存维护完成，共清理 {removed} 个条目（含容量配额淘汰 {lruRemoved} 个）");
         }
         catch (Exception ex)
         {
-            log.Warning($"[NavCacheStore] 清理过期缓存失败: {ex.Message}");
+            log.Warning($"[NavCacheStore] 缓存维护失败: {ex.Message}");
         }
 
         return removed;
+    }
+
+    private int EnforceDiskQuota()
+    {
+        var maxSizeMegabytes = configStore.Current.CacheMaxSizeMegabytes;
+
+        if (maxSizeMegabytes <= 0)
+            return 0;
+
+        var quotaBytes = maxSizeMegabytes * 1024L * 1024L;
+        var totalBytes = GetSummary().TotalBytes;
+
+        if (totalBytes <= quotaBytes)
+            return 0;
+
+        var protectAfterUtc = DateTime.UtcNow.AddSeconds(-RECENT_PROTECTION_SECONDS);
+        var shardRefCounts  = new Dictionary<string, int>(StringComparer.Ordinal);
+        var shardDataBytes  = new Dictionary<string, long>(StringComparer.Ordinal);
+        var candidates      = new List<EvictionCandidate>();
+
+        foreach (var file in CacheDirectory.EnumerateFiles())
+        {
+            var name = file.Name;
+
+            if (name.EndsWith(GroundTilePackStore.PACK_EXTENSION, StringComparison.OrdinalIgnoreCase))
+            {
+                var shardKey = name[..^GroundTilePackStore.PACK_EXTENSION.Length];
+                shardDataBytes[shardKey] = shardDataBytes.GetValueOrDefault(shardKey) + file.Length;
+                continue;
+            }
+
+            if (name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase))
+            {
+                var shardKey = name[..^GroundTilePackStore.INDEX_EXTENSION.Length];
+                shardDataBytes[shardKey] = shardDataBytes.GetValueOrDefault(shardKey) + file.Length;
+                continue;
+            }
+
+            if (name.EndsWith(GroundTilePackStore.MANIFEST_EXTENSION, StringComparison.OrdinalIgnoreCase))
+            {
+                var manifest = GroundTilePackStore.TryReadManifest(file.FullName);
+
+                if (manifest == null)
+                    continue;
+
+                shardRefCounts[manifest.ShardKey] = shardRefCounts.GetValueOrDefault(manifest.ShardKey) + 1;
+                candidates.Add(new(file, ReadAccessTime(file), manifest.ShardKey, file.Length));
+            }
+            else if (name.EndsWith(FLIGHT_EXTENSION, StringComparison.OrdinalIgnoreCase))
+                candidates.Add(new(file, ReadAccessTime(file), null, file.Length));
+        }
+
+        candidates.Sort(static (lhs, rhs) => lhs.LastAccessUtc.CompareTo(rhs.LastAccessUtc));
+
+        var evicted       = 0;
+        var touchedShards = false;
+
+        foreach (var candidate in candidates)
+        {
+            if (totalBytes <= quotaBytes)
+                break;
+
+            if (candidate.LastAccessUtc > protectAfterUtc)
+                continue;
+
+            TryDelete(candidate.File.FullName);
+            TryDelete(candidate.File.FullName + ACCESS_SUFFIX);
+            totalBytes -= candidate.DirectBytes;
+            evicted++;
+
+            if (candidate.ShardKey != null &&
+                shardRefCounts.TryGetValue(candidate.ShardKey, out var remaining))
+            {
+                touchedShards = true;
+                remaining--;
+                shardRefCounts[candidate.ShardKey] = remaining;
+
+                if (remaining == 0 &&
+                    shardDataBytes.TryGetValue(candidate.ShardKey, out var shardBytes))
+                    totalBytes -= shardBytes;
+            }
+        }
+
+        if (touchedShards)
+            CollectLiveHashesAndCompactShards();
+
+        return evicted;
     }
 
     private void CollectLiveHashesAndCompactShards()
@@ -480,6 +641,8 @@ public sealed class NavCacheStore : IDisposable
     private const string FLIGHT_EXTENSION = ".flight.nvx";
 
     private const string ACCESS_SUFFIX = ".lastaccess";
+
+    private const int RECENT_PROTECTION_SECONDS = 60;
 
     #endregion
 }

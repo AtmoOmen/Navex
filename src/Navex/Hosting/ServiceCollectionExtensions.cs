@@ -99,6 +99,7 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<DraftInspector>();
             services.AddSingleton<CustomizationEditorView>();
 
+            services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<NavCacheStore>());
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<UIFontService>());
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<SceneTransitionCleaner>());
             services.AddSingleton<IPluginLifecycle>(sp => sp.GetRequiredService<PluginDTR>());
