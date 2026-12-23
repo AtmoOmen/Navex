@@ -49,6 +49,10 @@ public sealed class NavigationMoveExecutor
 
     private const float JUMP_RUN_UP_TIMEOUT_SECONDS = 1.2f;
 
+    private const float JUMP_RUN_UP_STALL_SECONDS = 0.35f;
+
+    private const int MAX_JUMP_RUN_UP_ATTEMPTS = 2;
+
     private const float JUMP_ALIGNMENT_MAX_RAD = 35f * (MathF.PI / 180f);
 
     private const int MAX_JUMP_FAILURES = 1;
@@ -123,11 +127,17 @@ public sealed class NavigationMoveExecutor
 
     private JumpExecutionPhase jumpPhase;
 
-    private Vector3? jumpRunUpTarget;
+    private Vector3 jumpRunUpAnchorPos;
 
     private long jumpPhaseTimestamp;
 
+    private long jumpRunUpProgressTimestamp;
+
+    private int jumpRunUpAttempts;
+
     private int jumpFailCount;
+
+    private bool jumpAllowCloseLaunch;
 
     private long observedSessionEpoch;
 
@@ -824,7 +834,7 @@ public sealed class NavigationMoveExecutor
                WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= 1.2f;
     }
 
-    private static bool IsGroundStepReached
+    private bool IsGroundStepReached
     (
         NavigationStep step,
         Vector3        currentPos,
@@ -833,6 +843,10 @@ public sealed class NavigationMoveExecutor
         bool           isFinalStep
     )
     {
+        if (isFinalStep &&
+            gameControl.IsFlying())
+            return false;
+
         if (IsHorizontalReached(currentPos, prevPos, step.End, tolerance, 1.2f))
             return true;
 
@@ -926,7 +940,7 @@ public sealed class NavigationMoveExecutor
             NavigationActionKind.DiveMove when !gameControl.IsDiving()                            => DriveUnexpectedDiveState(currentPos),
             NavigationActionKind.EnterDive                                                        => DriveEnterDive(step, currentPos),
             NavigationActionKind.ExitDive                                                         => DriveExitDive(step, currentPos),
-            NavigationActionKind.Jump                                                             => DriveJumpStep(step, currentPos),
+            NavigationActionKind.Jump when !gameControl.IsFlying()                                => DriveJumpStep(step, currentPos),
             NavigationActionKind.Teleport or NavigationActionKind.ClientPath                      => DriveTransferStep(step, currentPos),
             _                                                                                     => DriveMovementStep(step, currentPos)
         };
@@ -948,9 +962,15 @@ public sealed class NavigationMoveExecutor
         Vector3        currentPos
     )
     {
+        var isFlyingGroundStep = gameControl.IsFlying() &&
+                                 step.Action is NavigationActionKind.Walk or NavigationActionKind.Drop or NavigationActionKind.Jump or NavigationActionKind.Land;
+
+        if (isFlyingGroundStep &&
+            step.Action == NavigationActionKind.Jump)
+            ResetJumpState();
+
         var verticalControl = step.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff or NavigationActionKind.DiveMove ||
-                              (step.Action == NavigationActionKind.Land &&
-                               gameControl.IsFlying());
+                              isFlyingGroundStep;
 
         var target = ResolveDriveTarget(step, currentPos);
 
@@ -1076,8 +1096,7 @@ public sealed class NavigationMoveExecutor
             !gameControl.IsDiving() &&
             gameControl.IsJumping())
         {
-            jumpPhase       = JumpExecutionPhase.Airborne;
-            jumpRunUpTarget = null;
+            jumpPhase = JumpExecutionPhase.Airborne;
             DriveGroundTo(step.End);
             return false;
         }
@@ -1089,6 +1108,8 @@ public sealed class NavigationMoveExecutor
             if (currentPos.Y < step.End.Y - JUMP_LAND_MAX_DY_BELOW)
             {
                 jumpFailCount++;
+                jumpRunUpAttempts    = 0;
+                jumpAllowCloseLaunch = false;
 
                 if (jumpFailCount > MAX_JUMP_FAILURES)
                 {
@@ -1110,9 +1131,11 @@ public sealed class NavigationMoveExecutor
             return false;
         }
 
-        var baseSpeed      = gameControl.GetBaseMoveSpeed();
-        var currentSpeed   = gameControl.GetCurrentMoveSpeed();
-        var effectiveSpeed = MathF.Max(currentSpeed, baseSpeed * 0.85f);
+        var targetSpeed  = gameControl.GetTargetMoveSpeed();
+        var currentSpeed = gameControl.GetCurrentMoveSpeed();
+        var effectiveSpeed = currentSpeed > 0.5f ?
+                                 MathF.Max(currentSpeed, targetSpeed * 0.85f) :
+                                 targetSpeed;
 
         if (!WorldCharacterPhysics.TryComputeJumpTakeoffDistanceWindow(deltaY, effectiveSpeed, out var minDist, out var maxDist))
         {
@@ -1133,20 +1156,33 @@ public sealed class NavigationMoveExecutor
         }
 
         linkDirXZ = Vector3.Normalize(linkDirXZ);
-        var idealDist = Math.Clamp(minDist + 0.30f, minDist, MathF.Max(minDist, maxDist - 0.15f));
+        var idealDist     = Math.Clamp(minDist     + 0.30f, minDist,                                                  MathF.Max(minDist, maxDist - 0.15f));
+        var runUpBackDist = Math.Clamp(idealDist   + 0.50f, minDist                                          + 0.35f, maxDist);
+        var runUpTarget   = new Vector3(step.End.X - (linkDirXZ.X * runUpBackDist), currentPos.Y, step.End.Z - (linkDirXZ.Z * runUpBackDist));
+        var now           = Stopwatch.GetTimestamp();
 
-        if (jumpPhase == JumpExecutionPhase.PrepareRunUp &&
-            jumpRunUpTarget is { } runUpTarget)
+        if (jumpPhase == JumpExecutionPhase.PrepareRunUp)
         {
-            var runUpElapsed = Stopwatch.GetElapsedTime(jumpPhaseTimestamp).TotalSeconds;
-            var toRunUpXZ    = new Vector3(runUpTarget.X - currentPos.X, 0f, runUpTarget.Z - currentPos.Z);
+            var movedX = currentPos.X - jumpRunUpAnchorPos.X;
+            var movedZ = currentPos.Z - jumpRunUpAnchorPos.Z;
 
-            if (distXZ                    >= idealDist     ||
-                toRunUpXZ.LengthSquared() <= 0.35f * 0.35f ||
-                runUpElapsed              >= JUMP_RUN_UP_TIMEOUT_SECONDS)
+            if ((movedX * movedX) + (movedZ * movedZ) >= 0.10f * 0.10f)
             {
-                jumpPhase       = JumpExecutionPhase.RunAndLaunch;
-                jumpRunUpTarget = null;
+                jumpRunUpAnchorPos         = currentPos;
+                jumpRunUpProgressTimestamp = now;
+            }
+
+            var runUpElapsed = Stopwatch.GetElapsedTime(jumpPhaseTimestamp,         now).TotalSeconds;
+            var stallElapsed = Stopwatch.GetElapsedTime(jumpRunUpProgressTimestamp, now).TotalSeconds;
+
+            if (distXZ       >= idealDist                   ||
+                runUpElapsed >= JUMP_RUN_UP_TIMEOUT_SECONDS ||
+                stallElapsed >= JUMP_RUN_UP_STALL_SECONDS)
+            {
+                if (distXZ < minDist)
+                    jumpAllowCloseLaunch = true;
+
+                jumpPhase = JumpExecutionPhase.RunAndLaunch;
             }
             else
             {
@@ -1154,34 +1190,43 @@ public sealed class NavigationMoveExecutor
                 return false;
             }
         }
-        else if (distXZ < minDist &&
-                 (jumpPhase    == JumpExecutionPhase.None ||
-                  currentSpeed < baseSpeed * 0.35f))
+        else if (!jumpAllowCloseLaunch &&
+                 distXZ < minDist)
         {
-            var runUpBackDist = Math.Clamp(idealDist + 0.50f, minDist + 0.35f, maxDist);
-            jumpRunUpTarget    = new Vector3(step.End.X - (linkDirXZ.X * runUpBackDist), currentPos.Y, step.End.Z - (linkDirXZ.Z * runUpBackDist));
-            jumpPhase          = JumpExecutionPhase.PrepareRunUp;
-            jumpPhaseTimestamp = Stopwatch.GetTimestamp();
-            DriveGroundTo(jumpRunUpTarget.Value);
-            return false;
+            if (jumpRunUpAttempts < MAX_JUMP_RUN_UP_ATTEMPTS)
+            {
+                jumpRunUpAttempts++;
+                jumpPhase                  = JumpExecutionPhase.PrepareRunUp;
+                jumpPhaseTimestamp         = now;
+                jumpRunUpAnchorPos         = currentPos;
+                jumpRunUpProgressTimestamp = now;
+                DriveGroundTo(runUpTarget);
+                return false;
+            }
+
+            jumpAllowCloseLaunch = true;
         }
 
         jumpPhase = JumpExecutionPhase.RunAndLaunch;
         DriveGroundTo(step.End);
 
-        var now = Stopwatch.GetTimestamp();
+        var canLaunchDistance = jumpAllowCloseLaunch ?
+                                    distXZ <= maxDist :
+                                    distXZ >= minDist &&
+                                    distXZ <= maxDist;
+        var canLaunchSpeed = jumpAllowCloseLaunch ||
+                             currentSpeed >= targetSpeed * 0.65f;
 
-        if (distXZ       >= minDist           &&
-            distXZ       <= maxDist           &&
-            currentSpeed >= baseSpeed * 0.65f &&
-            IsAlignedWithDirection(toEndXZ)   &&
-            now >= nextJumpAllowedTimestamp   &&
+        if (canLaunchDistance               &&
+            canLaunchSpeed                  &&
+            IsAlignedWithDirection(toEndXZ) &&
+            now >= nextJumpAllowedTimestamp &&
             gameControl.CanJump())
         {
             gameControl.ExecuteJump();
             nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
             jumpPhase                = JumpExecutionPhase.Airborne;
-            jumpRunUpTarget          = null;
+            jumpAllowCloseLaunch     = false;
         }
 
         return false;
@@ -1251,10 +1296,13 @@ public sealed class NavigationMoveExecutor
 
     private void ResetJumpState()
     {
-        jumpPhase          = JumpExecutionPhase.None;
-        jumpRunUpTarget    = null;
-        jumpPhaseTimestamp = 0;
-        jumpFailCount      = 0;
+        jumpPhase                  = JumpExecutionPhase.None;
+        jumpRunUpAnchorPos         = default;
+        jumpPhaseTimestamp         = 0;
+        jumpRunUpProgressTimestamp = 0;
+        jumpRunUpAttempts          = 0;
+        jumpFailCount              = 0;
+        jumpAllowCloseLaunch       = false;
     }
 
     private bool DriveTakeoff
@@ -1394,14 +1442,18 @@ public sealed class NavigationMoveExecutor
 
         var target = step.End;
 
-        if (step.Action == NavigationActionKind.Land &&
-            gameControl.IsFlying())
+        if (gameControl.IsFlying() &&
+            step.Action is NavigationActionKind.Land or NavigationActionKind.Walk or NavigationActionKind.Drop or NavigationActionKind.Jump)
         {
             var dx = target.X - currentPos.X;
             var dz = target.Z - currentPos.Z;
 
             if ((dx * dx) + (dz * dz) > 1f)
-                target.Y = MathF.Max(currentPos.Y, target.Y + LAND_APPROACH_ALTITUDE);
+            {
+                target.Y = step.Action == NavigationActionKind.Land ?
+                               MathF.Max(currentPos.Y, target.Y + LAND_APPROACH_ALTITUDE) :
+                               target.Y + LAND_APPROACH_ALTITUDE;
+            }
             else
                 target.Y -= LAND_DESCEND_OFFSET;
         }

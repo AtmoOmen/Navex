@@ -348,7 +348,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
                 GROUND_TOLERANCE,
                 -WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.2f,
-                WorldCharacterPhysics.MOVE_SPEED,
+                0f,
                 WorldCharacterPhysics.MOVE_SPEED,
                 0f,
                 WorldCharacterPhysics.GRAVITY,
@@ -368,7 +368,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         if (options.GenerateUpwardJumpLinks)
         {
-            var upwardLinks = UpwardJumpLinkGenerator.Generate(chf);
+            var upwardLinks = UpwardJumpLinkGenerator.Generate(chf, spec.WalkableRadiusVoxels);
 
             foreach (var link in upwardLinks)
             {

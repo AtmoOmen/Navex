@@ -23,20 +23,10 @@ internal static class UpwardJumpLinkGenerator
         int EndZ
     );
 
-    private const float BODY_BOTTOM_CLEARANCE = 0.30f;
-
-    private const float MIN_TAKEOFF_BACK_DIST = 0.40f;
-
-    private const float MAX_TAKEOFF_BACK_DIST = 2.00f;
-
-    private const float TAKEOFF_SAFETY_MARGIN = 0.25f;
-
-    private static readonly int[] DirOffsetX = [1, 0, -1, 0];
-    private static readonly int[] DirOffsetZ = [0, 1, 0, -1];
-
     public static List<UpwardJumpLink> Generate
     (
-        RcCompactHeightfield chf
+        RcCompactHeightfield chf,
+        int                  walkableRadiusVoxels
     )
     {
         var results = new List<UpwardJumpLink>();
@@ -56,11 +46,11 @@ internal static class UpwardJumpLinkGenerator
         if (maxJumpVoxels < minJumpVoxels)
             return results;
 
-        var         maxStepCells  = Math.Clamp((int)MathF.Ceiling(1.0f / cs), 1, 4);
-        const float CLUSTER_SCALE = 1.0f;
-        var         visited       = new HashSet<EdgeClusterKey>();
-        var         maxX          = chf.width  - border;
-        var         maxZ          = chf.height - border;
+        var erosionCells = Math.Max(0, walkableRadiusVoxels);
+        var maxStepCells = (erosionCells * 2) + Math.Clamp((int)MathF.Ceiling(1.0f / cs), 1, 6);
+        var visited      = new HashSet<EdgeClusterKey>();
+        var maxX         = chf.width  - border;
+        var maxZ         = chf.height - border;
 
         for (var z = border; z < maxZ; ++z)
         for (var x = border; x < maxX; ++x)
@@ -74,13 +64,24 @@ internal static class UpwardJumpLinkGenerator
 
                 ref readonly var span = ref chf.spans[i];
 
+                if (span.h < clearanceVoxels)
+                    continue;
+
                 for (var dir = 0; dir < 4; ++dir)
                 {
-                    if (RcRecast.GetCon(in chf.spans[i], dir) != RcRecast.RC_NOT_CONNECTED)
-                        continue;
+                    var dx  = RcRecast.GetDirOffsetX(dir);
+                    var dz  = RcRecast.GetDirOffsetY(dir);
+                    var con = RcRecast.GetCon(in span, dir);
 
-                    var dx = DirOffsetX[dir];
-                    var dz = DirOffsetZ[dir];
+                    if (con != RcRecast.RC_NOT_CONNECTED)
+                    {
+                        var nx       = x                                      + dx;
+                        var nz       = z                                      + dz;
+                        var nSpanIdx = chf.cells[(nz * chf.width) + nx].index + con;
+
+                        if (chf.areas[nSpanIdx] != RcRecast.RC_NULL_AREA)
+                            continue;
+                    }
 
                     if (!TryFindLandingSpan
                         (
@@ -88,7 +89,6 @@ internal static class UpwardJumpLinkGenerator
                             x,
                             z,
                             span.y,
-                            span.h,
                             dx,
                             dz,
                             maxStepCells,
@@ -114,26 +114,25 @@ internal static class UpwardJumpLinkGenerator
 
                     var edgeToLandCells = Math.Abs(landX - x) + Math.Abs(landZ - z);
                     var edgeToLandDist  = edgeToLandCells * cs;
-                    var idealTotalDist  = Math.Clamp(minDist        + TAKEOFF_SAFETY_MARGIN, minDist,               MathF.Max(minDist, maxDist - 0.2f));
-                    var desiredBackDist = Math.Clamp(idealTotalDist - edgeToLandDist,        MIN_TAKEOFF_BACK_DIST, MAX_TAKEOFF_BACK_DIST);
-                    var backSteps       = Math.Clamp((int)MathF.Round(desiredBackDist / cs), 2,                     10);
+                    var idealTotalDist  = Math.Clamp(minDist        + TAKEOFF_SAFETY_MARGIN, minDist, MathF.Max(minDist, maxDist - 0.2f));
+                    var desiredBackDist = Math.Clamp(idealTotalDist - edgeToLandDist,        0f,      MAX_TAKEOFF_BACK_DIST);
+                    var backSteps       = Math.Clamp((int)MathF.Round(desiredBackDist / cs), 0,       10);
 
-                    if (!TryFindRunUpTakeoffSpan
-                        (
-                            chf,
-                            x,
-                            z,
-                            span.y,
-                            -dx,
-                            -dz,
-                            backSteps,
-                            walkableClimbVoxels,
-                            clearanceVoxels,
-                            out var takeoffX,
-                            out var takeoffZ,
-                            out var takeoffY
-                        ))
-                        continue;
+                    FindRunUpTakeoffSpan
+                    (
+                        chf,
+                        x,
+                        z,
+                        span.y,
+                        -dx,
+                        -dz,
+                        backSteps,
+                        walkableClimbVoxels,
+                        clearanceVoxels,
+                        out var takeoffX,
+                        out var takeoffZ,
+                        out var takeoffY
+                    );
 
                     var totalDeltaY = (landY - takeoffY) * ch;
 
@@ -204,7 +203,7 @@ internal static class UpwardJumpLinkGenerator
         return results;
     }
 
-    private static bool TryFindRunUpTakeoffSpan
+    private static void FindRunUpTakeoffSpan
     (
         RcCompactHeightfield chf,
         int                  edgeX,
@@ -235,7 +234,7 @@ internal static class UpwardJumpLinkGenerator
                 cx >= chf.width - chf.borderSize ||
                 cz < chf.borderSize              ||
                 cz >= chf.height - chf.borderSize)
-                return false;
+                return;
 
             ref readonly var cell      = ref chf.cells[(cz * chf.width) + cx];
             var              found     = false;
@@ -264,15 +263,13 @@ internal static class UpwardJumpLinkGenerator
             }
 
             if (!found)
-                return false;
+                return;
 
             prevY    = bestY;
             takeoffX = cx;
             takeoffZ = cz;
             takeoffY = bestY;
         }
-
-        return true;
     }
 
     private static bool HasClearParabolicTrajectory
@@ -340,7 +337,6 @@ internal static class UpwardJumpLinkGenerator
         int                  startX,
         int                  startZ,
         int                  startY,
-        int                  startH,
         int                  dx,
         int                  dz,
         int                  maxStepCells,
@@ -355,8 +351,6 @@ internal static class UpwardJumpLinkGenerator
         landX = 0;
         landZ = 0;
         landY = 0;
-
-        var startCeiling = startY + startH;
 
         for (var step = 1; step <= maxStepCells; ++step)
         {
@@ -384,8 +378,7 @@ internal static class UpwardJumpLinkGenerator
                     dy > maxJumpVoxels)
                     continue;
 
-                if (nSpan.h      < clearanceVoxels ||
-                    startCeiling < nSpan.y + clearanceVoxels)
+                if (nSpan.h < clearanceVoxels)
                     continue;
 
                 if (nSpan.y < bestY)
@@ -410,4 +403,16 @@ internal static class UpwardJumpLinkGenerator
         float scale
     ) =>
         (int)MathF.Floor(value / scale);
+
+    #region 常量
+
+    private const float BODY_BOTTOM_CLEARANCE = 0.30f;
+
+    private const float MAX_TAKEOFF_BACK_DIST = 2.00f;
+
+    private const float TAKEOFF_SAFETY_MARGIN = 0.25f;
+
+    private const float CLUSTER_SCALE = 1.0f;
+
+    #endregion
 }

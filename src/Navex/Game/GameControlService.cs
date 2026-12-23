@@ -187,6 +187,26 @@ public sealed unsafe class GameControlService
                    0f;
     }
 
+    public float GetTargetMoveSpeed()
+    {
+        var walkController = PlayerMoveControllerWalk.Instance();
+
+        if (walkController == null)
+            return WorldCharacterPhysics.MOVE_SPEED;
+
+        var targetSpeed = walkController->GetTargetSpeed();
+
+        if (float.IsFinite(targetSpeed) &&
+            targetSpeed > 0.5f)
+            return targetSpeed;
+
+        var baseSpeed = walkController->BaseMovementSpeed;
+        return float.IsFinite(baseSpeed) &&
+               baseSpeed > 0.5f ?
+                   baseSpeed :
+                   WorldCharacterPhysics.MOVE_SPEED;
+    }
+
     public float GetBaseMoveSpeed()
     {
         var walkController = PlayerMoveControllerWalk.Instance();
