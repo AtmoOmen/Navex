@@ -410,7 +410,11 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 WorldCharacterPhysics.GRAVITY,
                 -DROP_DOWN_MAX_HEIGHT,
                 -DROP_DOWN_MIN_HEIGHT,
-                WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y
+                WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
+                walkableDetourRatio: DROP_DOWN_WALKABLE_DETOUR_RATIO,
+                walkableDetourMargin: DROP_DOWN_WALKABLE_DETOUR_MARGIN,
+                sampleSpacing: DROP_DOWN_SAMPLE_SPACING,
+                adjacentMergeDistance: DROP_DOWN_ADJACENT_MERGE_DIST
             );
             dropDownCount = AddJumpLinks
             (
@@ -445,7 +449,9 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + 0.10f,
                 UPWARD_JUMP_MAX_SCAN_DIST,
                 UPWARD_JUMP_WALKABLE_DETOUR_RATIO,
-                UPWARD_JUMP_WALKABLE_DETOUR_MARGIN
+                UPWARD_JUMP_WALKABLE_DETOUR_MARGIN,
+                UPWARD_JUMP_SAMPLE_SPACING,
+                UPWARD_JUMP_ADJACENT_MERGE_DIST
             );
             upwardJumpCount = AddJumpLinks
             (
@@ -548,6 +554,14 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
     private const float DROP_DOWN_MAX_HEIGHT = 8f;
 
+    private const float DROP_DOWN_WALKABLE_DETOUR_RATIO = 1.5f;
+
+    private const float DROP_DOWN_WALKABLE_DETOUR_MARGIN = 1.0f;
+
+    private const float DROP_DOWN_SAMPLE_SPACING = 4.5f;
+
+    private const float DROP_DOWN_ADJACENT_MERGE_DIST = 4.0f;
+
     private const float UPWARD_JUMP_MIN_HEIGHT = 0.45f;
 
     private const float UPWARD_JUMP_MIN_EDGE_LENGTH = 0.30f;
@@ -559,6 +573,10 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const float UPWARD_JUMP_WALKABLE_DETOUR_MARGIN = 1.0f;
 
     private const float UPWARD_JUMP_MIN_SPEED_RATIO = 0.5f;
+
+    private const float UPWARD_JUMP_SAMPLE_SPACING = 3.5f;
+
+    private const float UPWARD_JUMP_ADJACENT_MERGE_DIST = 3.0f;
 
     #endregion
 }
