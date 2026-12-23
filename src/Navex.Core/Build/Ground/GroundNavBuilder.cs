@@ -250,11 +250,11 @@ public sealed class GroundNavBuilder : IGroundBuilder
             CollectionsMarshal.AsSpan(bucket.Jobs),
             shf,
             spec.WalkableNormalThresholdSq,
-            spec.WalkableClimbVoxels,
+            1,
             scratch.EnsureVertexBuffer
         );
 
-        RcFilters.FilterLowHangingWalkableObstacles(telemetry, spec.WalkableClimbVoxels, shf);
+        RcFilters.FilterWalkableLowHeightSpans(telemetry, spec.WalkableHeightVoxels, shf);
 
         var chf = RcCompacts.BuildCompactHeightfield(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
 
@@ -267,7 +267,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
             shf,
             chf,
             WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
-            WorldCharacterPhysics.COLLISION_SPHERE_RADIUS
+            WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+            spec.WalkableSlopeTan
         );
 
         RcRegions.BuildRegionsMonotone(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA);
@@ -537,7 +538,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
     private const float POLY_MAX_EDGE_LEN = 12f;
 
-    private const float POLY_MAX_SIMPLIFICATION_ERROR = 1.5f;
+    private const float POLY_MAX_SIMPLIFICATION_ERROR = 0.75f;
 
     private const float DETAIL_SAMPLE_DIST = 6f;
 

@@ -13,7 +13,7 @@ internal static class GroundRasterizer
         ReadOnlySpan<GroundTileJob> jobs,
         RcHeightfield               heightfield,
         float                       walkableNormalThresholdSq,
-        int                         walkableClimbVoxels,
+        int                         flagMergeThreshold,
         Func<int, Vector3[]>        ensureVertexBuffer
     )
     {
@@ -108,7 +108,7 @@ internal static class GroundRasterizer
                     heightfield,
                     invCs,
                     invCh,
-                    walkableClimbVoxels
+                    flagMergeThreshold
                 );
             }
         }
