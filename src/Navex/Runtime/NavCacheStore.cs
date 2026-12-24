@@ -105,35 +105,38 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
 
     public int RemoveAll()
     {
-        var removed = 0;
-
-        try
+        lock (maintenanceLock)
         {
-            if (!CacheDirectory.Exists)
-                return 0;
+            var removed = 0;
 
-            foreach (var file in CacheDirectory.EnumerateFiles())
+            try
             {
-                var name    = file.Name;
-                var isEntry = IsCacheEntryFile(name);
+                if (!CacheDirectory.Exists)
+                    return 0;
 
-                if (!isEntry &&
-                    !IsCacheDataFile(name))
-                    continue;
+                foreach (var file in CacheDirectory.EnumerateFiles())
+                {
+                    var name    = file.Name;
+                    var isEntry = IsCacheEntryFile(name);
 
-                TryDelete(file.FullName);
-                TryDelete(file.FullName + ACCESS_SUFFIX);
+                    if (!isEntry &&
+                        !IsCacheDataFile(name))
+                        continue;
 
-                if (isEntry)
-                    removed++;
+                    TryDelete(file.FullName);
+                    TryDelete(file.FullName + ACCESS_SUFFIX);
+
+                    if (isEntry)
+                        removed++;
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            log.Warning($"[NavCacheStore] 清理全部缓存失败: {ex.Message}");
-        }
+            catch (Exception ex)
+            {
+                log.Warning($"[NavCacheStore] 清理全部缓存失败: {ex.Message}");
+            }
 
-        return removed;
+            return removed;
+        }
     }
 
     public FileInfo GetFlightCacheFile
@@ -160,7 +163,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
             var result = packStore.TryLoadGround(manifestPath, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
-                RecordAccess(new(manifestPath));
+                ScheduleRecordAccess(new(manifestPath));
 
             return result;
         }
@@ -224,28 +227,8 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         DiveLayerData                   diveLayer
     )
     {
-        var tileRefs = new GroundZoneTileRef[tiles.Count];
-
-        for (var i = 0; i < tiles.Count; ++i)
-        {
-            var tile = tiles[i];
-            tileRefs[i] = new(tile.TileX, tile.TileZ, tile.Hash);
-        }
-
-        var manifest = new GroundZoneManifest
-        (
-            cacheKey,
-            shardKey,
-            GroundTilePackStore.MANIFEST_FORMAT_VERSION,
-            options.CustomizationVersion,
-            options.ComputeBuildSignature(),
-            tileRefs,
-            diveLayer
-        );
-
-        var manifestPath = packStore.GetManifestPath(cacheKey);
-        GroundTilePackStore.WriteManifest(manifestPath, manifest);
-        RecordAccess(new(manifestPath));
+        lock (maintenanceLock)
+            SaveGroundManifestCore(cacheKey, shardKey, options, tiles, diveLayer);
     }
 
     public void CommitGroundDelta
@@ -267,14 +250,51 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
             using (var reader = new BinaryReader(stream, Encoding.UTF8, true))
                 entries = GroundTileDeltaCodec.Read(reader);
 
-            packStore.AppendTiles(shardKey, entries, overwriteExisting);
-            SaveGroundManifest(cacheKey, shardKey, options, tiles, diveLayer);
+            lock (maintenanceLock)
+            {
+                packStore.AppendTiles(shardKey, entries, overwriteExisting);
+                SaveGroundManifestCore(cacheKey, shardKey, options, tiles, diveLayer);
+            }
+
             ScheduleMaintenance();
         }
         finally
         {
             TryDelete(deltaFile.FullName);
         }
+    }
+
+    private void SaveGroundManifestCore
+    (
+        string                          cacheKey,
+        string                          shardKey,
+        GroundBuildOptions              options,
+        IReadOnlyList<GroundTileBucket> tiles,
+        DiveLayerData                   diveLayer
+    )
+    {
+        var tileRefs = new GroundZoneTileRef[tiles.Count];
+
+        for (var i = 0; i < tiles.Count; ++i)
+        {
+            var tile = tiles[i];
+            tileRefs[i] = new(tile.TileX, tile.TileZ, tile.Hash);
+        }
+
+        var manifest = new GroundZoneManifest
+        (
+            cacheKey,
+            shardKey,
+            GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+            options.CustomizationVersion,
+            options.ComputeBuildSignature(),
+            tileRefs,
+            diveLayer
+        );
+
+        var manifestPath = packStore.GetManifestPath(cacheKey);
+        GroundTilePackStore.WriteManifest(manifestPath, manifest);
+        RecordAccessCore(manifestPath);
     }
 
     public bool IsFlightCacheValid
@@ -319,7 +339,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
             var       result = flightCodec.TryRead(reader, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
-                RecordAccess(file);
+                ScheduleRecordAccess(file);
 
             return result;
         }
@@ -340,20 +360,24 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         FileInfo destinationFile
     )
     {
-        destinationFile.Directory?.Create();
-
-        try
+        lock (maintenanceLock)
         {
-            File.Move(sourceFile.FullName, destinationFile.FullName, true);
-        }
-        catch (Exception)
-        {
-            File.Copy(sourceFile.FullName, destinationFile.FullName, true);
-            TryDelete(sourceFile.FullName);
+            destinationFile.Directory?.Create();
+
+            try
+            {
+                File.Move(sourceFile.FullName, destinationFile.FullName, true);
+            }
+            catch (Exception)
+            {
+                File.Copy(sourceFile.FullName, destinationFile.FullName, true);
+                TryDelete(sourceFile.FullName);
+            }
+
+            destinationFile.Refresh();
+            RecordAccessCore(destinationFile.FullName);
         }
 
-        destinationFile.Refresh();
-        RecordAccess(destinationFile);
         ScheduleMaintenance();
     }
 
@@ -601,7 +625,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         name.EndsWith(GroundTilePackStore.PACK_EXTENSION,  StringComparison.OrdinalIgnoreCase) ||
         name.EndsWith(GroundTilePackStore.INDEX_EXTENSION, StringComparison.OrdinalIgnoreCase);
 
-    private void RecordAccess
+    private void ScheduleRecordAccess
     (
         FileInfo file
     )
@@ -644,6 +668,16 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         {
             if (File.Exists(accessPath))
                 return DateTime.Parse(File.ReadAllText(accessPath), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
+        }
+        catch
+        {
+            // ignored
+        }
+
+        try
+        {
+            if (File.Exists(file.FullName))
+                return File.GetLastWriteTimeUtc(file.FullName);
         }
         catch
         {

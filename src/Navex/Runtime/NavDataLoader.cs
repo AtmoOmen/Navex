@@ -40,6 +40,8 @@ public sealed class NavDataLoader
 
     private CancellationTokenSource? loadCancelSource;
 
+    private long loadGeneration;
+
     private float groundProgress = -1f;
 
     private float flightProgress = -1f;
@@ -110,25 +112,28 @@ public sealed class NavDataLoader
         if (ActiveLayoutKey.Length == 0)
             return false;
 
-        var cts = new CancellationTokenSource();
+        var  cts = new CancellationTokenSource();
+        long generation;
 
         lock (stateLock)
         {
             loadCancelSource = cts;
+            generation       = Interlocked.Increment(ref loadGeneration);
         }
 
-        _ = Task.Run(() => RunTwoStageLoadAsync(allowCache, cts.Token), cts.Token);
+        _ = Task.Run(() => RunTwoStageLoadAsync(allowCache, generation, cts.Token), cts.Token);
         return true;
     }
 
     private async Task RunTwoStageLoadAsync
     (
         bool              allowCache,
+        long              generation,
         CancellationToken cancel
     )
     {
-        Volatile.Write(ref groundProgress, 0f);
-        Volatile.Write(ref flightProgress, -1f);
+        SetGroundProgress(generation, 0f);
+        SetFlightProgress(generation, -1f);
 
         try
         {
@@ -222,7 +227,7 @@ public sealed class NavDataLoader
                                                   groundOptions,
                                                   flightOptions!,
                                                   tileTargets,
-                                                  p => Volatile.Write(ref groundProgress, (float)p),
+                                                  p => SetGroundProgress(generation, (float)p),
                                                   builtDeltaFile =>
                                                   {
                                                       cancel.ThrowIfCancellationRequested();
@@ -238,14 +243,14 @@ public sealed class NavDataLoader
                                                           groundSig,
                                                           cancel
                                                       );
-                                                      PublishGround(cacheKey, builtGround, links, true);
-                                                      Volatile.Write(ref flightProgress, 0f);
+                                                      PublishGround(generation, cacheKey, builtGround, links, true);
+                                                      SetFlightProgress(generation, 0f);
                                                   },
-                                                  p => Volatile.Write(ref flightProgress, (float)p),
+                                                  p => SetFlightProgress(generation, (float)p),
                                                   cancel
                                               );
 
-                        CommitAndAttachFlight(cacheKey, builtFlightFile, flightFile!, flightOptions!, flightSig!, cancel);
+                        CommitAndAttachFlight(generation, cacheKey, builtFlightFile, flightFile!, flightOptions!, flightSig!, cancel);
                         return;
                     }
 
@@ -256,7 +261,7 @@ public sealed class NavDataLoader
                                         subsetScene,
                                         groundOptions,
                                         tileTargets,
-                                        p => Volatile.Write(ref groundProgress, (float)p),
+                                        p => SetGroundProgress(generation, (float)p),
                                         cancel
                                     );
                     var committedGround = CommitAndReadGround
@@ -272,7 +277,7 @@ public sealed class NavDataLoader
                         cancel
                     );
                     cancel.ThrowIfCancellationRequested();
-                    PublishGround(cacheKey, committedGround, links, flightSupported);
+                    PublishGround(generation, cacheKey, committedGround, links, flightSupported);
                     goto LoadFlight;
                 }
             }
@@ -285,6 +290,7 @@ public sealed class NavDataLoader
             cancel.ThrowIfCancellationRequested();
             PublishGround
             (
+                generation,
                 cacheKey,
                 groundResult.Data,
                 links,
@@ -300,7 +306,7 @@ public sealed class NavDataLoader
                 return;
             }
 
-            Volatile.Write(ref flightProgress, 0f);
+            SetFlightProgress(generation, 0f);
 
             var flightStart = Stopwatch.GetTimestamp();
             var flightResult = allowCache ?
@@ -321,14 +327,18 @@ public sealed class NavDataLoader
                                     cacheKey,
                                     extractedScene,
                                     flightOptions!,
-                                    p => Volatile.Write(ref flightProgress, (float)p),
+                                    p => SetFlightProgress(generation, (float)p),
                                     cancel
                                 );
-                CommitAndAttachFlight(cacheKey, builtFile, flightFile!, flightOptions!, flightSig!, cancel);
+                CommitAndAttachFlight(generation, cacheKey, builtFile, flightFile!, flightOptions!, flightSig!, cancel);
                 return;
             }
 
             cancel.ThrowIfCancellationRequested();
+
+            if (!IsActiveGeneration(generation))
+                return;
+
             dataStore.TryAttachFlight(cacheKey, flightResult.Data);
             log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey} (flight={flightReadMs:F1}ms)");
         }
@@ -342,8 +352,8 @@ public sealed class NavDataLoader
         }
         finally
         {
-            Volatile.Write(ref groundProgress, -1f);
-            Volatile.Write(ref flightProgress, -1f);
+            SetGroundProgress(generation, -1f);
+            SetFlightProgress(generation, -1f);
         }
     }
 
@@ -378,6 +388,7 @@ public sealed class NavDataLoader
 
     private void PublishGround
     (
+        long           generation,
         string         cacheKey,
         GroundNavData  groundData,
         LogicalLinkSet links,
@@ -385,9 +396,12 @@ public sealed class NavDataLoader
         string?        timingDetail = null
     )
     {
+        if (!IsActiveGeneration(generation))
+            return;
+
         Volatile.Write(ref isFlightSupported, flightSupported);
         dataStore.PublishGround(cacheKey, groundData, links);
-        Volatile.Write(ref groundProgress, -1f);
+        SetGroundProgress(generation, -1f);
 
         log.Debug
         (
@@ -399,6 +413,7 @@ public sealed class NavDataLoader
 
     private void CommitAndAttachFlight
     (
+        long               generation,
         string             cacheKey,
         FileInfo           builtFlightFile,
         FileInfo           flightFile,
@@ -412,6 +427,10 @@ public sealed class NavDataLoader
                            throw new InvalidOperationException("飞行缓存写入后读取失败");
 
         cancel.ThrowIfCancellationRequested();
+
+        if (!IsActiveGeneration(generation))
+            return;
+
         dataStore.TryAttachFlight(cacheKey, flightResult.Data);
         log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey}");
     }
@@ -506,12 +525,39 @@ public sealed class NavDataLoader
         return new(links);
     }
 
+    private bool IsActiveGeneration
+    (
+        long generation
+    ) =>
+        Volatile.Read(ref loadGeneration) == generation;
+
+    private void SetGroundProgress
+    (
+        long  generation,
+        float value
+    )
+    {
+        if (IsActiveGeneration(generation))
+            Volatile.Write(ref groundProgress, value);
+    }
+
+    private void SetFlightProgress
+    (
+        long  generation,
+        float value
+    )
+    {
+        if (IsActiveGeneration(generation))
+            Volatile.Write(ref flightProgress, value);
+    }
+
     private void CancelAndClear()
     {
         CancellationTokenSource? previous;
 
         lock (stateLock)
         {
+            Interlocked.Increment(ref loadGeneration);
             previous         = loadCancelSource;
             loadCancelSource = null;
         }
