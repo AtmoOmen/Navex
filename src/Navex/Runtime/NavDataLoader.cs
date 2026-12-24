@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Dalamud.Plugin.Services;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Ground;
@@ -131,29 +132,27 @@ public sealed class NavDataLoader
 
         try
         {
-            while (worldState.IsInCutscene ||
-                   !worldState.IsTerritoryFullyLoaded)
-                await Task.Delay(16, cancel);
+            var totalStart   = Stopwatch.GetTimestamp();
+            var captureStart = Stopwatch.GetTimestamp();
 
-            var (cacheKey, shardKey, scene) = await framework.Run
-                                              (
-                                                  () =>
-                                                  {
-                                                      var captured = layoutService.CaptureActiveScene();
-                                                      return new CapturedScene(layoutService.GetCacheKey(captured), layoutService.GetShardKey(captured), captured);
-                                                  },
-                                                  cancel
-                                              );
+            var (cacheKey, shardKey, sceneMeta) = await framework.Run
+                                                  (
+                                                      () =>
+                                                      {
+                                                          var captured = layoutService.CaptureActiveSceneMetadata();
+                                                          return new CapturedScene
+                                                              (layoutService.GetCacheKey(captured), layoutService.GetShardKey(captured), captured);
+                                                      },
+                                                      cancel
+                                                  );
 
-            var customization   = customizationSource.ResolveForScene(scene);
-            var groundOptions   = CreateGroundOptions(scene, customization);
+            var captureMs = Stopwatch.GetElapsedTime(captureStart).TotalMilliseconds;
+
+            var customization   = customizationSource.ResolveForScene(sceneMeta);
+            var groundOptions   = CreateGroundOptions(sceneMeta, customization);
             var groundSig       = groundOptions.ComputeBuildSignature();
-            var links           = BuildLogicalLinks(scene, customization);
-            var flightSupported = customization.IsFlyingSupported(scene);
-
-            var groundResult = allowCache ?
-                                   cacheStore.TryReadGround(cacheKey, groundOptions.CustomizationVersion, groundSig, cancel) :
-                                   null;
+            var links           = BuildLogicalLinks(sceneMeta, customization);
+            var flightSupported = customization.IsFlyingSupported(sceneMeta);
 
             var flightOptions = flightSupported ?
                                     new FlightBuildOptions
@@ -167,16 +166,22 @@ public sealed class NavDataLoader
             var flightFile = flightSupported ?
                                  cacheStore.GetFlightCacheFile(cacheKey) :
                                  null;
-            var flightResult = flightSupported &&
-                               allowCache ?
-                                   cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) :
-                                   null;
 
-            SceneExtractor? extractedScene = null;
+            var groundStart = Stopwatch.GetTimestamp();
+            var groundResult = allowCache ?
+                                   cacheStore.TryReadGround(cacheKey, groundOptions.CustomizationVersion, groundSig, cancel) :
+                                   null;
+            var groundReadMs = Stopwatch.GetElapsedTime(groundStart).TotalMilliseconds;
+
+            SceneDefinition? fullScene      = null;
+            SceneExtractor?  extractedScene = null;
 
             if (groundResult == null)
             {
-                extractedScene = ExtractBuildScene(scene, customization, cancel);
+                await WaitTerritoryReadyAsync(cancel);
+
+                fullScene      = await framework.Run(layoutService.CaptureActiveScene, cancel);
+                extractedScene = ExtractBuildScene(fullScene, customization, cancel);
                 var tilePlan  = GroundTileBucketer.CreatePlan(extractedScene, groundOptions);
                 var diveLayer = DiveLayerBuilder.Build(extractedScene, cancel);
                 var missingBuckets = allowCache ?
@@ -203,9 +208,12 @@ public sealed class NavDataLoader
                     log.Debug($"[NavDataLoader] 地面瓦片命中 {tilePlan.Tiles.Count - missingBuckets.Count}/{tilePlan.Tiles.Count}，待构建 {missingBuckets.Count}: {cacheKey}");
 
                     var overwriteExisting = !allowCache;
+                    var hasValidFlight = flightSupported &&
+                                         allowCache      &&
+                                         cacheStore.IsFlightCacheValid(flightFile!, flightOptions!.CustomizationVersion, flightSig!);
 
                     if (flightSupported &&
-                        flightResult == null)
+                        !hasValidFlight)
                     {
                         var builtFlightFile = await workerClient.BuildAllAsync
                                               (
@@ -269,22 +277,45 @@ public sealed class NavDataLoader
                 }
             }
 
+            var waitStart = Stopwatch.GetTimestamp();
+            await WaitTerritoryReadyAsync(cancel);
+            var waitMs  = Stopwatch.GetElapsedTime(waitStart).TotalMilliseconds;
+            var totalMs = Stopwatch.GetElapsedTime(totalStart).TotalMilliseconds;
+
             cancel.ThrowIfCancellationRequested();
-            PublishGround(cacheKey, groundResult.Data, links, flightSupported);
+            PublishGround
+            (
+                cacheKey,
+                groundResult.Data,
+                links,
+                flightSupported,
+                $"capture={captureMs:F1}ms, ground={groundReadMs:F1}ms, wait={waitMs:F1}ms, total={totalMs:F1}ms"
+            );
 
             LoadFlight:
 
             if (!flightSupported)
             {
-                log.Debug($"[NavDataLoader] 当前区域不支持飞行，跳过飞行导航构建: {cacheKey}, IntendedUse={scene.TerritoryIntendedUse}");
+                log.Debug($"[NavDataLoader] 当前区域不支持飞行，跳过飞行导航构建: {cacheKey}, IntendedUse={sceneMeta.TerritoryIntendedUse}");
                 return;
             }
 
             Volatile.Write(ref flightProgress, 0f);
 
+            var flightStart = Stopwatch.GetTimestamp();
+            var flightResult = allowCache ?
+                                   cacheStore.TryReadFlight(flightFile!, flightOptions!.CustomizationVersion, flightSig!, cancel) :
+                                   null;
+            var flightReadMs = Stopwatch.GetElapsedTime(flightStart).TotalMilliseconds;
+
             if (flightResult == null)
             {
-                extractedScene ??= ExtractBuildScene(scene, customization, cancel);
+                if (extractedScene == null)
+                {
+                    fullScene      ??= await framework.Run(layoutService.CaptureActiveScene, cancel);
+                    extractedScene =   ExtractBuildScene(fullScene, customization, cancel);
+                }
+
                 var builtFile = await workerClient.BuildFlightAsync
                                 (
                                     cacheKey,
@@ -299,7 +330,7 @@ public sealed class NavDataLoader
 
             cancel.ThrowIfCancellationRequested();
             dataStore.TryAttachFlight(cacheKey, flightResult.Data);
-            log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey}");
+            log.Debug($"[NavDataLoader] 飞行导航已挂接: {cacheKey} (flight={flightReadMs:F1}ms)");
         }
         catch (OperationCanceledException)
         {
@@ -314,6 +345,16 @@ public sealed class NavDataLoader
             Volatile.Write(ref groundProgress, -1f);
             Volatile.Write(ref flightProgress, -1f);
         }
+    }
+
+    private async Task WaitTerritoryReadyAsync
+    (
+        CancellationToken cancel
+    )
+    {
+        while (worldState.IsInCutscene ||
+               !worldState.IsTerritoryFullyLoaded)
+            await Task.Delay(16, cancel);
     }
 
     private GroundNavData CommitAndReadGround
@@ -340,13 +381,20 @@ public sealed class NavDataLoader
         string         cacheKey,
         GroundNavData  groundData,
         LogicalLinkSet links,
-        bool           flightSupported
+        bool           flightSupported,
+        string?        timingDetail = null
     )
     {
         Volatile.Write(ref isFlightSupported, flightSupported);
         dataStore.PublishGround(cacheKey, groundData, links);
         Volatile.Write(ref groundProgress, -1f);
-        log.Debug($"[NavDataLoader] 地面导航已就绪: {cacheKey}");
+
+        log.Debug
+        (
+            string.IsNullOrEmpty(timingDetail) ?
+                $"[NavDataLoader] 地面导航已就绪: {cacheKey}" :
+                $"[NavDataLoader] 地面导航已就绪: {cacheKey} ({timingDetail})"
+        );
     }
 
     private void CommitAndAttachFlight

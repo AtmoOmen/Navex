@@ -33,6 +33,32 @@ public class SceneDefinition
         FillFromLayout(LayoutWorld.Instance()->ActiveLayout, layoutService, worldState);
     }
 
+    public unsafe void FillMetadataFromActiveLayout
+    (
+        GameLayoutService layoutService,
+        GameWorldState    worldState
+    )
+    {
+        FillMetadataFromLayout(LayoutWorld.Instance()->GlobalLayout, layoutService, worldState);
+        FillMetadataFromLayout(LayoutWorld.Instance()->ActiveLayout, layoutService, worldState);
+    }
+
+    public unsafe void FillMetadataFromLayout
+    (
+        LayoutManager*    layout,
+        GameLayoutService layoutService,
+        GameWorldState    worldState
+    )
+    {
+        if (layout            == null ||
+            layout->InitState != 7    ||
+            layout->FestivalStatus is > 0 and < 5)
+            return;
+
+        FillCommonMetadata(layout, layoutService, worldState);
+        FillExitAndTeleportRanges(layout, false);
+    }
+
     public unsafe void FillFromLayout
     (
         LayoutManager*    layout,
@@ -45,26 +71,10 @@ public class SceneDefinition
             layout->FestivalStatus is > 0 and < 5)
             return;
 
-        var filter = GameLayoutService.FindFilter(layout);
-        TerritoryID = filter != null ?
-                          filter->TerritoryTypeId :
-                          layout->TerritoryTypeId;
-        ContentsFinderConditionID = filter != null ?
-                                        filter->CfcId :
-                                        layout->CfcId;
-        ZoneSGs.AddRange(layoutService.GetZoneSharedGroupsEnabled(TerritoryID));
+        FillCommonMetadata(layout, layoutService, worldState);
 
-        var territoryRow = worldState.GetLuminaRow<TerritoryType>(TerritoryID);
-        TerritoryIntendedUse              = territoryRow?.TerritoryIntendedUse.RowId   ?? 0;
-        TerritoryContentFinderConditionID = territoryRow?.ContentFinderCondition.RowId ?? 0;
         var isDeepDungeon     = TerritoryIntendedUse == 31;
         var passableInstances = CollectPassableInstances(layout);
-
-        foreach (var (_, v) in layout->Layers)
-        {
-            if (v.Value->FestivalId != 0)
-                FestivalLayers.Add(((uint)v.Value->FestivalSubId << 16) | v.Value->FestivalId);
-        }
 
         foreach (var (k, v) in layout->CrcToAnalyticShapeData)
             AnalyticShapes[k.Key] = (v.Transform, v.BoundsMin, v.BoundsMax);
@@ -130,49 +140,85 @@ public class SceneDefinition
             }
         }
 
+        FillExitAndTeleportRanges(layout, true);
+    }
+
+    private unsafe void FillCommonMetadata
+    (
+        LayoutManager*    layout,
+        GameLayoutService layoutService,
+        GameWorldState    worldState
+    )
+    {
+        var filter = GameLayoutService.FindFilter(layout);
+        TerritoryID = filter != null ?
+                          filter->TerritoryTypeId :
+                          layout->TerritoryTypeId;
+        ContentsFinderConditionID = filter != null ?
+                                        filter->CfcId :
+                                        layout->CfcId;
+        ZoneSGs.AddRange(layoutService.GetZoneSharedGroupsEnabled(TerritoryID));
+
+        var territoryRow = worldState.GetLuminaRow<TerritoryType>(TerritoryID);
+        TerritoryIntendedUse              = territoryRow?.TerritoryIntendedUse.RowId   ?? 0;
+        TerritoryContentFinderConditionID = territoryRow?.ContentFinderCondition.RowId ?? 0;
+
+        foreach (var (_, v) in layout->Layers)
+        {
+            if (v.Value->FestivalId != 0)
+                FestivalLayers.Add(((uint)v.Value->FestivalSubId << 16) | v.Value->FestivalId);
+        }
+    }
+
+    private unsafe void FillExitAndTeleportRanges
+    (
+        LayoutManager* layout,
+        bool           includeZoneLines
+    )
+    {
         var exitRanges = layout->InstancesByType.FindPtr(InstanceType.ExitRange);
 
-        if (exitRanges != null)
+        if (exitRanges == null)
+            return;
+
+        var popPositions = new Dictionary<uint, Vector3>();
+        var popRanges    = layout->InstancesByType.FindPtr(InstanceType.PopRange);
+
+        if (popRanges != null)
         {
-            var popPositions = new Dictionary<uint, Vector3>();
-            var popRanges    = layout->InstancesByType.FindPtr(InstanceType.PopRange);
-
-            if (popRanges != null)
+            foreach (var (_, popEntry) in *popRanges)
             {
-                foreach (var (_, popEntry) in *popRanges)
-                {
-                    var pop = (PopRangeLayoutInstance*)popEntry.Value;
-                    if (pop != null)
-                        popPositions[pop->Id.InstanceKey] = popEntry.Value->GetTransformImpl()->Translation;
-                }
+                var pop = (PopRangeLayoutInstance*)popEntry.Value;
+                if (pop != null)
+                    popPositions[pop->Id.InstanceKey] = popEntry.Value->GetTransformImpl()->Translation;
             }
+        }
 
-            foreach (var (k, v) in *exitRanges)
+        foreach (var (k, v) in *exitRanges)
+        {
+            var cast      = (ExitRangeLayoutInstance*)v.Value;
+            var transform = *v.Value->GetTransformImpl();
+
+            switch (cast->ExitType)
             {
-                var cast      = (ExitRangeLayoutInstance*)v.Value;
-                var transform = *v.Value->GetTransformImpl();
-
-                switch (cast->ExitType)
+                case ExitRangeType.ZoneLine when includeZoneLines:
+                    ExitRanges.Add((k, transform));
+                    break;
+                case ExitRangeType.Invisible
+                    when cast->TerritoryType  == 0    &&
+                         cast->DestInstanceId != 0    &&
+                         cast->Collider       != null &&
+                         popPositions.TryGetValue(cast->DestInstanceId, out var destPos):
                 {
-                    case ExitRangeType.ZoneLine:
-                        ExitRanges.Add((k, transform));
-                        break;
-                    case ExitRangeType.Invisible
-                        when cast->TerritoryType  == 0    &&
-                             cast->DestInstanceId != 0    &&
-                             cast->Collider       != null &&
-                             popPositions.TryGetValue(cast->DestInstanceId, out var destPos):
+                    var restrictionType = *(ushort*)((byte*)cast + 0x9C);
+                    var conditionMask = restrictionType switch
                     {
-                        var restrictionType = *(ushort*)((byte*)cast + 0x9C);
-                        var conditionMask = restrictionType switch
-                        {
-                            1      => LogicalLinkConditions.DIVE_UNLOCKED,
-                            3 or 4 => LogicalLinkConditions.LALAFELL_ONLY,
-                            _      => LogicalLinkConditions.NONE
-                        };
-                        IntraZoneTeleports.Add(new(k, transform.Translation, destPos, conditionMask));
-                        break;
-                    }
+                        1      => LogicalLinkConditions.DIVE_UNLOCKED,
+                        3 or 4 => LogicalLinkConditions.LALAFELL_ONLY,
+                        _      => LogicalLinkConditions.NONE
+                    };
+                    IntraZoneTeleports.Add(new(k, transform.Translation, destPos, conditionMask));
+                    break;
                 }
             }
         }

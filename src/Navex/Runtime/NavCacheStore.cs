@@ -277,6 +277,30 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         }
     }
 
+    public bool IsFlightCacheValid
+    (
+        FileInfo file,
+        int      expectedCustomizationVersion,
+        string   expectedBuildSignature
+    )
+    {
+        if (!File.Exists(file.FullName))
+            return false;
+
+        try
+        {
+            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
+            using var reader = new BinaryReader(stream, Encoding.UTF8, true);
+            return flightCodec.IsHeaderValid(reader, expectedCustomizationVersion, expectedBuildSignature);
+        }
+        catch
+        {
+            // ignored
+        }
+
+        return false;
+    }
+
     public NavCodecReadResult<FlightNavData>? TryReadFlight
     (
         FileInfo          file,
@@ -582,7 +606,16 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         FileInfo file
     )
     {
-        var accessPath = file.FullName + ACCESS_SUFFIX;
+        var fullName = file.FullName;
+        _ = Task.Run(() => RecordAccessCore(fullName));
+    }
+
+    private void RecordAccessCore
+    (
+        string filePath
+    )
+    {
+        var accessPath = filePath + ACCESS_SUFFIX;
         var tempPath   = $"{accessPath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.{Guid.NewGuid():N}.tmp";
 
         try

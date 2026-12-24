@@ -371,8 +371,7 @@ public sealed class GroundTilePackStore
                 var packLength   = RandomAccess.GetLength(handle);
                 var decodedTiles = DecodeTilesFromPack(handle, packLength, entries, nonEmptyIndices, cancel);
 
-                foreach (var decodedTile in decodedTiles)
-                    navMesh.AddTile(decodedTile, 0, 0, out _);
+                navMesh.AddTilesBatch(decodedTiles, 0, GetLoadParallelism(), cancel);
             }
 
             var metadata = new NavDataMetadata(manifest.CacheKey, manifest.FormatVersion, manifest.CustomizationVersion, manifest.BuildSignature);
@@ -812,7 +811,7 @@ public sealed class GroundTilePackStore
 
         var batches = BuildReadBatches(items);
         var decoded = new DtMeshData[nonEmptyIndices.Count];
-        var maxDeg  = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        var maxDeg  = GetLoadParallelism();
 
         Parallel.For
         (
@@ -914,6 +913,9 @@ public sealed class GroundTilePackStore
         }
     }
 
+    private static int GetLoadParallelism() =>
+        Math.Clamp(Environment.ProcessorCount - 1, 1, 16);
+
     private static string CreateTempPath
     (
         string targetPath
@@ -962,7 +964,7 @@ public sealed class GroundTilePackStore
 
     private const int MERGE_GAP_BYTES = 4096;
 
-    private const int MAX_COALESCED_READ_BYTES = 4 * 1024 * 1024;
+    private const int MAX_COALESCED_READ_BYTES = 1 * 1024 * 1024;
 
     #endregion
 }

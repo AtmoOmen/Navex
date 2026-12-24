@@ -10,6 +10,13 @@ public interface IFlightNavCodec
         FlightNavData data
     );
 
+    bool IsHeaderValid
+    (
+        BinaryReader reader,
+        int          expectedCustomizationVersion,
+        string       expectedBuildSignature
+    );
+
     NavCodecReadResult<FlightNavData>? TryRead
     (
         BinaryReader      reader,

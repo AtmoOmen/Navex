@@ -105,6 +105,13 @@ public sealed unsafe class GameLayoutService
         return scene;
     }
 
+    public SceneDefinition CaptureActiveSceneMetadata()
+    {
+        var scene = new SceneDefinition();
+        scene.FillMetadataFromActiveLayout(this, worldState);
+        return scene;
+    }
+
     public static string ReadString
     (
         byte* data

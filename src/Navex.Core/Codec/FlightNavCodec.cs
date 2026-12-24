@@ -146,6 +146,34 @@ public sealed class FlightNavCodec : IFlightNavCodec
             writer.BaseStream.Write(chunk.Data, 0, chunk.CompressedBytes);
     }
 
+    public bool IsHeaderValid
+    (
+        BinaryReader reader,
+        int          expectedCustomizationVersion,
+        string       expectedBuildSignature
+    )
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        EnsureLittleEndian();
+
+        if (reader.BaseStream.Length - reader.BaseStream.Position < sizeof(uint) + sizeof(int))
+            return false;
+
+        var magic         = reader.ReadUInt32();
+        var formatVersion = reader.ReadInt32();
+
+        if (magic         != MAGIC ||
+            formatVersion != FORMAT_VERSION)
+            return false;
+
+        _ = reader.ReadString();
+        var customizationVersion = reader.ReadInt32();
+        var buildSignature       = reader.ReadString();
+
+        return customizationVersion == expectedCustomizationVersion &&
+               string.Equals(buildSignature, expectedBuildSignature, StringComparison.Ordinal);
+    }
+
     public NavCodecReadResult<FlightNavData>? TryRead
     (
         BinaryReader      reader,
@@ -224,97 +252,156 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var l0Cells = l0Len > 0 ?
                           GC.AllocateUninitializedArray<int>(l0Len) :
                           [];
-        var packedL1States = l1Len > 0 ?
-                                 GC.AllocateUninitializedArray<byte>((l1Len + 3) >> 2) :
-                                 [];
         var l2Bits = l2Len > 0 ?
                          GC.AllocateUninitializedArray<ulong>(l2Len) :
                          [];
-        var packedNodes = nodeLen > 0 ?
-                              GC.AllocateUninitializedArray<byte>(MeasurePackedNodesBytes(nodeLen, componentCount)) :
-                              [];
-        var packedPortals = portalLen > 0 ?
-                                GC.AllocateUninitializedArray<byte>(MeasurePackedPortalsBytes(portalLen)) :
-                                [];
         var l0NodeLookup = l0LookupLen > 0 ?
                                GC.AllocateUninitializedArray<int>(l0LookupLen) :
                                [];
         var l1NodeLookup = l1LookupLen > 0 ?
                                GC.AllocateUninitializedArray<int>(l1LookupLen) :
                                [];
-        var packedRanges = l2SplitRangeLen > 0 ?
-                               GC.AllocateUninitializedArray<byte>(l2SplitRangeLen * sizeof(ushort)) :
+
+        var packedL1Len = l1Len > 0 ?
+                              (l1Len + 3) >> 2 :
+                              0;
+        var packedNodesLen = nodeLen > 0 ?
+                                 MeasurePackedNodesBytes(nodeLen, componentCount) :
+                                 0;
+        var packedPortalsLen = portalLen > 0 ?
+                                   MeasurePackedPortalsBytes(portalLen) :
+                                   0;
+        var packedRangesLen = l2SplitRangeLen > 0 ?
+                                  l2SplitRangeLen * sizeof(ushort) :
+                                  0;
+        var packedSeedsLen = l2SplitSeedLen > 0 ?
+                                 l2SplitSeedLen * (sizeof(ushort) + sizeof(uint)) :
+                                 0;
+
+        var packedL1States = packedL1Len > 0 ?
+                                 ArrayPool<byte>.Shared.Rent(packedL1Len) :
+                                 [];
+        var packedNodes = packedNodesLen > 0 ?
+                              ArrayPool<byte>.Shared.Rent(packedNodesLen) :
+                              [];
+        var packedPortals = packedPortalsLen > 0 ?
+                                ArrayPool<byte>.Shared.Rent(packedPortalsLen) :
+                                [];
+        var packedRanges = packedRangesLen > 0 ?
+                               ArrayPool<byte>.Shared.Rent(packedRangesLen) :
                                [];
-        var packedSeeds = l2SplitSeedLen > 0 ?
-                              GC.AllocateUninitializedArray<byte>(l2SplitSeedLen * (sizeof(ushort) + sizeof(uint))) :
+        var packedSeeds = packedSeedsLen > 0 ?
+                              ArrayPool<byte>.Shared.Rent(packedSeedsLen) :
                               [];
 
-        if (chunkCount > 0)
+        try
         {
-            var source         = reader.BaseStream;
-            var blockStart     = entries[0].Offset;
-            var blockLength    = checked((int)compressedTotal);
-            var compressedPool = ArrayPool<byte>.Shared.Rent(blockLength);
+            var concurrency = Math.Clamp(Environment.ProcessorCount - 1, 1, 16);
 
-            try
+            if (chunkCount > 0)
             {
-                source.Position = blockStart;
-                source.ReadExactly(compressedPool.AsSpan(0, blockLength));
+                var source         = reader.BaseStream;
+                var blockStart     = entries[0].Offset;
+                var blockLength    = checked((int)compressedTotal);
+                var compressedPool = ArrayPool<byte>.Shared.Rent(blockLength);
 
-                var concurrency = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+                try
+                {
+                    source.Position = blockStart;
+                    source.ReadExactly(compressedPool.AsSpan(0, blockLength));
 
-                Parallel.For
-                (
-                    0,
-                    chunkCount,
-                    new ParallelOptions
-                    {
-                        MaxDegreeOfParallelism = concurrency,
-                        CancellationToken      = cancel
-                    },
-                    () => new Decompressor(),
-                    (i, _, decompressor) =>
-                    {
-                        var entry       = entries[i];
-                        var localOffset = checked((int)(entry.Offset - blockStart));
-                        var src         = compressedPool.AsSpan(localOffset, entry.CompressedBytes);
-                        var dst = GetTargetBytes
-                        (
-                            entry.TargetArray,
-                            l0Cells,
-                            packedL1States,
-                            l2Bits,
-                            packedNodes,
-                            packedPortals,
-                            l0NodeLookup,
-                            l1NodeLookup,
-                            packedRanges,
-                            packedSeeds
-                        ).Slice(entry.TargetByteOffset, entry.UncompressedBytes);
-                        DecompressChunk(decompressor, src, dst);
-                        return decompressor;
-                    },
-                    decompressor => decompressor.Dispose()
-                );
+                    Parallel.For
+                    (
+                        0,
+                        chunkCount,
+                        new ParallelOptions
+                        {
+                            MaxDegreeOfParallelism = concurrency,
+                            CancellationToken      = cancel
+                        },
+                        () => new Decompressor(),
+                        (i, _, decompressor) =>
+                        {
+                            var entry       = entries[i];
+                            var localOffset = checked((int)(entry.Offset - blockStart));
+                            var src         = compressedPool.AsSpan(localOffset, entry.CompressedBytes);
+                            var dst = GetTargetBytes
+                            (
+                                entry.TargetArray,
+                                l0Cells,
+                                packedL1States,
+                                l2Bits,
+                                packedNodes,
+                                packedPortals,
+                                l0NodeLookup,
+                                l1NodeLookup,
+                                packedRanges,
+                                packedSeeds
+                            ).Slice(entry.TargetByteOffset, entry.UncompressedBytes);
+                            DecompressChunk(decompressor, src, dst);
+                            return decompressor;
+                        },
+                        decompressor => decompressor.Dispose()
+                    );
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(compressedPool);
+                }
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(compressedPool);
-            }
+
+            cancel.ThrowIfCancellationRequested();
+
+            int[]                    l1Cells = [];
+            FlightNode[]             nodes   = [];
+            FlightGraph.SplitRange[] ranges  = [];
+            FlightGraph.SplitSeed[]  seeds   = [];
+            var volumeBoundsMax = new Vector3
+            (
+                boundsMin.X + (l0CountX * FlightVolume.REGION_VOXEL_DIM * leafCellSize),
+                boundsMin.Y + (l0CountY * FlightVolume.REGION_VOXEL_DIM * leafCellHeight),
+                boundsMin.Z + (l0CountZ * FlightVolume.REGION_VOXEL_DIM * leafCellSize)
+            );
+
+            Parallel.Invoke
+            (
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Min(concurrency, 4),
+                    CancellationToken      = cancel
+                },
+                () => l1Cells = UnpackL1States(packedL1States, l1Len),
+                () => nodes   = UnpackNodes(packedNodes, nodeLen, boundsMin, volumeBoundsMax, componentCount),
+                () => ranges  = UnpackSplitRanges(packedRanges, l2SplitRangeLen),
+                () => seeds   = UnpackSplitSeeds(packedSeeds, l2SplitSeedLen)
+            );
+
+            var volume  = new FlightVolume(boundsMin, leafCellSize, leafCellHeight, l0CountX, l0CountY, l0CountZ, l0Cells, l1Cells, l2Bits);
+            var portals = UnpackPortals(packedPortals, nodes, portalLen, volume.BoundsMin, volume.BoundsMax, concurrency, cancel);
+
+            var graph    = new FlightGraph(nodes, portals, l0NodeLookup, l1NodeLookup, ranges, seeds, componentCount);
+            var metadata = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
+            var flight   = new FlightNavData(metadata, volume, graph);
+            var duration = Stopwatch.GetElapsedTime(startTimestamp);
+            return new(flight, compressedTotal, rawTotal, duration);
         }
+        finally
+        {
+            if (packedL1Len > 0)
+                ArrayPool<byte>.Shared.Return(packedL1States);
 
-        var l1Cells = UnpackL1States(packedL1States, l1Len);
-        var volume  = new FlightVolume(boundsMin, leafCellSize, leafCellHeight, l0CountX, l0CountY, l0CountZ, l0Cells, l1Cells, l2Bits);
-        var nodes   = UnpackNodes(packedNodes, nodeLen, volume.BoundsMin, volume.BoundsMax, componentCount);
-        var portals = UnpackPortals(packedPortals, nodes, portalLen, volume.BoundsMin, volume.BoundsMax);
-        var ranges  = UnpackSplitRanges(packedRanges, l2SplitRangeLen);
-        var seeds   = UnpackSplitSeeds(packedSeeds, l2SplitSeedLen);
+            if (packedNodesLen > 0)
+                ArrayPool<byte>.Shared.Return(packedNodes);
 
-        var graph    = new FlightGraph(nodes, portals, l0NodeLookup, l1NodeLookup, ranges, seeds, componentCount);
-        var metadata = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
-        var flight   = new FlightNavData(metadata, volume, graph);
-        var duration = Stopwatch.GetElapsedTime(startTimestamp);
-        return new(flight, compressedTotal, rawTotal, duration);
+            if (packedPortalsLen > 0)
+                ArrayPool<byte>.Shared.Return(packedPortals);
+
+            if (packedRangesLen > 0)
+                ArrayPool<byte>.Shared.Return(packedRanges);
+
+            if (packedSeedsLen > 0)
+                ArrayPool<byte>.Shared.Return(packedSeeds);
+        }
     }
 
     private static byte[] PackL1AndReorderL2
@@ -660,33 +747,83 @@ public sealed class FlightNavCodec : IFlightNavCodec
 
     private static FlightPortal[] UnpackPortals
     (
-        byte[]       buffer,
-        FlightNode[] nodes,
-        int          count,
-        Vector3      boundsMin,
-        Vector3      boundsMax
+        byte[]            buffer,
+        FlightNode[]      nodes,
+        int               count,
+        Vector3           boundsMin,
+        Vector3           boundsMax,
+        int               concurrency,
+        CancellationToken cancel
     )
     {
         if (count == 0)
             return [];
-
-        var src    = buffer.AsSpan();
-        var offset = 0;
-
-        var targetDeltas = MemoryMarshal.Cast<byte, uint>(src.Slice(offset, count * sizeof(uint)));
-        offset += count * sizeof(uint);
-        var pxSpan = MemoryMarshal.Cast<byte, ushort>(src.Slice(offset, count * sizeof(ushort)));
-        offset += count * sizeof(ushort);
-        var pySpan = MemoryMarshal.Cast<byte, ushort>(src.Slice(offset, count * sizeof(ushort)));
-        offset += count * sizeof(ushort);
-        var pzSpan = MemoryMarshal.Cast<byte, ushort>(src.Slice(offset, count * sizeof(ushort)));
 
         var stepX   = (boundsMax.X - boundsMin.X) / ushort.MaxValue;
         var stepY   = (boundsMax.Y - boundsMin.Y) / ushort.MaxValue;
         var stepZ   = (boundsMax.Z - boundsMin.Z) / ushort.MaxValue;
         var portals = GC.AllocateUninitializedArray<FlightPortal>(count);
 
-        for (var nodeIdx = 0; nodeIdx < nodes.Length; ++nodeIdx)
+        const int TARGET_OFFSET = 0;
+        var       pxOffset      = count * sizeof(uint);
+        var       pyOffset      = pxOffset + (count * sizeof(ushort));
+        var       pzOffset      = pyOffset + (count * sizeof(ushort));
+
+        const int NODES_PER_BATCH = 2048;
+        var       batchCount      = (nodes.Length + NODES_PER_BATCH - 1) / NODES_PER_BATCH;
+
+        if (batchCount  <= 1 ||
+            concurrency <= 1)
+        {
+            UnpackPortalRange(buffer, nodes, portals, 0, nodes.Length, count, TARGET_OFFSET, pxOffset, pyOffset, pzOffset, boundsMin, stepX, stepY, stepZ);
+            return portals;
+        }
+
+        Parallel.For
+        (
+            0,
+            batchCount,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = concurrency,
+                CancellationToken      = cancel
+            },
+            batchIdx =>
+            {
+                var startNode = batchIdx * NODES_PER_BATCH;
+                var endNode   = Math.Min(startNode + NODES_PER_BATCH, nodes.Length);
+                UnpackPortalRange(buffer, nodes, portals, startNode, endNode, count, TARGET_OFFSET, pxOffset, pyOffset, pzOffset, boundsMin, stepX, stepY, stepZ);
+            }
+        );
+
+        return portals;
+    }
+
+    private static void UnpackPortalRange
+    (
+        byte[]         buffer,
+        FlightNode[]   nodes,
+        FlightPortal[] portals,
+        int            startNode,
+        int            endNode,
+        int            count,
+        int            targetOffset,
+        int            pxOffset,
+        int            pyOffset,
+        int            pzOffset,
+        Vector3        boundsMin,
+        float          stepX,
+        float          stepY,
+        float          stepZ
+    )
+    {
+        var src          = buffer.AsSpan();
+        var targetDeltas = MemoryMarshal.Cast<byte, uint>(src.Slice(targetOffset, count * sizeof(uint)));
+        var pxSpan       = MemoryMarshal.Cast<byte, ushort>(src.Slice(pxOffset,   count * sizeof(ushort)));
+        var pySpan       = MemoryMarshal.Cast<byte, ushort>(src.Slice(pyOffset,   count * sizeof(ushort)));
+        var pzSpan       = MemoryMarshal.Cast<byte, ushort>(src.Slice(pzOffset,   count * sizeof(ushort)));
+
+        for (var nodeIdx = startNode; nodeIdx < endNode; ++nodeIdx)
         {
             ref readonly var node   = ref nodes[nodeIdx];
             var              center = node.Center;
@@ -700,8 +837,6 @@ public sealed class FlightNavCodec : IFlightNavCodec
                 portals[p] = new(target, point, cost);
             }
         }
-
-        return portals;
     }
 
     private static byte[] PackSplitRanges
@@ -732,7 +867,7 @@ public sealed class FlightNavCodec : IFlightNavCodec
         if (count == 0)
             return [];
 
-        var src    = MemoryMarshal.Cast<byte, ushort>(buffer.AsSpan());
+        var src    = MemoryMarshal.Cast<byte, ushort>(buffer.AsSpan(0, count * sizeof(ushort)));
         var result = GC.AllocateUninitializedArray<FlightGraph.SplitRange>(count);
         var start  = 0;
 
