@@ -65,6 +65,8 @@ internal sealed class GroundBuildDiagnosticsAccumulator
 
     private double jumpLinkMs;
 
+    private GroundJumpLinkDiagnostics jumpLinks = GroundJumpLinkDiagnostics.Empty;
+
     private double navMeshDataMs;
 
     public void Add
@@ -95,6 +97,7 @@ internal sealed class GroundBuildDiagnosticsAccumulator
             contourAndPolyMeshMs     += tile.ContourAndPolyMeshMs;
             detailMeshMs             += tile.DetailMeshMs;
             jumpLinkMs               += tile.JumpLinkMs;
+            jumpLinks                =  jumpLinks.Add(tile.JumpLinks);
             navMeshDataMs            += tile.NavMeshDataMs;
 
             slowTiles.Add(tile);
@@ -158,7 +161,10 @@ internal sealed class GroundBuildDiagnosticsAccumulator
             jumpLinkMs,
             navMeshDataMs,
             [.. slowTiles]
-        );
+        )
+        {
+            JumpLinks = jumpLinks
+        };
 
     #region 常量
 

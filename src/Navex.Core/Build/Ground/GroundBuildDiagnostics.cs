@@ -35,6 +35,8 @@ public sealed record GroundBuildDiagnostics
     IReadOnlyList<GroundTileBuildDiagnostics> SlowTiles
 )
 {
+    public GroundJumpLinkDiagnostics JumpLinks { get; init; } = GroundJumpLinkDiagnostics.Empty;
+
     public double TilePlanMs { get; init; }
 
     public double TileBuildWallMs { get; init; }
@@ -71,6 +73,8 @@ public sealed record GroundTileBuildDiagnostics
     double NavMeshDataMs
 )
 {
+    public GroundJumpLinkDiagnostics JumpLinks { get; init; } = GroundJumpLinkDiagnostics.Empty;
+
     public double TotalMs =>
         RasterMs             +
         LowHeightFilterMs    +

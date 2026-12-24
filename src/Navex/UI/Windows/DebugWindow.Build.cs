@@ -106,6 +106,18 @@ internal sealed partial class DebugWindow
 
         NavexTheme.DrawCard
         (
+            "跳跃链接构建明细（并行累计）",
+            () => DrawJumpLinkBuildDiagnostics(diagnostics.JumpLinks)
+        );
+
+        NavexTheme.DrawCard
+        (
+            "慢 Tile 跳跃链接明细",
+            () => DrawSlowJumpLinkBuildDiagnostics(diagnostics.SlowTiles)
+        );
+
+        NavexTheme.DrawCard
+        (
             "最慢 tile（最多 32 个）",
             () => DrawSlowBuildTiles(diagnostics.SlowTiles)
         );
@@ -201,6 +213,125 @@ internal sealed partial class DebugWindow
             ImGui.TextUnformatted($"{tile.SphereErosionMs:f2}");
             ImGui.TableSetColumnIndex(7);
             ImGui.TextUnformatted($"{tile.RasterMs:f2}");
+        }
+    }
+
+    private static void DrawJumpLinkBuildDiagnostics
+    (
+        GroundJumpLinkDiagnostics diagnostics
+    )
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        using var table = Dalamud.Interface.Utility.Raii.ImRaii.Table
+        (
+            "##GroundJumpLinkBuildDiagnostics",
+            3,
+            ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable,
+            new(0f, 0f)
+        );
+
+        if (!table)
+            return;
+
+        ImGui.TableSetupColumn("指标",    ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("下落链接",  ImGuiTableColumnFlags.WidthFixed, 112f * scale);
+        ImGui.TableSetupColumn("向上跳链接", ImGuiTableColumnFlags.WidthFixed, 112f * scale);
+        ImGui.TableHeadersRow();
+
+        var rows = new (string Name, string DropDown, string Upward)[]
+        {
+            ("扫描边数", diagnostics.DropDown.EdgeCount.ToString("N0"), diagnostics.Upward.EdgeCount.ToString("N0")),
+            ("边提取 ms", diagnostics.DropDown.EdgeExtractionMs.ToString("f2"), diagnostics.Upward.EdgeExtractionMs.ToString("f2")),
+            ("地面查询初始化", diagnostics.DropDown.GroundQueryBuildCount.ToString("N0"), diagnostics.Upward.GroundQueryBuildCount.ToString("N0")),
+            ("地面查询耗时 ms", diagnostics.DropDown.GroundQueryMs.ToString("f2"), diagnostics.Upward.GroundQueryMs.ToString("f2")),
+            ("短边跳过", diagnostics.DropDown.ShortEdgeCount.ToString("N0"), diagnostics.Upward.ShortEdgeCount.ToString("N0")),
+            ("孤立边跳过", diagnostics.DropDown.IsolatedEdgeCount.ToString("N0"), diagnostics.Upward.IsolatedEdgeCount.ToString("N0")),
+            ("地面采样点", diagnostics.DropDown.GroundSampleCount.ToString("N0"), diagnostics.Upward.GroundSampleCount.ToString("N0")),
+            ("地面采样 ms", diagnostics.DropDown.GroundSampleMs.ToString("f2"), diagnostics.Upward.GroundSampleMs.ToString("f2")),
+            ("轨迹起终点组合", diagnostics.DropDown.TrajectoryPairCount.ToString("N0"), diagnostics.Upward.TrajectoryPairCount.ToString("N0")),
+            ("有效轨迹", diagnostics.DropDown.ValidTrajectoryCount.ToString("N0"), diagnostics.Upward.ValidTrajectoryCount.ToString("N0")),
+            ("球体碰撞检查", diagnostics.DropDown.TrajectoryCollisionCheckCount.ToString("N0"), diagnostics.Upward.TrajectoryCollisionCheckCount.ToString("N0")),
+            ("碰撞淘汰轨迹", diagnostics.DropDown.CollisionRejectedTrajectoryCount.ToString("N0"), diagnostics.Upward.CollisionRejectedTrajectoryCount.ToString("N0")),
+            ("轨迹采样 ms", diagnostics.DropDown.TrajectorySampleMs.ToString("f2"), diagnostics.Upward.TrajectorySampleMs.ToString("f2")),
+            ("分段网格单元", diagnostics.DropDown.SegmentGridCellCount.ToString("N0"), diagnostics.Upward.SegmentGridCellCount.ToString("N0")),
+            ("可达连通区域", diagnostics.DropDown.ReachableRegionCount.ToString("N0"), diagnostics.Upward.ReachableRegionCount.ToString("N0")),
+            ("连通分段 ms", diagnostics.DropDown.SegmentBuildMs.ToString("f2"), diagnostics.Upward.SegmentBuildMs.ToString("f2")),
+            ("候选采样点", diagnostics.DropDown.CandidateSampleCount.ToString("N0"), diagnostics.Upward.CandidateSampleCount.ToString("N0")),
+            ("多边形定位查询", diagnostics.DropDown.PolyResolutionCount.ToString("N0"), diagnostics.Upward.PolyResolutionCount.ToString("N0")),
+            ("多边形定位失败", diagnostics.DropDown.PolyResolutionFailureCount.ToString("N0"), diagnostics.Upward.PolyResolutionFailureCount.ToString("N0")),
+            ("寻路查询", diagnostics.DropDown.PathQueryCount.ToString("N0"), diagnostics.Upward.PathQueryCount.ToString("N0")),
+            ("寻路判为可步行", diagnostics.DropDown.PathQueryWalkableCount.ToString("N0"), diagnostics.Upward.PathQueryWalkableCount.ToString("N0")),
+            ("重复候选淘汰", diagnostics.DropDown.RedundantCandidateCount.ToString("N0"), diagnostics.Upward.RedundantCandidateCount.ToString("N0")),
+            ("候选筛选 ms", diagnostics.DropDown.CandidateFilterMs.ToString("f2"), diagnostics.Upward.CandidateFilterMs.ToString("f2")),
+            ("生成链接对象", diagnostics.DropDown.GeneratedLinkCount.ToString("N0"), diagnostics.Upward.GeneratedLinkCount.ToString("N0")),
+            ("写入 OffMesh ms", diagnostics.DropDown.AddOffMeshMs.ToString("f2"), diagnostics.Upward.AddOffMeshMs.ToString("f2"))
+        };
+
+        foreach (var row in rows)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted(row.Name);
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted(row.DropDown);
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TextUnformatted(row.Upward);
+        }
+    }
+
+    private static void DrawSlowJumpLinkBuildDiagnostics
+    (
+        IReadOnlyList<GroundTileBuildDiagnostics> tiles
+    )
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        using var table = Dalamud.Interface.Utility.Raii.ImRaii.Table
+        (
+            "##GroundSlowJumpLinkBuildDiagnostics",
+            10,
+            ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable,
+            new(0f, 240f * scale)
+        );
+
+        if (!table)
+            return;
+
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Tile",    ImGuiTableColumnFlags.WidthFixed, 68f * scale);
+        ImGui.TableSetupColumn("链接 ms",   ImGuiTableColumnFlags.WidthFixed, 76f * scale);
+        ImGui.TableSetupColumn("下落轨迹 ms", ImGuiTableColumnFlags.WidthFixed, 96f * scale);
+        ImGui.TableSetupColumn("上跳轨迹 ms", ImGuiTableColumnFlags.WidthFixed, 96f * scale);
+        ImGui.TableSetupColumn("下落筛选 ms", ImGuiTableColumnFlags.WidthFixed, 96f * scale);
+        ImGui.TableSetupColumn("上跳筛选 ms", ImGuiTableColumnFlags.WidthFixed, 96f * scale);
+        ImGui.TableSetupColumn("下落组合",    ImGuiTableColumnFlags.WidthFixed, 82f * scale);
+        ImGui.TableSetupColumn("上跳组合",    ImGuiTableColumnFlags.WidthFixed, 82f * scale);
+        ImGui.TableSetupColumn("下落碰撞",    ImGuiTableColumnFlags.WidthFixed, 82f * scale);
+        ImGui.TableSetupColumn("上跳碰撞",    ImGuiTableColumnFlags.WidthFixed, 82f * scale);
+        ImGui.TableHeadersRow();
+
+        foreach (var tile in tiles)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted($"{tile.TileX}, {tile.TileZ}");
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted($"{tile.JumpLinkMs:f2}");
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TextUnformatted($"{tile.JumpLinks.DropDown.TrajectorySampleMs:f2}");
+            ImGui.TableSetColumnIndex(3);
+            ImGui.TextUnformatted($"{tile.JumpLinks.Upward.TrajectorySampleMs:f2}");
+            ImGui.TableSetColumnIndex(4);
+            ImGui.TextUnformatted($"{tile.JumpLinks.DropDown.CandidateFilterMs:f2}");
+            ImGui.TableSetColumnIndex(5);
+            ImGui.TextUnformatted($"{tile.JumpLinks.Upward.CandidateFilterMs:f2}");
+            ImGui.TableSetColumnIndex(6);
+            ImGui.TextUnformatted(tile.JumpLinks.DropDown.TrajectoryPairCount.ToString("N0"));
+            ImGui.TableSetColumnIndex(7);
+            ImGui.TextUnformatted(tile.JumpLinks.Upward.TrajectoryPairCount.ToString("N0"));
+            ImGui.TableSetColumnIndex(8);
+            ImGui.TextUnformatted(tile.JumpLinks.DropDown.TrajectoryCollisionCheckCount.ToString("N0"));
+            ImGui.TableSetColumnIndex(9);
+            ImGui.TextUnformatted(tile.JumpLinks.Upward.TrajectoryCollisionCheckCount.ToString("N0"));
         }
     }
 }

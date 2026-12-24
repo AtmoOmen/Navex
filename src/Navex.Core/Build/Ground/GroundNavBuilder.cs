@@ -246,6 +246,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var detailMeshMs         = 0d;
         var jumpLinkMs           = 0d;
         var navMeshDataMs        = 0d;
+        var jumpLinkDiagnostics  = GroundJumpLinkDiagnostics.Empty;
         var nonNullSpanCount     = 0;
         var polygonCount         = 0;
         var dropDownCount        = 0;
@@ -309,7 +310,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
             spec.WalkableSlopeTan
         );
-        sphereErosionMs   = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
+        sphereErosionMs  = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
         nonNullSpanCount = chf.areas.Count(area => area != 0);
 
         stageStart = Stopwatch.GetTimestamp();
@@ -349,7 +350,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         var createParams = CreateNavMeshCreateParams(tileX, tileZ, pmesh, dmesh);
         stageStart = Stopwatch.GetTimestamp();
-        (dropDownCount, upwardJumpCount) = PopulateJumpLinks
+        (dropDownCount, upwardJumpCount, jumpLinkDiagnostics) = PopulateJumpLinks
         (
             options,
             tileX,
@@ -395,7 +396,10 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 detailMeshMs,
                 jumpLinkMs,
                 navMeshDataMs
-            );
+            )
+            {
+                JumpLinks = jumpLinkDiagnostics
+            };
     }
 
     private static void AssignPolyAreasAndFlags
@@ -451,7 +455,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             buildBvTree      = true
         };
 
-    private static (int DropDownCount, int UpwardJumpCount) PopulateJumpLinks
+    private static (int DropDownCount, int UpwardJumpCount, GroundJumpLinkDiagnostics Diagnostics) PopulateJumpLinks
     (
         GroundBuildOptions    options,
         int                   tileX,
@@ -466,13 +470,15 @@ public sealed class GroundNavBuilder : IGroundBuilder
     )
     {
         if (options is { GenerateDropDownLinks: false, GenerateUpwardJumpLinks: false })
-            return (0, 0);
+            return (0, 0, GroundJumpLinkDiagnostics.Empty);
 
-        var dropDownCount   = 0;
-        var upwardJumpCount = 0;
-        var acceptedLinks   = new HashSet<LinkDedupeKey>();
-        var builderResult   = new RcBuilderResult(tileX, tileZ, shf, chf, cset, pmesh, dmesh, telemetry);
-        var jumpLinkBuilder = new DtJumpLinkBuilder([builderResult]);
+        var dropDownCount         = 0;
+        var upwardJumpCount       = 0;
+        var dropDownDiagnostics   = new GroundJumpLinkTypeDiagnostics();
+        var upwardJumpDiagnostics = new GroundJumpLinkTypeDiagnostics();
+        var acceptedLinks         = new HashSet<LinkDedupeKey>();
+        var builderResult         = new RcBuilderResult(tileX, tileZ, shf, chf, cset, pmesh, dmesh, telemetry);
+        var jumpLinkBuilder       = new DtJumpLinkBuilder([builderResult]);
 
         if (options.GenerateDropDownLinks)
         {
@@ -498,15 +504,22 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 sampleSpacing: DROP_DOWN_SAMPLE_SPACING,
                 adjacentMergeDistance: DROP_DOWN_ADJACENT_MERGE_DIST
             );
+            var dropDownLinks = jumpLinkBuilder.Build(dropConfig, DtJumpLinkType.EDGE_CLIMB_DOWN);
+            var addStart      = Stopwatch.GetTimestamp();
             dropDownCount = AddJumpLinks
             (
                 createParams,
-                jumpLinkBuilder.Build(dropConfig, DtJumpLinkType.EDGE_CLIMB_DOWN),
+                dropDownLinks,
                 NavmeshArea.GeneratedDropDown,
                 NavmeshPolyFlags.GeneratedDropDown,
                 NavmeshOffMeshKind.GeneratedDropDown,
                 DROP_DOWN_MAX_HEIGHT + WorldCharacterPhysics.CHARACTER_HEIGHT,
                 acceptedLinks
+            );
+            dropDownDiagnostics = GroundJumpLinkTypeDiagnostics.From
+            (
+                jumpLinkBuilder.LatestDiagnostics,
+                Stopwatch.GetElapsedTime(addStart).TotalMilliseconds
             );
         }
 
@@ -535,19 +548,31 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 UPWARD_JUMP_SAMPLE_SPACING,
                 UPWARD_JUMP_ADJACENT_MERGE_DIST
             );
+            var upwardLinks = jumpLinkBuilder.Build(upwardConfig, DtJumpLinkType.EDGE_CLIMB_UP);
+            var addStart    = Stopwatch.GetTimestamp();
             upwardJumpCount = AddJumpLinks
             (
                 createParams,
-                jumpLinkBuilder.Build(upwardConfig, DtJumpLinkType.EDGE_CLIMB_UP),
+                upwardLinks,
                 NavmeshArea.GeneratedUpwardJump,
                 NavmeshPolyFlags.GeneratedUpwardJump,
                 NavmeshOffMeshKind.GeneratedUpwardJump,
                 WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT + 0.10f,
                 acceptedLinks
             );
+            upwardJumpDiagnostics = GroundJumpLinkTypeDiagnostics.From
+            (
+                jumpLinkBuilder.LatestDiagnostics,
+                Stopwatch.GetElapsedTime(addStart).TotalMilliseconds
+            );
         }
 
-        return (dropDownCount, upwardJumpCount);
+        return
+            (
+                dropDownCount,
+                upwardJumpCount,
+                new GroundJumpLinkDiagnostics(dropDownDiagnostics, upwardJumpDiagnostics)
+            );
     }
 
     private static int AddJumpLinks
