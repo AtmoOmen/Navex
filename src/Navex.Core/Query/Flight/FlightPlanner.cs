@@ -10,7 +10,7 @@ namespace Navex.Core.Query.Flight;
 
 public sealed class FlightPlanner : IFlightPlanner
 {
-    private const int MAX_HIGH_LEVEL_ITERATIONS = 32768;
+    private const int MAX_HIGH_LEVEL_ITERATIONS = 131072;
 
     private const int MAX_LOCAL_BRICK_ITERATIONS = 8192;
 
@@ -372,10 +372,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
         }
 
-        var heuristicWeight = overlayMap.Count > 0 && links.HasHeuristicSensitiveLinks ?
-                                  0f :
-                                  1f;
-        var anchors = FindHighLevelAnchors(volume, graph, overlayMap, start, end, startNode, endNode, heuristicWeight, request.Avoidance, cancel);
+        var anchors = FindHighLevelAnchors(volume, graph, overlayMap, start, end, startNode, endNode, request.Avoidance, cancel);
 
         if (anchors.Count < 2)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
@@ -656,7 +653,6 @@ public sealed class FlightPlanner : IFlightPlanner
         Vector3                                  end,
         int                                      startNode,
         int                                      endNode,
-        float                                    heuristicWeight,
         AvoidanceConstraint?                     avoidance,
         CancellationToken                        cancel
     )
@@ -685,23 +681,24 @@ public sealed class FlightPlanner : IFlightPlanner
         startState.G                 = 0f;
         startState.Closed            = false;
         startState.NeedsLocalBridge  = false;
-        openSet.Enqueue(startNode, heuristicWeight * Vector3.Distance(start, end));
+        openSet.Enqueue(startNode, Vector3.Distance(start, end));
 
-        var reached    = false;
-        var iterations = 0;
+        var reached      = false;
+        var iterations   = 0;
+        var dequeueCount = 0;
 
         while (openSet.Count > 0 &&
                iterations    < MAX_HIGH_LEVEL_ITERATIONS)
         {
-            if ((iterations & 255) == 0)
+            if ((dequeueCount++ & 255) == 0)
                 cancel.ThrowIfCancellationRequested();
-
-            iterations++;
 
             var currentIdx = openSet.Dequeue();
 
             if (states[currentIdx].Closed)
                 continue;
+
+            iterations++;
 
             if (currentIdx != startNode)
                 ResolveLazyParent(volume, graph, scratch, currentIdx, avoidance);
@@ -778,7 +775,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 nextState.G                 = tentativeG;
                 nextState.Closed            = false;
                 nextState.NeedsLocalBridge  = false;
-                openSet.Enqueue(nextIdx, tentativeG + (heuristicWeight * Vector3.Distance(nextPos, end)));
+                openSet.Enqueue(nextIdx, tentativeG + Vector3.Distance(nextPos, end));
             }
 
             if (overlayMap.TryGetValue(currentIdx, out var overlayEdges))
@@ -810,7 +807,7 @@ public sealed class FlightPlanner : IFlightPlanner
                     nextState.G                 = tentativeG;
                     nextState.Closed            = false;
                     nextState.NeedsLocalBridge  = false;
-                    openSet.Enqueue(nextIdx, tentativeG + (heuristicWeight * Vector3.Distance(edge.ExitPoint, end)));
+                    openSet.Enqueue(nextIdx, tentativeG + Vector3.Distance(edge.ExitPoint, end));
                 }
             }
         }

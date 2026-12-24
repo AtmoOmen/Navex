@@ -191,7 +191,7 @@ public sealed class NavigationMoveExecutor
         (
             destination,
             cancel => navigationService.PlanAsync(start, destination, mode, resolvedTolerance, null, cancel),
-            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current!.Flight != null}, Diving={gameControl.IsDiving()}, Tol={resolvedTolerance:f2}"
+            $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current!.Flight != null}, AllowFlight={gameControl.IsFlightZoneAllowed()}, Diving={gameControl.IsDiving()}, Tol={resolvedTolerance:f2}"
         );
     }
 

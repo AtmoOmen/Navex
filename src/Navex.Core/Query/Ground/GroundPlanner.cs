@@ -13,7 +13,7 @@ using static DtDetour;
 
 public sealed class GroundPlanner : IGroundPlanner
 {
-    private const int MAX_SEARCH_ITERATIONS = 65536;
+    private const int MAX_SEARCH_ITERATIONS = 262144;
 
     private const int MAX_STRAIGHT_PATH_POINTS = 2048;
 
@@ -115,13 +115,10 @@ public sealed class GroundPlanner : IGroundPlanner
         }
 
         var overlayMap = BuildOverlayAdjacency(query, links, request.ActiveConditionMask, cancel);
-        var heuristicWeight = links.HasHeuristicSensitiveLinks ?
-                                  0f :
-                                  1f;
 
         var openSet   = new PriorityQueue<long, float>();
         var nodes     = new Dictionary<long, SearchNode>(512);
-        var startH    = heuristicWeight * Vector3.Distance(startSys, endSys);
+        var startH    = Vector3.Distance(startSys, endSys);
         var startNode = new SearchNode(startRef, startSys, 0, null, 0f, startH);
         nodes[startRef] = startNode;
         openSet.Enqueue(startRef, startH);
@@ -130,14 +127,13 @@ public sealed class GroundPlanner : IGroundPlanner
         var bestDistToGoal = Vector3.DistanceSquared(startSys, endSys);
         var reachedGoal    = false;
         var iterations     = 0;
+        var dequeueCount   = 0;
 
         while (openSet.Count > 0 &&
                iterations    < MAX_SEARCH_ITERATIONS)
         {
-            if ((iterations & 255) == 0)
+            if ((dequeueCount++ & 255) == 0)
                 cancel.ThrowIfCancellationRequested();
-
-            iterations++;
 
             var currentRef = openSet.Dequeue();
             var current    = nodes[currentRef];
@@ -145,6 +141,7 @@ public sealed class GroundPlanner : IGroundPlanner
             if (current.Closed)
                 continue;
 
+            iterations++;
             current.Closed = true;
 
             if (currentRef == endRef)
@@ -168,7 +165,6 @@ public sealed class GroundPlanner : IGroundPlanner
                 query,
                 current,
                 endSys,
-                heuristicWeight,
                 request.Avoidance,
                 nodes,
                 openSet
@@ -181,7 +177,6 @@ public sealed class GroundPlanner : IGroundPlanner
                     current,
                     overlayEdges,
                     endSys,
-                    heuristicWeight,
                     nodes,
                     openSet
                 );
@@ -225,7 +220,6 @@ public sealed class GroundPlanner : IGroundPlanner
         DtNavMeshQuery               query,
         SearchNode                   current,
         Vector3                      endPos,
-        float                        heuristicWeight,
         AvoidanceConstraint?         avoidance,
         Dictionary<long, SearchNode> nodes,
         PriorityQueue<long, float>   openSet
@@ -263,7 +257,7 @@ public sealed class GroundPlanner : IGroundPlanner
                 tentativeG >= existing.G)
                 continue;
 
-            var f = tentativeG + (heuristicWeight * Vector3.Distance(nextPos, endPos));
+            var f = tentativeG + Vector3.Distance(nextPos, endPos);
 
             if (existing == null)
             {
@@ -288,7 +282,6 @@ public sealed class GroundPlanner : IGroundPlanner
         SearchNode                   current,
         List<OverlayEdge>            edges,
         Vector3                      endPos,
-        float                        heuristicWeight,
         Dictionary<long, SearchNode> nodes,
         PriorityQueue<long, float>   openSet
     )
@@ -306,7 +299,7 @@ public sealed class GroundPlanner : IGroundPlanner
                 tentativeG >= existing.G)
                 continue;
 
-            var f = tentativeG + (heuristicWeight * Vector3.Distance(edge.ExitPoint, endPos));
+            var f = tentativeG + Vector3.Distance(edge.ExitPoint, endPos);
 
             if (existing == null)
             {

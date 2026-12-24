@@ -14,9 +14,6 @@ public readonly record struct LogicalLink
     uint            ConditionMask = 0
 )
 {
-    public bool IsZeroDistanceCost =>
-        DistanceScale <= 0f;
-
     public float EstimateCost()
     {
         var distance = Vector3.Distance(Start, End);

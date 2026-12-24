@@ -8,22 +8,14 @@ public sealed class LogicalLinkSet
 
     public ImmutableArray<LogicalLink> Links { get; }
 
-    public bool HasHeuristicSensitiveLinks { get; }
-
     public int Count =>
         Links.Length;
 
     public LogicalLinkSet
     (
         IEnumerable<LogicalLink> links
-    )
-    {
+    ) =>
         Links = [.. links];
-        HasHeuristicSensitiveLinks = Links.Any
-        (link =>
-             link.IsZeroDistanceCost || link.Kind is LogicalLinkKind.Teleport or LogicalLinkKind.ClientPath
-        );
-    }
 
     public LogicalLinkSet AddRange
     (
