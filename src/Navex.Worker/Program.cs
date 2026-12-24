@@ -85,7 +85,8 @@ try
                                   reporter,
                                   0,
                                   null,
-                                  CancellationToken.None
+                                  CancellationToken.None,
+                                  channel.SetGroundDiagnostics
                               );
             break;
         }
@@ -221,7 +222,8 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
                                   groundReporter,
                                   totalSlots,
                                   concurrencySlots,
-                                  flightToken
+                                  flightToken,
+                                  channel.SetGroundDiagnostics
                               );
 
         var flightTask = flightTaskLazy.Value;
@@ -252,17 +254,20 @@ static async Task<(string GroundPath, string FlightPath)> BuildAllAsync
 
 static async Task<string> BuildAndWriteGroundAsync
 (
-    BuildScene                scene,
-    GroundBuildOptions        options,
-    WorkerGroundTileTarget[]? tileTargets,
-    string                    outputPath,
-    IBuildProgressReporter    reporter,
-    int                       maxDegreeOfParallelism,
-    SemaphoreSlim?            concurrencySlots,
-    CancellationToken         cancel
+    BuildScene                     scene,
+    GroundBuildOptions             options,
+    WorkerGroundTileTarget[]?      tileTargets,
+    string                         outputPath,
+    IBuildProgressReporter         reporter,
+    int                            maxDegreeOfParallelism,
+    SemaphoreSlim?                 concurrencySlots,
+    CancellationToken              cancel,
+    Action<GroundBuildDiagnostics> reportDiagnostics
 )
 {
+    var            workerStart = Stopwatch.GetTimestamp();
     GroundTilePlan plan;
+    var            tilePlanStart = Stopwatch.GetTimestamp();
 
     if (tileTargets != null)
     {
@@ -276,13 +281,31 @@ static async Task<string> BuildAndWriteGroundAsync
     else
         plan = GroundTileBucketer.CreatePlan(scene, options);
 
+    var tilePlanMs = Stopwatch.GetElapsedTime(tilePlanStart).TotalMilliseconds;
+
     var groundBuilder = new GroundNavBuilder
     {
         MaxDegreeOfParallelism = maxDegreeOfParallelism,
         ConcurrencySlots       = concurrencySlots
     };
-    var builtTiles = groundBuilder.BuildTiles(plan, null, options, reporter, cancel);
+    GroundBuildDiagnostics? latestDiagnostics = null;
+    var                     tileBuildStart    = Stopwatch.GetTimestamp();
+    var builtTiles = groundBuilder.BuildTiles
+    (
+        plan,
+        null,
+        options,
+        reporter,
+        snapshot =>
+        {
+            latestDiagnostics = snapshot;
+            reportDiagnostics(snapshot);
+        },
+        cancel
+    );
+    var tileBuildWallMs = Stopwatch.GetElapsedTime(tileBuildStart).TotalMilliseconds;
 
+    var deltaWriteStart = Stopwatch.GetTimestamp();
     Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
 
     await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 22, FileOptions.SequentialScan);
@@ -290,6 +313,19 @@ static async Task<string> BuildAndWriteGroundAsync
     GroundTileDeltaCodec.Write(writer, builtTiles);
     writer.Flush();
     await stream.FlushAsync(cancel);
+    var deltaWriteMs = Stopwatch.GetElapsedTime(deltaWriteStart).TotalMilliseconds;
+
+    if (latestDiagnostics != null)
+        reportDiagnostics
+        (
+            latestDiagnostics with
+            {
+                TilePlanMs = tilePlanMs,
+                TileBuildWallMs = tileBuildWallMs,
+                DeltaWriteMs = deltaWriteMs,
+                WorkerElapsedMs = Stopwatch.GetElapsedTime(workerStart).TotalMilliseconds
+            }
+        );
 
     return outputPath;
 }

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Text.Json;
 using Navex.Core.Build.Worker;
+using Navex.Core.Build.Ground;
 
 namespace Navex.Worker;
 
@@ -30,6 +31,12 @@ internal sealed class WorkerPipeChannel
     private int progressSentValue = -1;
 
     private Task reporterTask = Task.CompletedTask;
+
+    private GroundBuildDiagnostics? groundDiagnostics;
+
+    private int diagnosticsVersion;
+
+    private int diagnosticsSentVersion = -1;
 
     public void StartProgressLoop() =>
         reporterTask = Task.Run(RunProgressLoopAsync);
@@ -73,6 +80,15 @@ internal sealed class WorkerPipeChannel
                 hasActiveStage = true;
             }
         }
+    }
+
+    public void SetGroundDiagnostics
+    (
+        GroundBuildDiagnostics snapshot
+    )
+    {
+        Volatile.Write(ref groundDiagnostics, snapshot);
+        Interlocked.Increment(ref diagnosticsVersion);
     }
 
     public async Task CompleteStageAsync
@@ -184,10 +200,41 @@ internal sealed class WorkerPipeChannel
         while (Volatile.Read(ref progressDone) == 0)
         {
             await ReportProgressIfNeededAsync();
+            await ReportDiagnosticsIfNeededAsync();
             await Task.Delay(100);
         }
 
         await ReportProgressIfNeededAsync();
+        await ReportDiagnosticsIfNeededAsync();
+    }
+
+    private async Task ReportDiagnosticsIfNeededAsync()
+    {
+        var snapshot = Volatile.Read(ref groundDiagnostics);
+
+        if (snapshot                              == null ||
+            Volatile.Read(ref diagnosticsVersion) == diagnosticsSentVersion)
+            return;
+
+        await writeGate.WaitAsync();
+
+        try
+        {
+            snapshot = Volatile.Read(ref groundDiagnostics);
+
+            var currentVersion = Volatile.Read(ref diagnosticsVersion);
+
+            if (snapshot       == null ||
+                currentVersion == diagnosticsSentVersion)
+                return;
+
+            diagnosticsSentVersion = currentVersion;
+            await WriteMessageCoreAsync(new("diagnostics", null, null, null, snapshot));
+        }
+        finally
+        {
+            writeGate.Release();
+        }
     }
 
     private async Task ReportProgressIfNeededAsync()

@@ -23,6 +23,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
     private enum DebugSection
     {
         Overview,
+        Build,
         Visualization,
         PathSandbox,
         MoveMonitor,
@@ -198,6 +199,10 @@ internal sealed partial class DebugWindow : Window, IDisposable
                     DrawVisualizationSection();
                     break;
 
+                case DebugSection.Build:
+                    DrawBuildSection();
+                    break;
+
                 case DebugSection.PathSandbox:
                     DrawPathSandboxSection();
                     break;
@@ -234,6 +239,9 @@ internal sealed partial class DebugWindow : Window, IDisposable
         {
             if (NavexTheme.DrawNavButton("##dbg_overview", FontAwesomeIcon.TachometerAlt, "总览与缓存", activeSection == DebugSection.Overview))
                 activeSection = DebugSection.Overview;
+
+            if (NavexTheme.DrawNavButton("##dbg_build", FontAwesomeIcon.Cogs, "构建分析", activeSection == DebugSection.Build))
+                activeSection = DebugSection.Build;
 
             if (NavexTheme.DrawNavButton("##dbg_vis", FontAwesomeIcon.LayerGroup, "可视化图层", activeSection == DebugSection.Visualization))
                 activeSection = DebugSection.Visualization;

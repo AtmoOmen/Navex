@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using DotRecast.Core;
@@ -96,12 +97,24 @@ public sealed class GroundNavBuilder : IGroundBuilder
         GroundBuildOptions      options,
         IBuildProgressReporter? progress = null,
         CancellationToken       cancel   = default
+    ) =>
+        BuildTiles(plan, tileIndexFilter, options, progress, null, cancel);
+
+    public IReadOnlyList<GroundBuiltTile> BuildTiles
+    (
+        GroundTilePlan                  plan,
+        IReadOnlySet<int>?              tileIndexFilter,
+        GroundBuildOptions              options,
+        IBuildProgressReporter?         progress,
+        Action<GroundBuildDiagnostics>? reportDiagnostics,
+        CancellationToken               cancel = default
     )
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(options);
 
         var targetBuckets = new List<GroundTileBucket>(plan.Tiles.Count);
+        var buildStart    = Stopwatch.GetTimestamp();
 
         foreach (var bucket in plan.Tiles)
         {
@@ -117,6 +130,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
         var totalTiles     = targetBuckets.Count;
         var builtResults   = new GroundBuiltTile[totalTiles];
         var completedTiles = 0;
+        var diagnostics    = new GroundBuildDiagnosticsAccumulator(plan.Scene, totalTiles, buildStart);
+        reportDiagnostics?.Invoke(diagnostics.Snapshot);
 
         progress?.Report(0d);
 
@@ -159,7 +174,13 @@ public sealed class GroundNavBuilder : IGroundBuilder
                             var bucket = targetBuckets[index];
                             scratch.Reset();
 
-                            builtResults[index] = BuildTile(bucket, options, plan.Spec, scratch);
+                            var (builtTile, tileDiagnostics) = BuildTile(bucket, options, plan.Spec, scratch);
+                            builtResults[index]              = builtTile;
+                            diagnostics.Add(tileDiagnostics);
+
+                            if (diagnostics.CompletedTileCount % DIAGNOSTICS_REPORT_TILE_INTERVAL == 0 ||
+                                diagnostics.CompletedTileCount                                    == totalTiles)
+                                reportDiagnostics?.Invoke(diagnostics.Snapshot);
                         }
                         finally
                         {
@@ -208,7 +229,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         return new(metadata, navMesh, totalDropDown, totalUpwardJump, diveLayer);
     }
 
-    private static GroundBuiltTile BuildTile
+    private static (GroundBuiltTile Tile, GroundTileBuildDiagnostics Diagnostics) BuildTile
     (
         GroundTileBucket   bucket,
         GroundBuildOptions options,
@@ -216,9 +237,19 @@ public sealed class GroundNavBuilder : IGroundBuilder
         ThreadScratch      scratch
     )
     {
-        var tileX     = bucket.TileX;
-        var tileZ     = bucket.TileZ;
-        var telemetry = scratch.Telemetry;
+        var tileX                = bucket.TileX;
+        var tileZ                = bucket.TileZ;
+        var telemetry            = scratch.Telemetry;
+        var sphereErosionMs      = 0d;
+        var regionMs             = 0d;
+        var contourAndPolyMeshMs = 0d;
+        var detailMeshMs         = 0d;
+        var jumpLinkMs           = 0d;
+        var navMeshDataMs        = 0d;
+        var nonNullSpanCount     = 0;
+        var polygonCount         = 0;
+        var dropDownCount        = 0;
+        var upwardJumpCount      = 0;
         var tileMin = new Vector3
         (
             WorldBounds.MIN + (tileX * spec.TileWorldSize) - spec.BorderSizeWorld,
@@ -245,7 +276,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
             scratch.SpanBuffer
         );
 
-        GroundRasterizer.RasterizeJobs
+        var stageStart = Stopwatch.GetTimestamp();
+        var rasterDiagnostics = GroundRasterizer.RasterizeJobs
         (
             CollectionsMarshal.AsSpan(bucket.Jobs),
             shf,
@@ -253,14 +285,21 @@ public sealed class GroundNavBuilder : IGroundBuilder
             1,
             scratch.EnsureVertexBuffer
         );
+        var rasterMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
 
+        stageStart = Stopwatch.GetTimestamp();
         RcFilters.FilterWalkableLowHeightSpans(telemetry, spec.WalkableHeightVoxels, shf);
+        var lowHeightFilterMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
 
-        var chf = RcCompacts.BuildCompactHeightfield(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
+        stageStart = Stopwatch.GetTimestamp();
+        var chf                  = RcCompacts.BuildCompactHeightfield(telemetry, spec.WalkableHeightVoxels, spec.WalkableClimbVoxels, shf);
+        var compactHeightfieldMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
+        var compactSpanCount     = chf.spanCount;
 
         if (chf.spanCount == 0)
-            return new(tileX, tileZ, bucket.Hash, null, 0, 0);
+            return (new(tileX, tileZ, bucket.Hash, null, 0, 0), CreateDiagnostics());
 
+        stageStart = Stopwatch.GetTimestamp();
         RcAreas.ErodeWalkableAreaBySphere
         (
             telemetry,
@@ -270,10 +309,15 @@ public sealed class GroundNavBuilder : IGroundBuilder
             WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
             spec.WalkableSlopeTan
         );
+        sphereErosionMs   = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
+        nonNullSpanCount = chf.areas.Count(area => area != 0);
 
+        stageStart = Stopwatch.GetTimestamp();
         RcRegions.BuildRegionsMonotone(telemetry, chf, REGION_MIN_AREA, REGION_MERGE_AREA);
+        regionMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
 
         const int POLY_MAX_EDGE_LEN_VOXELS = (int)(POLY_MAX_EDGE_LEN / GroundTileGridSpec.CELL_SIZE);
+        stageStart = Stopwatch.GetTimestamp();
         var cset = RcContours.BuildContours
         (
             telemetry,
@@ -284,12 +328,15 @@ public sealed class GroundNavBuilder : IGroundBuilder
         );
 
         var pmesh = RcMeshs.BuildPolyMesh(telemetry, cset, GroundTileGridSpec.POLY_MAX_VERTS);
+        contourAndPolyMeshMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
+        polygonCount         = pmesh.npolys;
 
         if (pmesh.npolys == 0)
-            return new(tileX, tileZ, bucket.Hash, null, 0, 0);
+            return (new(tileX, tileZ, bucket.Hash, null, 0, 0), CreateDiagnostics());
 
         AssignPolyAreasAndFlags(pmesh);
 
+        stageStart = Stopwatch.GetTimestamp();
         var dmesh = RcMeshDetails.BuildPolyMeshDetail
         (
             telemetry,
@@ -298,9 +345,11 @@ public sealed class GroundNavBuilder : IGroundBuilder
             GroundTileGridSpec.CELL_SIZE   * DETAIL_SAMPLE_DIST,
             GroundTileGridSpec.CELL_HEIGHT * DETAIL_MAX_SAMPLE_ERROR
         );
+        detailMeshMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
 
         var createParams = CreateNavMeshCreateParams(tileX, tileZ, pmesh, dmesh);
-        var (dropDownCount, upwardJumpCount) = PopulateJumpLinks
+        stageStart = Stopwatch.GetTimestamp();
+        (dropDownCount, upwardJumpCount) = PopulateJumpLinks
         (
             options,
             tileX,
@@ -313,9 +362,40 @@ public sealed class GroundNavBuilder : IGroundBuilder
             telemetry,
             createParams
         );
+        jumpLinkMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
 
+        stageStart = Stopwatch.GetTimestamp();
         var meshData = DtNavMeshBuilder.CreateNavMeshData(createParams);
-        return new(tileX, tileZ, bucket.Hash, meshData, dropDownCount, upwardJumpCount);
+        navMeshDataMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
+        return (new(tileX, tileZ, bucket.Hash, meshData, dropDownCount, upwardJumpCount), CreateDiagnostics());
+
+        GroundTileBuildDiagnostics CreateDiagnostics() =>
+            new
+            (
+                tileX,
+                tileZ,
+                bucket.Jobs.Count,
+                rasterDiagnostics.TransformedVertexCount,
+                rasterDiagnostics.InspectedTriangleCount,
+                rasterDiagnostics.RejectedPrimitiveCount,
+                rasterDiagnostics.OutsideTileTriangleCount,
+                rasterDiagnostics.DegenerateTriangleCount,
+                rasterDiagnostics.SubmittedTriangleCount,
+                compactSpanCount,
+                nonNullSpanCount,
+                polygonCount,
+                dropDownCount,
+                upwardJumpCount,
+                rasterMs,
+                lowHeightFilterMs,
+                compactHeightfieldMs,
+                sphereErosionMs,
+                regionMs,
+                contourAndPolyMeshMs,
+                detailMeshMs,
+                jumpLinkMs,
+                navMeshDataMs
+            );
     }
 
     private static void AssignPolyAreasAndFlags
@@ -543,6 +623,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const int REGION_MIN_AREA = 16;
 
     private const int REGION_MERGE_AREA = 400;
+
+    private const int DIAGNOSTICS_REPORT_TILE_INTERVAL = 8;
 
     private const float POLY_MAX_EDGE_LEN = 12f;
 

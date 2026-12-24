@@ -48,11 +48,66 @@ public sealed class NavDataLoader
 
     private bool isFlightSupported;
 
+    private GroundBuildDiagnostics? groundBuildDiagnostics;
+
+    private int groundPlannedTileCount = -1;
+
+    private int groundCacheHitTileCount = -1;
+
+    private int groundTilesToBuildCount = -1;
+
+    private double groundCacheReadMs = -1d;
+
+    private double groundSceneCaptureMs = -1d;
+
+    private double groundSceneExtractMs = -1d;
+
+    private double groundSceneTilePlanMs = -1d;
+
+    private double groundDiveLayerMs = -1d;
+
+    private double groundMissingTileLookupMs = -1d;
+
+    private double groundCommitAndReadMs = -1d;
+
     public float GroundLoadProgress =>
         Volatile.Read(ref groundProgress);
 
     public float FlightLoadProgress =>
         Volatile.Read(ref flightProgress);
+
+    public GroundBuildDiagnostics? LatestGroundBuildDiagnostics =>
+        Volatile.Read(ref groundBuildDiagnostics);
+
+    public int GroundPlannedTileCount =>
+        Volatile.Read(ref groundPlannedTileCount);
+
+    public int GroundCacheHitTileCount =>
+        Volatile.Read(ref groundCacheHitTileCount);
+
+    public int GroundTilesToBuildCount =>
+        Volatile.Read(ref groundTilesToBuildCount);
+
+    public double GroundCacheReadMs =>
+        Volatile.Read(ref groundCacheReadMs);
+
+    public double GroundSceneCaptureMs =>
+        Volatile.Read(ref groundSceneCaptureMs);
+
+    public double GroundSceneExtractMs =>
+        Volatile.Read(ref groundSceneExtractMs);
+
+    public double GroundSceneTilePlanMs =>
+        Volatile.Read(ref groundSceneTilePlanMs);
+
+    public double GroundDiveLayerMs =>
+        Volatile.Read(ref groundDiveLayerMs);
+
+    public double GroundMissingTileLookupMs =>
+        Volatile.Read(ref groundMissingTileLookupMs);
+
+    public double GroundCommitAndReadMs =>
+        Volatile.Read(ref groundCommitAndReadMs);
 
     public bool IsReady =>
         IsGroundReady &&
@@ -177,6 +232,7 @@ public sealed class NavDataLoader
                                    cacheStore.TryReadGround(cacheKey, groundOptions.CustomizationVersion, groundSig, cancel) :
                                    null;
             var groundReadMs = Stopwatch.GetElapsedTime(groundStart).TotalMilliseconds;
+            Volatile.Write(ref groundCacheReadMs, groundReadMs);
 
             SceneDefinition? fullScene      = null;
             SceneExtractor?  extractedScene = null;
@@ -185,19 +241,38 @@ public sealed class NavDataLoader
             {
                 await WaitTerritoryReadyAsync(cancel);
 
-                fullScene      = await framework.Run(layoutService.CaptureActiveScene, cancel);
+                var sceneCaptureStart = Stopwatch.GetTimestamp();
+                fullScene = await framework.Run(layoutService.CaptureActiveScene, cancel);
+                Volatile.Write(ref groundSceneCaptureMs, Stopwatch.GetElapsedTime(sceneCaptureStart).TotalMilliseconds);
+
+                var sceneExtractStart = Stopwatch.GetTimestamp();
                 extractedScene = ExtractBuildScene(fullScene, customization, cancel);
-                var tilePlan  = GroundTileBucketer.CreatePlan(extractedScene, groundOptions);
-                var diveLayer = DiveLayerBuilder.Build(extractedScene, cancel);
+                Volatile.Write(ref groundSceneExtractMs, Stopwatch.GetElapsedTime(sceneExtractStart).TotalMilliseconds);
+
+                var tilePlanStart = Stopwatch.GetTimestamp();
+                var tilePlan      = GroundTileBucketer.CreatePlan(extractedScene, groundOptions);
+                Volatile.Write(ref groundSceneTilePlanMs, Stopwatch.GetElapsedTime(tilePlanStart).TotalMilliseconds);
+
+                var diveLayerStart = Stopwatch.GetTimestamp();
+                var diveLayer      = DiveLayerBuilder.Build(extractedScene, cancel);
+                Volatile.Write(ref groundDiveLayerMs, Stopwatch.GetElapsedTime(diveLayerStart).TotalMilliseconds);
+
+                var cacheLookupStart = Stopwatch.GetTimestamp();
                 var missingBuckets = allowCache ?
                                          cacheStore.FindMissingTiles(shardKey, tilePlan.Tiles) :
                                          [.. tilePlan.Tiles];
+                Volatile.Write(ref groundMissingTileLookupMs, Stopwatch.GetElapsedTime(cacheLookupStart).TotalMilliseconds);
+                Volatile.Write(ref groundPlannedTileCount,    tilePlan.Tiles.Count);
+                Volatile.Write(ref groundCacheHitTileCount,   tilePlan.Tiles.Count - missingBuckets.Count);
+                Volatile.Write(ref groundTilesToBuildCount,   missingBuckets.Count);
 
                 if (missingBuckets.Count == 0)
                 {
+                    var commitStart = Stopwatch.GetTimestamp();
                     cacheStore.SaveGroundManifest(cacheKey, shardKey, groundOptions, tilePlan.Tiles, diveLayer);
                     groundResult = cacheStore.TryReadGround(cacheKey, groundOptions.CustomizationVersion, groundSig, cancel) ??
                                    throw new InvalidOperationException("地面清单写入后读取失败");
+                    Volatile.Write(ref groundCommitAndReadMs, Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds);
                     log.Debug($"[NavDataLoader] 地面瓦片全部命中缓存，跳过构建: {cacheKey}");
                 }
                 else
@@ -231,6 +306,7 @@ public sealed class NavDataLoader
                                                   builtDeltaFile =>
                                                   {
                                                       cancel.ThrowIfCancellationRequested();
+                                                      var commitStart = Stopwatch.GetTimestamp();
                                                       var builtGround = CommitAndReadGround
                                                       (
                                                           shardKey,
@@ -243,10 +319,12 @@ public sealed class NavDataLoader
                                                           groundSig,
                                                           cancel
                                                       );
+                                                      Volatile.Write(ref groundCommitAndReadMs, Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds);
                                                       PublishGround(generation, cacheKey, builtGround, links, true);
                                                       SetFlightProgress(generation, 0f);
                                                   },
                                                   p => SetFlightProgress(generation, (float)p),
+                                                  diagnostics => SetGroundDiagnostics(generation, diagnostics),
                                                   cancel
                                               );
 
@@ -262,8 +340,10 @@ public sealed class NavDataLoader
                                         groundOptions,
                                         tileTargets,
                                         p => SetGroundProgress(generation, (float)p),
+                                        diagnostics => SetGroundDiagnostics(generation, diagnostics),
                                         cancel
                                     );
+                    var commitStart = Stopwatch.GetTimestamp();
                     var committedGround = CommitAndReadGround
                     (
                         shardKey,
@@ -276,6 +356,7 @@ public sealed class NavDataLoader
                         groundSig,
                         cancel
                     );
+                    Volatile.Write(ref groundCommitAndReadMs, Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds);
                     cancel.ThrowIfCancellationRequested();
                     PublishGround(generation, cacheKey, committedGround, links, flightSupported);
                     goto LoadFlight;
@@ -551,6 +632,16 @@ public sealed class NavDataLoader
             Volatile.Write(ref flightProgress, value);
     }
 
+    private void SetGroundDiagnostics
+    (
+        long                   generation,
+        GroundBuildDiagnostics diagnostics
+    )
+    {
+        if (IsActiveGeneration(generation))
+            Volatile.Write(ref groundBuildDiagnostics, diagnostics);
+    }
+
     private void CancelAndClear()
     {
         CancellationTokenSource? previous;
@@ -566,8 +657,19 @@ public sealed class NavDataLoader
         previous?.Dispose();
         navigationService.CancelAll();
         dataStore.Clear();
-        Volatile.Write(ref isFlightSupported, false);
-        Volatile.Write(ref groundProgress,    -1f);
-        Volatile.Write(ref flightProgress,    -1f);
+        Volatile.Write(ref isFlightSupported,         false);
+        Volatile.Write(ref groundProgress,            -1f);
+        Volatile.Write(ref flightProgress,            -1f);
+        Volatile.Write(ref groundBuildDiagnostics,    null);
+        Volatile.Write(ref groundPlannedTileCount,    -1);
+        Volatile.Write(ref groundCacheHitTileCount,   -1);
+        Volatile.Write(ref groundTilesToBuildCount,   -1);
+        Volatile.Write(ref groundCacheReadMs,         -1d);
+        Volatile.Write(ref groundSceneCaptureMs,      -1d);
+        Volatile.Write(ref groundSceneExtractMs,      -1d);
+        Volatile.Write(ref groundSceneTilePlanMs,     -1d);
+        Volatile.Write(ref groundDiveLayerMs,         -1d);
+        Volatile.Write(ref groundMissingTileLookupMs, -1d);
+        Volatile.Write(ref groundCommitAndReadMs,     -1d);
     }
 }

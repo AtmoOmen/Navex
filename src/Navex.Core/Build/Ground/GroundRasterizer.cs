@@ -8,7 +8,7 @@ namespace Navex.Core.Build.Ground;
 
 internal static class GroundRasterizer
 {
-    public static void RasterizeJobs
+    public static GroundRasterizationDiagnostics RasterizeJobs
     (
         ReadOnlySpan<GroundTileJob> jobs,
         RcHeightfield               heightfield,
@@ -17,14 +17,20 @@ internal static class GroundRasterizer
         Func<int, Vector3[]>        ensureVertexBuffer
     )
     {
-        var tileMinX = heightfield.bmin.X;
-        var tileMaxX = heightfield.bmax.X;
-        var tileMinY = heightfield.bmin.Y;
-        var tileMaxY = heightfield.bmax.Y;
-        var tileMinZ = heightfield.bmin.Z;
-        var tileMaxZ = heightfield.bmax.Z;
-        var invCs    = 1.0f / heightfield.cs;
-        var invCh    = 1.0f / heightfield.ch;
+        var tileMinX                 = heightfield.bmin.X;
+        var tileMaxX                 = heightfield.bmax.X;
+        var tileMinY                 = heightfield.bmin.Y;
+        var tileMaxY                 = heightfield.bmax.Y;
+        var tileMinZ                 = heightfield.bmin.Z;
+        var tileMaxZ                 = heightfield.bmax.Z;
+        var invCs                    = 1.0f / heightfield.cs;
+        var invCh                    = 1.0f / heightfield.ch;
+        var transformedVertexCount   = 0L;
+        var inspectedTriangleCount   = 0L;
+        var rejectedPrimitiveCount   = 0L;
+        var outsideTileTriangleCount = 0L;
+        var degenerateTriangleCount  = 0L;
+        var submittedTriangleCount   = 0L;
 
         foreach (ref readonly var job in jobs)
         {
@@ -49,12 +55,18 @@ internal static class GroundRasterizer
             for (var i = 0; i < vertices.Length; ++i)
                 vertexBuffer[i] = transform.TransformCoordinate(vertices[i]);
 
+            transformedVertexCount += vertices.Length;
+
             foreach (ref readonly var prim in primitives)
             {
+                inspectedTriangleCount++;
                 var flags = job.Instance.GetPrimitiveFlags(prim);
 
                 if ((flags & (PrimitiveFlags.Ignore | PrimitiveFlags.VolumeOnly)) != 0)
+                {
+                    rejectedPrimitiveCount++;
                     continue;
+                }
 
                 var v1 = vertexBuffer[prim.V1];
                 var v2 = vertexBuffer[prim.V2];
@@ -69,14 +81,20 @@ internal static class GroundRasterizer
                     minX > tileMaxX ||
                     maxZ < tileMinZ ||
                     minZ > tileMaxZ)
+                {
+                    outsideTileTriangleCount++;
                     continue;
+                }
 
                 var minY = MathF.Min(v1.Y, MathF.Min(v2.Y, v3.Y));
                 var maxY = MathF.Max(v1.Y, MathF.Max(v2.Y, v3.Y));
 
                 if (maxY < tileMinY ||
                     minY > tileMaxY)
+                {
+                    outsideTileTriangleCount++;
                     continue;
+                }
 
                 var e1X    = v2.X              - v1.X;
                 var e1Y    = v2.Y              - v1.Y;
@@ -90,7 +108,10 @@ internal static class GroundRasterizer
                 var lenSq  = (crossX * crossX) + (crossY * crossY) + (crossZ * crossZ);
 
                 if (lenSq <= 0f)
+                {
+                    degenerateTriangleCount++;
                     continue;
+                }
 
                 var areaId = ResolveAreaId(flags, crossY, lenSq, walkableNormalThresholdSq);
                 RcRasterizations.RasterizeTriangleDirect
@@ -110,8 +131,12 @@ internal static class GroundRasterizer
                     invCh,
                     flagMergeThreshold
                 );
+                submittedTriangleCount++;
             }
         }
+
+        return new
+            (transformedVertexCount, inspectedTriangleCount, rejectedPrimitiveCount, outsideTileTriangleCount, degenerateTriangleCount, submittedTriangleCount);
     }
 
     private static int ResolveAreaId
@@ -164,3 +189,13 @@ internal static class GroundRasterizer
         };
     }
 }
+
+internal readonly record struct GroundRasterizationDiagnostics
+(
+    long TransformedVertexCount,
+    long InspectedTriangleCount,
+    long RejectedPrimitiveCount,
+    long OutsideTileTriangleCount,
+    long DegenerateTriangleCount,
+    long SubmittedTriangleCount
+);

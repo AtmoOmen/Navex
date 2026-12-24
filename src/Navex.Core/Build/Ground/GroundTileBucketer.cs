@@ -99,7 +99,7 @@ public static class GroundTileBucketer
                 tiles.Add(new(tileIndex, tileX, tileZ, hash, jobs));
             }
 
-            return new(spec, tiles);
+            return new(spec, tiles, scene);
         }
         finally
         {
@@ -120,7 +120,7 @@ public static class GroundTileBucketer
         var rawBuckets = new Dictionary<int, List<GroundTileJob>>(targetTiles.Count);
 
         if (targetTiles.Count == 0)
-            return new(spec, []);
+            return new(spec, [], scene);
 
         foreach (var mesh in scene.Meshes.Values)
         {
@@ -176,7 +176,7 @@ public static class GroundTileBucketer
             tiles.Add(new(tileIndex, tileX, tileZ, targetTiles[tileIndex], jobs));
         }
 
-        return new(spec, tiles);
+        return new(spec, tiles, scene);
     }
 
     public static BuildScene ExtractSubsetScene

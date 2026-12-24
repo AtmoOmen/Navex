@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using Dalamud.Plugin.Services;
 using Navex.Core.Build;
 using Navex.Core.Build.Abstractions;
+using Navex.Core.Build.Ground;
 using Navex.Core.Build.Worker;
 using Navex.Hosting;
 using System.Diagnostics;
@@ -48,6 +49,7 @@ public sealed class WorkerBuildClient
         GroundBuildOptions                     options,
         IReadOnlyList<WorkerGroundTileTarget>? groundTileTargets,
         Action<double>?                        onProgress,
+        Action<GroundBuildDiagnostics>?        onDiagnostics,
         CancellationToken                      cancel
     )
     {
@@ -65,6 +67,7 @@ public sealed class WorkerBuildClient
                            onProgress == null ?
                                null :
                                (_, progress) => onProgress(progress),
+                           onDiagnostics,
                            null,
                            cancel
                        );
@@ -99,6 +102,7 @@ public sealed class WorkerBuildClient
                                null :
                                (_, progress) => onProgress(progress),
                            null,
+                           null,
                            cancel
                        );
 
@@ -118,6 +122,7 @@ public sealed class WorkerBuildClient
         Action<double>?                        onGroundProgress,
         Action<FileInfo>?                      onGroundReady,
         Action<double>?                        onFlightProgress,
+        Action<GroundBuildDiagnostics>?        onGroundDiagnostics,
         CancellationToken                      cancel
     )
     {
@@ -146,6 +151,7 @@ public sealed class WorkerBuildClient
                                        break;
                                }
                            },
+                           onGroundDiagnostics,
                            onGroundReady,
                            cancel
                        );
@@ -167,6 +173,7 @@ public sealed class WorkerBuildClient
         FlightBuildOptions?                    flightOptions,
         IReadOnlyList<WorkerGroundTileTarget>? groundTileTargets,
         Action<BuildTargetKind, double>?       onProgress,
+        Action<GroundBuildDiagnostics>?        onDiagnostics,
         Action<FileInfo>?                      onGroundReady,
         CancellationToken                      cancel
     )
@@ -249,6 +256,12 @@ public sealed class WorkerBuildClient
                     case "progress":
                         if (message.Progress != null)
                             onProgress?.Invoke(message.Progress.Stage, message.Progress.Progress);
+
+                        break;
+
+                    case "diagnostics":
+                        if (message.Diagnostics != null)
+                            onDiagnostics?.Invoke(message.Diagnostics);
 
                         break;
 
