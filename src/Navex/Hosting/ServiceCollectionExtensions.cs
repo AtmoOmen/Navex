@@ -16,6 +16,8 @@ using Navex.Customization.Attributes;
 using Navex.Editor.Draft;
 using Navex.Editor.View;
 using Navex.Game;
+using Navex.Game.Scene.Links;
+using Navex.Game.Scene.Links.Abstracts;
 using Navex.Integration;
 using Navex.Runtime;
 using Navex.UI;
@@ -48,6 +50,8 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton(new PluginPaths(pluginDirectory, pluginInterface.ConfigDirectory));
 
             services.AddSingleton<GameWorldState>();
+            services.AddSingleton<ISceneLinkProvider, ExitRangeLinkProvider>();
+            services.AddSingleton<ISceneLinkProvider, ClientPathLinkProvider>();
             services.AddSingleton<GameLayoutService>();
             services.AddSingleton<GameControlService>();
             services.AddSingleton<MovementInputHook>();

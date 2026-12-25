@@ -2,15 +2,14 @@ using System.Diagnostics;
 using Dalamud.Plugin.Services;
 using Navex.Core.Build.Abstractions;
 using Navex.Core.Build.Ground;
-using Navex.Core.Build.Ground.Enums;
 using Navex.Core.Build.Worker;
 using Navex.Core.Data;
 using Navex.Core.Data.Ground;
-using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Game;
 using Navex.Game.Scene;
 using Navex.Hosting;
+using Navex.Runtime.Links;
 
 namespace Navex.Runtime;
 
@@ -211,7 +210,7 @@ public sealed class NavDataLoader
             var customization   = customizationSource.ResolveForScene(sceneMeta);
             var groundOptions   = CreateGroundOptions(sceneMeta, customization);
             var groundSig       = groundOptions.ComputeBuildSignature();
-            var links           = BuildLogicalLinks(sceneMeta, customization);
+            var linkCatalog     = SceneLinkAssembler.BuildCatalog(sceneMeta, customization);
             var flightSupported = customization.IsFlyingSupported(sceneMeta);
 
             var flightOptions = flightSupported ?
@@ -320,7 +319,7 @@ public sealed class NavDataLoader
                                                           cancel
                                                       );
                                                       Volatile.Write(ref groundCommitAndReadMs, Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds);
-                                                      PublishGround(generation, cacheKey, builtGround, links, true);
+                                                      PublishGround(generation, cacheKey, builtGround, linkCatalog, true);
                                                       SetFlightProgress(generation, 0f);
                                                   },
                                                   p => SetFlightProgress(generation, (float)p),
@@ -358,7 +357,7 @@ public sealed class NavDataLoader
                     );
                     Volatile.Write(ref groundCommitAndReadMs, Stopwatch.GetElapsedTime(commitStart).TotalMilliseconds);
                     cancel.ThrowIfCancellationRequested();
-                    PublishGround(generation, cacheKey, committedGround, links, flightSupported);
+                    PublishGround(generation, cacheKey, committedGround, linkCatalog, flightSupported);
                     goto LoadFlight;
                 }
             }
@@ -374,7 +373,7 @@ public sealed class NavDataLoader
                 generation,
                 cacheKey,
                 groundResult.Data,
-                links,
+                linkCatalog,
                 flightSupported,
                 $"capture={captureMs:F1}ms, ground={groundReadMs:F1}ms, wait={waitMs:F1}ms, total={totalMs:F1}ms"
             );
@@ -469,19 +468,19 @@ public sealed class NavDataLoader
 
     private void PublishGround
     (
-        long           generation,
-        string         cacheKey,
-        GroundNavData  groundData,
-        LogicalLinkSet links,
-        bool           flightSupported,
-        string?        timingDetail = null
+        long             generation,
+        string           cacheKey,
+        GroundNavData    groundData,
+        SceneLinkCatalog linkCatalog,
+        bool             flightSupported,
+        string?          timingDetail = null
     )
     {
         if (!IsActiveGeneration(generation))
             return;
 
         Volatile.Write(ref isFlightSupported, flightSupported);
-        dataStore.PublishGround(cacheKey, groundData, links);
+        dataStore.PublishGround(cacheKey, groundData, linkCatalog);
         SetGroundProgress(generation, -1f);
 
         log.Debug
@@ -538,77 +537,6 @@ public sealed class NavDataLoader
         {
             CustomizationVersion = customization.Version
         };
-
-    internal static LogicalLinkSet BuildLogicalLinks
-    (
-        SceneDefinition      scene,
-        NavmeshCustomization customization
-    )
-    {
-        var baseLinks = BuildLogicalLinks(customization);
-
-        if (scene.IntraZoneTeleports.Count   == 0 &&
-            scene.IntraZoneClientPaths.Count == 0)
-            return baseLinks;
-
-        var autoLinks  = new List<LogicalLink>(scene.IntraZoneTeleports.Count + scene.IntraZoneClientPaths.Count);
-        var nextAutoID = -1;
-
-        foreach (var tp in scene.IntraZoneTeleports)
-            autoLinks.Add(new(nextAutoID--, tp.Start, tp.End, LogicalLinkKind.Teleport, false, 0f, 0.5f, tp.ConditionMask));
-
-        foreach (var cp in scene.IntraZoneClientPaths)
-            autoLinks.Add(new(nextAutoID--, cp.Start, cp.End, LogicalLinkKind.ClientPath, false, 0f, 0.5f, LogicalLinkConditions.NONE, cp.TriggerPoint));
-
-        return baseLinks.AddRange(autoLinks);
-    }
-
-    internal static LogicalLinkSet BuildLogicalLinks
-    (
-        NavmeshCustomization customization
-    )
-    {
-        var builder = new OffMeshConnectionBuilder();
-        customization.CustomizeOffMeshConnections(builder);
-        var built = builder.Build();
-
-        if (built.Count == 0)
-            return LogicalLinkSet.Empty;
-
-        var links = new List<LogicalLink>(built.Count);
-
-        foreach (var conn in built)
-        {
-            var kind = (NavmeshOffMeshKind)conn.Kind switch
-            {
-                NavmeshOffMeshKind.Teleport            => LogicalLinkKind.Teleport,
-                NavmeshOffMeshKind.ClientPath          => LogicalLinkKind.ClientPath,
-                NavmeshOffMeshKind.GeneratedDropDown   => LogicalLinkKind.Drop,
-                NavmeshOffMeshKind.GeneratedUpwardJump => LogicalLinkKind.Jump,
-                _                                      => LogicalLinkKind.Shortcut
-            };
-
-            var distanceScale = kind is LogicalLinkKind.Teleport or LogicalLinkKind.ClientPath ?
-                                    0f :
-                                    1f;
-
-            links.Add
-            (
-                new
-                (
-                    conn.UserId,
-                    conn.Start,
-                    conn.End,
-                    kind,
-                    conn.Bidirectional,
-                    distanceScale,
-                    0.5f
-                )
-            );
-        }
-
-        return new(links);
-    }
 
     private bool IsActiveGeneration
     (

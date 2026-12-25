@@ -26,7 +26,7 @@ public sealed class NavigationMoveExecutor
     IPluginLog          log
 ) : IDisposable
 {
-    private readonly LocomotionReconciler reconciler = new(worldState, gameControl, movement, log);
+    private readonly LocomotionReconciler reconciler = new(dataStore, worldState, gameControl, movement, log);
 
     private NavigationPath? activePath;
 
@@ -512,7 +512,7 @@ public sealed class NavigationMoveExecutor
                 continue;
             }
 
-            var isTransfer = step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath;
+            var isTransfer = step.Action.IsTransfer;
             completedTransfer |= isTransfer;
 
             activeStepIndex++;
@@ -560,7 +560,7 @@ public sealed class NavigationMoveExecutor
         for (var i = activeStepIndex + 1; i <= maxIndex; ++i)
         {
             var candidate = activePath.Steps[i];
-            if (candidate.Action is not (NavigationActionKind.Teleport or NavigationActionKind.ClientPath))
+            if (!candidate.Action.IsTransfer)
                 continue;
 
             var candidateIsFinal = i == activePath.Steps.Count - 1;

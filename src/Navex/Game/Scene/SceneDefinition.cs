@@ -1,10 +1,10 @@
 using System.Numerics;
-using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Group;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
 using Lumina.Excel.Sheets;
-using Navex.Core.Data;
+using Navex.Game.Scene.Links;
+using Navex.Game.Scene.Links.Abstracts;
 
 namespace Navex.Game.Scene;
 
@@ -22,34 +22,36 @@ public class SceneDefinition
     public List<(ulong key, Transform transform, uint crc, ulong matId, ulong matMask, bool analytic)> BgParts = [];
     public List<(ulong key, Transform transform, uint crc, ulong matId, ulong matMask, ColliderType type)> Colliders = [];
     public List<(ulong key, Transform transform)> ExitRanges = [];
-    public List<SceneTeleportLink> IntraZoneTeleports = [];
-    public List<SceneClientPathLink> IntraZoneClientPaths = [];
+    public List<SceneLinkDescriptor> AutoLinks = [];
 
     public unsafe void FillFromActiveLayout
     (
-        GameLayoutService layoutService,
-        GameWorldState    worldState
+        GameLayoutService                 layoutService,
+        GameWorldState                    worldState,
+        IReadOnlyList<ISceneLinkProvider> linkProviders
     )
     {
-        FillFromLayout(LayoutWorld.Instance()->GlobalLayout, layoutService, worldState);
-        FillFromLayout(LayoutWorld.Instance()->ActiveLayout, layoutService, worldState);
+        FillFromLayout(LayoutWorld.Instance()->GlobalLayout, layoutService, worldState, linkProviders);
+        FillFromLayout(LayoutWorld.Instance()->ActiveLayout, layoutService, worldState, linkProviders);
     }
 
     public unsafe void FillMetadataFromActiveLayout
     (
-        GameLayoutService layoutService,
-        GameWorldState    worldState
+        GameLayoutService                 layoutService,
+        GameWorldState                    worldState,
+        IReadOnlyList<ISceneLinkProvider> linkProviders
     )
     {
-        FillMetadataFromLayout(LayoutWorld.Instance()->GlobalLayout, layoutService, worldState);
-        FillMetadataFromLayout(LayoutWorld.Instance()->ActiveLayout, layoutService, worldState);
+        FillMetadataFromLayout(LayoutWorld.Instance()->GlobalLayout, layoutService, worldState, linkProviders);
+        FillMetadataFromLayout(LayoutWorld.Instance()->ActiveLayout, layoutService, worldState, linkProviders);
     }
 
     public unsafe void FillMetadataFromLayout
     (
-        LayoutManager*    layout,
-        GameLayoutService layoutService,
-        GameWorldState    worldState
+        LayoutManager*                    layout,
+        GameLayoutService                 layoutService,
+        GameWorldState                    worldState,
+        IReadOnlyList<ISceneLinkProvider> linkProviders
     )
     {
         if (layout            == null ||
@@ -58,15 +60,15 @@ public class SceneDefinition
             return;
 
         FillCommonMetadata(layout, layoutService, worldState);
-        FillExitAndTeleportRanges(layout, false);
-        FillClientPaths(layout, worldState);
+        CollectAutoLinks(layout, worldState, linkProviders);
     }
 
     public unsafe void FillFromLayout
     (
-        LayoutManager*    layout,
-        GameLayoutService layoutService,
-        GameWorldState    worldState
+        LayoutManager*                    layout,
+        GameLayoutService                 layoutService,
+        GameWorldState                    worldState,
+        IReadOnlyList<ISceneLinkProvider> linkProviders
     )
     {
         if (layout            == null ||
@@ -143,8 +145,8 @@ public class SceneDefinition
             }
         }
 
-        FillExitAndTeleportRanges(layout, true);
-        FillClientPaths(layout, worldState);
+        FillExitRanges(layout);
+        CollectAutoLinks(layout, worldState, linkProviders);
     }
 
     private unsafe void FillCommonMetadata
@@ -174,10 +176,9 @@ public class SceneDefinition
         }
     }
 
-    private unsafe void FillExitAndTeleportRanges
+    private unsafe void FillExitRanges
     (
-        LayoutManager* layout,
-        bool           includeZoneLines
+        LayoutManager* layout
     )
     {
         var exitRanges = layout->InstancesByType.FindPtr(InstanceType.ExitRange);
@@ -185,146 +186,29 @@ public class SceneDefinition
         if (exitRanges == null)
             return;
 
-        var popPositions = CollectInstancePositions(layout, InstanceType.PopRange);
-
         foreach (var (k, v) in *exitRanges)
         {
-            var cast      = (ExitRangeLayoutInstance*)v.Value;
-            var transform = *v.Value->GetTransformImpl();
+            var cast = (ExitRangeLayoutInstance*)v.Value;
 
-            switch (cast->ExitType)
-            {
-                case ExitRangeType.ZoneLine when includeZoneLines:
-                    ExitRanges.Add((k, transform));
-                    break;
-                case ExitRangeType.Invisible
-                    when cast->TerritoryType  == 0    &&
-                         cast->DestInstanceId != 0    &&
-                         cast->Collider       != null &&
-                         popPositions.TryGetValue(cast->DestInstanceId, out var destPos):
-                {
-                    var restrictionType = *(ushort*)((byte*)cast + 0x9C);
-                    var conditionMask = restrictionType switch
-                    {
-                        1      => LogicalLinkConditions.DIVE_UNLOCKED,
-                        3 or 4 => LogicalLinkConditions.LALAFELL_ONLY,
-                        _      => LogicalLinkConditions.NONE
-                    };
-                    IntraZoneTeleports.Add(new(k, transform.Translation, destPos, conditionMask));
-                    break;
-                }
-            }
+            if (cast->ExitType == ExitRangeType.ZoneLine)
+                ExitRanges.Add((k, *v.Value->GetTransformImpl()));
         }
     }
 
-    private unsafe void FillClientPaths
+    private unsafe void CollectAutoLinks
     (
-        LayoutManager* layout,
-        GameWorldState worldState
+        LayoutManager*                    layout,
+        GameWorldState                    worldState,
+        IReadOnlyList<ISceneLinkProvider> linkProviders
     )
     {
-        var clientPathMap = layout->InstancesByType.FindPtr(InstanceType.ClientPath);
-        if (clientPathMap        == null ||
-            clientPathMap->Count == 0)
+        if (linkProviders.Count == 0)
             return;
 
-        var eventRangeMap = layout->InstancesByType.FindPtr(InstanceType.EventRange);
-        var popRangeMap   = layout->InstancesByType.FindPtr(InstanceType.PopRange);
+        var collectContext = new SceneLinkCollectContext(layout, worldState);
 
-        if (eventRangeMap        == null ||
-            eventRangeMap->Count == 0    ||
-            popRangeMap          == null ||
-            popRangeMap->Count   == 0)
-            return;
-
-        var pathSheet = worldState.GetLuminaSheet<EventMountGimmickPathMove>();
-        if (pathSheet == null)
-            return;
-
-        var conditionSheet      = worldState.GetLuminaSheet<EventExtraConditionSet>();
-        var eventRangePositions = CollectInstancePositions(layout, InstanceType.EventRange);
-        var clientPathPositions = CollectInstancePositions(layout, InstanceType.ClientPath);
-        var popRangePositions   = CollectInstancePositions(layout, InstanceType.PopRange);
-
-        var wks       = WKSManager.Instance();
-        var wksLoaded = wks != null && wks->IsLoaded;
-        var devGrade = wksLoaded ?
-                           wks->State.DevGrade :
-                           (ushort)0;
-
-        foreach (var row in pathSheet)
-        {
-            if (row.Unknown0 <= 0 ||
-                row.Unknown1 <= 0 ||
-                row.Unknown3 <= 0 ||
-                row.Unknown5 != 0 ||
-                row.Unknown7)
-                continue;
-
-            if (!eventRangePositions.TryGetValue((uint)row.Unknown0, out var eventRangePos) ||
-                !clientPathPositions.TryGetValue((uint)row.Unknown1, out var clientPathPos) ||
-                !popRangePositions.TryGetValue((uint)row.Unknown3, out var popPos))
-                continue;
-
-            if (row.Unknown4 != 0)
-            {
-                if (conditionSheet?.GetRowOrDefault(row.Unknown4) is not { } cond)
-                    continue;
-
-                var satisfied = cond.Unknown1 switch
-                {
-                    0 => true,
-                    1 => wksLoaded && devGrade >= cond.Unknown0,
-                    3 => wksLoaded && devGrade == cond.Unknown0,
-                    _ => false
-                };
-
-                if (!satisfied)
-                    continue;
-            }
-
-            var forward = clientPathPos - eventRangePos;
-            forward.Y = 0f;
-
-            Vector3 startPos;
-            Vector3 triggerPos;
-
-            if (forward.LengthSquared() > 1e-4f)
-            {
-                var dir = Vector3.Normalize(forward);
-                startPos   = eventRangePos - (dir * CLIENT_PATH_APPROACH_OFFSET);
-                triggerPos = eventRangePos + (dir * CLIENT_PATH_TRIGGER_OFFSET);
-            }
-            else
-            {
-                startPos   = eventRangePos;
-                triggerPos = eventRangePos;
-            }
-
-            IntraZoneClientPaths.Add(new(row.RowId, startPos, popPos, triggerPos));
-        }
-    }
-
-    private static unsafe Dictionary<uint, Vector3> CollectInstancePositions
-    (
-        LayoutManager* layout,
-        InstanceType   instanceType
-    )
-    {
-        var positions = new Dictionary<uint, Vector3>();
-        var instances = layout->InstancesByType.FindPtr(instanceType);
-
-        if (instances == null)
-            return positions;
-
-        foreach (var (_, entry) in *instances)
-        {
-            var inst = entry.Value;
-            if (inst != null)
-                positions[inst->Id.InstanceKey] = inst->GetTransformImpl()->Translation;
-        }
-
-        return positions;
+        foreach (var provider in linkProviders)
+            provider.Collect(collectContext, AutoLinks);
     }
 
     private static unsafe HashSet<nint> CollectPassableInstances
@@ -368,11 +252,4 @@ public class SceneDefinition
 
         return instances;
     }
-
-    #region 常量
-
-    private const float CLIENT_PATH_APPROACH_OFFSET = 2.3f;
-    private const float CLIENT_PATH_TRIGGER_OFFSET  = 0.5f;
-
-    #endregion
 }

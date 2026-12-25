@@ -360,7 +360,7 @@ public sealed class FlightPlanner : IFlightPlanner
             !graph.TryFindNode(volume, end,   out var endNode))
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
-        var overlayMap = BuildOverlayAdjacency(volume, graph, links, request.ActiveConditionMask, cancel);
+        var overlayMap = BuildOverlayAdjacency(volume, graph, links, cancel);
 
         if (!graph.AreConnected(startNode, endNode) &&
             !AreConnectedViaOverlay(graph, overlayMap, startNode, endNode))
@@ -392,7 +392,17 @@ public sealed class FlightPlanner : IFlightPlanner
                     break;
                 }
 
-                steps.Add(new(NavigationActionKind.Teleport, overlay.Link.Start, overlay.Link.End, 0f));
+                steps.Add
+                (
+                    new
+                    (
+                        MapLogicalAction(overlay.Link.Kind),
+                        overlay.EntryPoint,
+                        overlay.ExitPoint,
+                        0f,
+                        overlay.Link.ID
+                    )
+                );
                 segmentAnchors.Clear();
                 segmentAnchors.Add(new(anchor.Position, false));
                 continue;
@@ -515,12 +525,24 @@ public sealed class FlightPlanner : IFlightPlanner
         return fullyConnected;
     }
 
+    private static NavigationActionKind MapLogicalAction
+    (
+        LogicalLinkKind kind
+    ) =>
+        kind switch
+        {
+            LogicalLinkKind.Teleport   => NavigationActionKind.Teleport,
+            LogicalLinkKind.ClientPath => NavigationActionKind.ClientPath,
+            LogicalLinkKind.Jump       => NavigationActionKind.Jump,
+            LogicalLinkKind.Drop       => NavigationActionKind.Drop,
+            _                          => NavigationActionKind.Fly
+        };
+
     private static Dictionary<int, List<FlightOverlayEdge>> BuildOverlayAdjacency
     (
         FlightVolume      volume,
         FlightGraph       graph,
         LogicalLinkSet    links,
-        uint              activeConditionMask,
         CancellationToken cancel
     )
     {
@@ -536,8 +558,7 @@ public sealed class FlightPlanner : IFlightPlanner
             if ((checkedCount++ & 63) == 0)
                 cancel.ThrowIfCancellationRequested();
 
-            if (link.Kind                                   != LogicalLinkKind.Teleport ||
-                (link.ConditionMask & ~activeConditionMask) != 0)
+            if ((link.Domains & NavigationDomainMask.Flight) == 0)
                 continue;
 
             var startOpt = FlightSpatialQuery.FindNearestOpenPoint(volume, link.Start, TeleportSnapHalfExtents, cancel);

@@ -7,6 +7,7 @@ using Navex.Customization.Abstractions;
 using Navex.Game;
 using Navex.Game.Scene;
 using Navex.Runtime;
+using Navex.Runtime.Links;
 
 namespace Navex.Editor.Draft;
 
@@ -103,13 +104,13 @@ internal sealed class CustomizationPreviewBuilder
                         return new Result(mode, extractor, null, null);
                     case Operation.Import:
                     {
-                        var manualLinks = NavDataLoader.BuildLogicalLinks(customization);
+                        var manualLinks = SceneLinkAssembler.BuildManualLinks(customization);
                         var imported = CustomizationDraftSeedBuilder.Capture(scene, extractor, customization, manualLinks, customizationSource, dataManager, token);
                         return new Result(mode, extractor, null, imported);
                     }
                 }
 
-                var links = NavDataLoader.BuildLogicalLinks(scene, customization);
+                var links = SceneLinkAssembler.BuildCatalog(scene, customization).AllLinks;
 
                 var key           = $"editor-{scene.TerritoryID}-{Guid.NewGuid():N}";
                 var groundOptions = NavDataLoader.CreateGroundOptions(scene, customization);

@@ -7,23 +7,26 @@ namespace Navex.Runtime.Execution;
 
 internal sealed class LocomotionReconciler
 {
-    private readonly StepDriveContext context;
-    private readonly JumpStepDriver   jumpDriver;
-    private readonly FlightStepDriver flightDriver;
-    private readonly DiveStepDriver   diveDriver;
+    private readonly StepDriveContext   context;
+    private readonly JumpStepDriver     jumpDriver;
+    private readonly FlightStepDriver   flightDriver;
+    private readonly DiveStepDriver     diveDriver;
+    private readonly TransferStepDriver transferDriver;
 
     public LocomotionReconciler
     (
+        NavDataStore       dataStore,
         GameWorldState     worldState,
         GameControlService gameControl,
         MovementInputHook  movement,
         IPluginLog         log
     )
     {
-        context      = new(worldState, gameControl, movement);
-        jumpDriver   = new(context);
-        flightDriver = new(context, log);
-        diveDriver   = new(context);
+        context        = new(worldState, gameControl, movement);
+        jumpDriver     = new(context);
+        flightDriver   = new(context, log);
+        diveDriver     = new(context);
+        transferDriver = new(context, dataStore);
     }
 
     public string JumpPhaseName =>
@@ -40,6 +43,7 @@ internal sealed class LocomotionReconciler
         jumpDriver.Reset();
         flightDriver.ResetStepState();
         diveDriver.Reset();
+        transferDriver.Reset();
     }
 
     public StepDriveResult Drive
@@ -87,7 +91,7 @@ internal sealed class LocomotionReconciler
 
             case NavigationActionKind.Teleport:
             case NavigationActionKind.ClientPath:
-                return DriveTransfer(step, currentPos, isFlying || isDiving);
+                return transferDriver.Drive(step, currentPos, isFlying || isDiving);
 
             case NavigationActionKind.Jump:
                 if (isFlying)
@@ -113,39 +117,4 @@ internal sealed class LocomotionReconciler
         context.DriveTo(step.End, false);
         return StepDriveResult.Continue;
     }
-
-    private StepDriveResult DriveTransfer
-    (
-        NavigationStep step,
-        Vector3        currentPos,
-        bool           allowVertical
-    )
-    {
-        if (!context.Movement.NativeInputAllowed)
-        {
-            context.StopMovement();
-            return StepDriveResult.PauseTimer;
-        }
-
-        var dxStart = step.Start.X - currentPos.X;
-        var dzStart = step.Start.Z - currentPos.Z;
-        var reachedStart = allowVertical ?
-                               Vector3.DistanceSquared(currentPos, step.Start) <= TRANSFER_START_RADIUS_SQ :
-                               (dxStart * dxStart) + (dzStart * dzStart) <= TRANSFER_START_RADIUS_SQ &&
-                               MathF.Abs(step.Start.Y - currentPos.Y)    <= TRANSFER_START_MAX_DY;
-        var target = reachedStart ?
-                         step.TriggerPoint ?? step.End :
-                         step.Start;
-
-        context.DriveTo(target, allowVertical);
-        return StepDriveResult.Continue;
-    }
-
-    #region 常量
-
-    private const float TRANSFER_START_RADIUS_SQ = 0.6f * 0.6f;
-
-    private const float TRANSFER_START_MAX_DY = 0.6f;
-
-    #endregion
 }

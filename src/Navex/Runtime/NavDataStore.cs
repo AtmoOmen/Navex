@@ -1,4 +1,5 @@
 using Navex.Core.Data;
+using Navex.Runtime.Links;
 
 namespace Navex.Runtime;
 
@@ -8,10 +9,15 @@ public sealed class NavDataStore
 
     private NavData? current;
 
+    private SceneLinkCatalog currentLinkCatalog = SceneLinkCatalog.Empty;
+
     private long sessionEpoch;
 
     public NavData? Current =>
         Volatile.Read(ref current);
+
+    public SceneLinkCatalog CurrentLinkCatalog =>
+        Volatile.Read(ref currentLinkCatalog);
 
     public string CurrentSceneKey =>
         Current?.SceneKey ?? string.Empty;
@@ -25,14 +31,16 @@ public sealed class NavDataStore
 
     public void Publish
     (
-        NavData data
+        NavData           data,
+        SceneLinkCatalog? linkCatalog = null
     )
     {
         long epoch;
 
         lock (transitionLock)
         {
-            Interlocked.Exchange(ref current, data);
+            Interlocked.Exchange(ref current,            data);
+            Interlocked.Exchange(ref currentLinkCatalog, linkCatalog ?? SceneLinkCatalog.Empty);
             epoch = Interlocked.Increment(ref sessionEpoch);
         }
 
@@ -42,11 +50,11 @@ public sealed class NavDataStore
 
     public void PublishGround
     (
-        string         sceneKey,
-        GroundNavData  ground,
-        LogicalLinkSet links
+        string           sceneKey,
+        GroundNavData    ground,
+        SceneLinkCatalog linkCatalog
     ) =>
-        Publish(new NavData(sceneKey, ground, null, links));
+        Publish(new NavData(sceneKey, ground, null, linkCatalog.AllLinks), linkCatalog);
 
     public bool TryAttachFlight
     (
@@ -73,8 +81,8 @@ public sealed class NavDataStore
 
     public bool TryUpdateLinks
     (
-        string         sceneKey,
-        LogicalLinkSet links
+        string           sceneKey,
+        SceneLinkCatalog linkCatalog
     )
     {
         NavData? updated;
@@ -85,8 +93,9 @@ public sealed class NavDataStore
             if (snapshot == null || !string.Equals(snapshot.SceneKey, sceneKey, StringComparison.Ordinal))
                 return false;
 
-            updated = snapshot.WithLinks(links);
-            Interlocked.Exchange(ref current, updated);
+            updated = snapshot.WithLinks(linkCatalog.AllLinks);
+            Interlocked.Exchange(ref current,            updated);
+            Interlocked.Exchange(ref currentLinkCatalog, linkCatalog);
         }
 
         Changed?.Invoke(updated);
@@ -101,7 +110,8 @@ public sealed class NavDataStore
         lock (transitionLock)
         {
             previous = Interlocked.Exchange(ref current, null);
-            epoch    = Interlocked.Increment(ref sessionEpoch);
+            Interlocked.Exchange(ref currentLinkCatalog, SceneLinkCatalog.Empty);
+            epoch = Interlocked.Increment(ref sessionEpoch);
         }
 
         SessionInvalidated?.Invoke(epoch);

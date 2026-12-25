@@ -12,7 +12,6 @@ public readonly record struct HybridQueryRequest
     bool                 AllowDive            = true,
     float                DestinationTolerance = 0f,
     AvoidanceConstraint? Avoidance            = null,
-    uint                 ActiveConditionMask  = 0,
     bool?                StartInDive          = null,
     bool?                StartInFlight        = null
 );

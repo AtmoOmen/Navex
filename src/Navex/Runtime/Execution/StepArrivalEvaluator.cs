@@ -268,7 +268,7 @@ internal static class StepArrivalEvaluator
         if (nextStep is not { } next)
             return true;
 
-        if (next.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.Jump)
+        if (next.Action.RequiresPreciseGroundArrival)
             return true;
 
         if (MathF.Abs(step.End.Y - step.Start.Y) > GROUND_SLOPE_DY_THRESHOLD ||

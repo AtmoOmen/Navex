@@ -7,15 +7,20 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using Lumina.Excel.Sheets;
 using Navex.Game.Scene;
+using Navex.Game.Scene.Links;
+using Navex.Game.Scene.Links.Abstracts;
 
 namespace Navex.Game;
 
 public sealed unsafe class GameLayoutService
 (
-    ISigScanner    sigScanner,
-    GameWorldState worldState
+    ISigScanner                     sigScanner,
+    GameWorldState                  worldState,
+    IEnumerable<ISceneLinkProvider> linkProviders
 )
 {
+    private readonly IReadOnlyList<ISceneLinkProvider> linkProviders = [.. linkProviders];
+
     private delegate uint GetEnabledRequirementIndexDelegate
     (
         ExdZoneSharedGroup* instance
@@ -101,14 +106,14 @@ public sealed unsafe class GameLayoutService
     public SceneDefinition CaptureActiveScene()
     {
         var scene = new SceneDefinition();
-        scene.FillFromActiveLayout(this, worldState);
+        scene.FillFromActiveLayout(this, worldState, linkProviders);
         return scene;
     }
 
     public SceneDefinition CaptureActiveSceneMetadata()
     {
         var scene = new SceneDefinition();
-        scene.FillMetadataFromActiveLayout(this, worldState);
+        scene.FillMetadataFromActiveLayout(this, worldState, linkProviders);
         return scene;
     }
 

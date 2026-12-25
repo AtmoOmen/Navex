@@ -94,7 +94,7 @@ public sealed class HybridSpatialQuery
     {
         var query               = new DtNavMeshQuery(ground.Mesh);
         var connectivity        = ground.Connectivity;
-        var reachableComponents = BuildReachableComponents(query, connectivity, links, request.ReferencePosition, request.ActiveConditionMask);
+        var reachableComponents = BuildReachableComponents(query, connectivity, links, request.ReferencePosition);
         var playerFlightNodeVal = -1;
         var hasPlayerFlightNode = useFlightContext &&
                                   flight != null   &&
@@ -313,8 +313,7 @@ public sealed class HybridSpatialQuery
         DtNavMeshQuery          query,
         GroundConnectivityIndex connectivity,
         LogicalLinkSet          links,
-        Vector3                 referencePosition,
-        uint                    activeConditionMask
+        Vector3                 referencePosition
     )
     {
         if (!TrySnapReferencePoly(query, referencePosition, out var refPolyRef) ||
@@ -333,7 +332,7 @@ public sealed class HybridSpatialQuery
 
         foreach (var link in links.Links)
         {
-            if ((link.ConditionMask & ~activeConditionMask) != 0)
+            if ((link.Domains & NavigationDomainMask.Ground) == 0)
                 continue;
 
             if (!TrySnapReferencePoly(query, link.Start, out var startRef) ||

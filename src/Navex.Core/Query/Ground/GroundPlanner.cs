@@ -114,7 +114,7 @@ public sealed class GroundPlanner : IGroundPlanner
             );
         }
 
-        var overlayMap = BuildOverlayAdjacency(query, links, request.ActiveConditionMask, cancel);
+        var overlayMap = BuildOverlayAdjacency(query, links, cancel);
 
         var openSet   = new PriorityQueue<long, float>();
         var nodes     = new Dictionary<long, SearchNode>(512);
@@ -323,7 +323,6 @@ public sealed class GroundPlanner : IGroundPlanner
     (
         DtNavMeshQuery    query,
         LogicalLinkSet    links,
-        uint              activeConditionMask,
         CancellationToken cancel
     )
     {
@@ -339,7 +338,7 @@ public sealed class GroundPlanner : IGroundPlanner
             if ((checkedCount++ & 63) == 0)
                 cancel.ThrowIfCancellationRequested();
 
-            if ((link.ConditionMask & ~activeConditionMask) != 0)
+            if ((link.Domains & NavigationDomainMask.Ground) == 0)
                 continue;
 
             if (!TrySnapGround(query, link.Start, out var startRef, out var startPt) ||
@@ -435,8 +434,7 @@ public sealed class GroundPlanner : IGroundPlanner
                         overlay.EntryPoint,
                         overlay.ExitPoint,
                         0f,
-                        overlay.Link.ID,
-                        overlay.Link.TriggerPoint
+                        overlay.Link.ID
                     )
                 );
 

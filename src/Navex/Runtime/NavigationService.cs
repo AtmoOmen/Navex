@@ -274,10 +274,13 @@ public sealed class NavigationService : IDisposable
             !useFlight)
             return null;
 
+        var activeLinks = store.CurrentLinkCatalog.FilterActive(gameControl, worldState);
+        var queryData   = navData.WithLinks(activeLinks);
+
         return hybridQuery.ResolveMapPoint
         (
-            navData,
-            new(worldXZ, referencePos, useFlight, ActiveConditionMask: gameControl.GetActiveLinkConditionMask())
+            queryData,
+            new(worldXZ, referencePos, useFlight)
         );
     }
 
@@ -324,10 +327,13 @@ public sealed class NavigationService : IDisposable
         if (!isReady)
             return FlagResolveStatus.NavDataNotReady;
 
+        var activeLinks = store.CurrentLinkCatalog.FilterActive(gameControl, worldState);
+        var queryData   = navData.WithLinks(activeLinks);
+
         var resolved = hybridQuery.ResolveMapPoint
         (
-            navData,
-            new(marker.Position, worldState.ReferencePosition, useFlight, minSearchRadius, gameControl.GetActiveLinkConditionMask())
+            queryData,
+            new(marker.Position, worldState.ReferencePosition, useFlight, minSearchRadius)
         );
 
         if (resolved is not { } validPosition)
@@ -365,14 +371,15 @@ public sealed class NavigationService : IDisposable
             gameControl.IsDiveUnlocked(),
             resolvedTol,
             avoidance,
-            gameControl.GetActiveLinkConditionMask(),
             startInDive,
             startInFlight
         );
 
+        var activeLinks = store.CurrentLinkCatalog.FilterActive(gameControl, worldState);
+
         return RunQueryAsync
         (
-            (data, token) => hybridPlanner.Plan(data, request, token),
+            (data, token) => hybridPlanner.Plan(data.WithLinks(activeLinks), request, token),
             cancel
         );
     }

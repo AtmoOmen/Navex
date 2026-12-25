@@ -181,7 +181,7 @@ public sealed class HybridPlanner
         (
             flight,
             links,
-            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
+            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance),
             cancel
         );
 
@@ -214,7 +214,7 @@ public sealed class HybridPlanner
             (
                 ground,
                 links,
-                new(request.Start, entryPoint, 1.5f, request.Avoidance, request.ActiveConditionMask),
+                new(request.Start, entryPoint, 1.5f, request.Avoidance),
                 cancel
             );
         }
@@ -264,7 +264,7 @@ public sealed class HybridPlanner
         (
             flight,
             links,
-            new(request.Start, underwaterExit, 0.75f, request.Avoidance, request.ActiveConditionMask),
+            new(request.Start, underwaterExit, 0.75f, request.Avoidance),
             cancel
         );
 
@@ -296,7 +296,7 @@ public sealed class HybridPlanner
             (
                 ground,
                 links,
-                new(surfaceStart, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
+                new(surfaceStart, request.Destination, request.DestinationTolerance, request.Avoidance),
                 cancel
             );
         }
@@ -360,7 +360,7 @@ public sealed class HybridPlanner
         (
             flight,
             links,
-            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
+            new(underwaterStart, request.Destination, request.DestinationTolerance, request.Avoidance),
             cancel
         );
 
@@ -449,7 +449,7 @@ public sealed class HybridPlanner
         {
             var step = steps[i];
 
-            if (step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath)
+            if (step.Action.IsTransfer)
                 continue;
 
             var len = Vector3.Distance(step.Start, step.End);
@@ -757,7 +757,7 @@ public sealed class HybridPlanner
                 (
                     ground,
                     links,
-                    new(nearbyLandable, request.Destination, request.DestinationTolerance, request.Avoidance, request.ActiveConditionMask),
+                    new(nearbyLandable, request.Destination, request.DestinationTolerance, request.Avoidance),
                     cancel
                 );
 
@@ -802,7 +802,7 @@ public sealed class HybridPlanner
         (
             flight,
             links,
-            new(airStart, airEnd, airTolerance, request.Avoidance, request.ActiveConditionMask),
+            new(airStart, airEnd, airTolerance, request.Avoidance),
             cancel
         );
 
@@ -900,8 +900,7 @@ public sealed class HybridPlanner
             request.Start,
             request.Destination,
             request.DestinationTolerance,
-            request.Avoidance,
-            request.ActiveConditionMask
+            request.Avoidance
         );
 
     private static FlightQueryRequest ToFlightRequest
@@ -913,7 +912,6 @@ public sealed class HybridPlanner
             request.Start,
             request.Destination,
             request.DestinationTolerance,
-            request.Avoidance,
-            request.ActiveConditionMask
+            request.Avoidance
         );
 }
