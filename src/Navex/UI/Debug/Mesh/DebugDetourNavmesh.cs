@@ -26,24 +26,29 @@ public class DebugDetourNavmesh
 {
     private struct PerTile
     {
-        public EffectMesh.Data? VisuRough; // non-detail mesh
+        public EffectMesh.Data? VisuRough;
         public EffectMesh.Data? VisuDetail;
+        public EffectMesh.Data? VisuDetailBatched;
+        public EffectLine.Data? VisuDetailLines;
     }
 
-    private PerTile[] _perTile                            = new PerTile[navmesh.GetParams().maxTiles];
-    private float     _closedListRenderHorizontalDistance = 50f;
-    private float     _closedListRenderVerticalDistance   = 10f;
+    private readonly PerTile[] perTile                            = new PerTile[navmesh.GetParams().maxTiles];
+    private readonly List<int> visibleTileIndices                 = [];
+    private          float     closedListRenderHorizontalDistance = 50f;
+    private          float     closedListRenderVerticalDistance   = 10f;
 
-    private static Vector4 _colAreaNull        = new(0.00f, 0.00f, 0.00f, 0.25f);
-    private static Vector4 _colAreaGround      = new(0.00f, 0.75f, 1.00f, 0.50f);
-    private static Vector4 _colAreaClimb       = new(0.18f, 0.80f, 0.44f, 0.60f);
-    private static Vector4 _colAreaJump        = new(0.20f, 0.60f, 0.86f, 0.60f);
-    private static Vector4 _colAreaManual      = new(0.95f, 0.61f, 0.07f, 0.60f);
-    private static Vector4 _colAreaShortcut    = new(0.10f, 0.74f, 0.61f, 0.60f);
-    private static Vector4 _colAreaTeleport    = new(0.91f, 0.30f, 0.24f, 0.60f);
-    private static Vector4 _colAreaClientPath  = new(0.65f, 0.36f, 0.95f, 0.60f);
-    private static Vector4 _colAreaUnreachable = new(0.50f, 0.50f, 0.50f, 0.65f);
-    private static Vector4 _colClosedList      = new(1.00f, 0.75f, 1.00f, 0.50f);
+    private static readonly Vector4 ColAreaNull        = new(0.00f, 0.00f, 0.00f, 0.25f);
+    private static readonly Vector4 ColAreaGround      = new(0.00f, 0.75f, 1.00f, 0.50f);
+    private static readonly Vector4 ColAreaClimb       = new(0.18f, 0.80f, 0.44f, 0.60f);
+    private static readonly Vector4 ColAreaJump        = new(0.20f, 0.60f, 0.86f, 0.60f);
+    private static readonly Vector4 ColAreaManual      = new(0.95f, 0.61f, 0.07f, 0.60f);
+    private static readonly Vector4 ColAreaShortcut    = new(0.10f, 0.74f, 0.61f, 0.60f);
+    private static readonly Vector4 ColAreaTeleport    = new(0.91f, 0.30f, 0.24f, 0.60f);
+    private static readonly Vector4 ColAreaClientPath  = new(0.65f, 0.36f, 0.95f, 0.60f);
+    private static readonly Vector4 ColAreaUnreachable = new(0.50f, 0.50f, 0.50f, 0.65f);
+    private static readonly Vector4 ColClosedList      = new(1.00f, 0.75f, 1.00f, 0.50f);
+    private static readonly Vector4 ColLineBoundary    = new(0.04f, 0.04f, 0.04f, 0.90f);
+    private static readonly Vector4 ColLineInternal    = new(0.04f, 0.04f, 0.04f, 0.40f);
 
     private enum InstanceID
     {
@@ -63,10 +68,12 @@ public class DebugDetourNavmesh
 
     public override void Dispose()
     {
-        foreach (var perTile in _perTile)
+        foreach (var tile in perTile)
         {
-            perTile.VisuRough?.Dispose();
-            perTile.VisuDetail?.Dispose();
+            tile.VisuRough?.Dispose();
+            tile.VisuDetail?.Dispose();
+            tile.VisuDetailBatched?.Dispose();
+            tile.VisuDetailLines?.Dispose();
         }
 
         GC.SuppressFinalize(this);
@@ -78,8 +85,8 @@ public class DebugDetourNavmesh
         float verticalDistance
     )
     {
-        _closedListRenderHorizontalDistance = horizontalDistance;
-        _closedListRenderVerticalDistance   = verticalDistance;
+        closedListRenderHorizontalDistance = horizontalDistance;
+        closedListRenderVerticalDistance   = verticalDistance;
         VisualizeWithClosedList();
     }
 
@@ -99,9 +106,9 @@ public class DebugDetourNavmesh
         tree.LeafNode($"原点：{param.orig}");
         tree.LeafNode($"区块大小：{param.tileWidth:f3}x{param.tileHeight:f3} (每区块最多 {param.maxPolys} 个多边形)");
         ImGui.SetNextItemWidth(220 * ImGui.GetIO().FontGlobalScale);
-        ImGui.SliderFloat("ClosedList 水平渲染距离###closedListRenderHorizontalDistance", ref _closedListRenderHorizontalDistance, 2f, 500f, "%.0f");
+        ImGui.SliderFloat("ClosedList 水平渲染距离###closedListRenderHorizontalDistance", ref closedListRenderHorizontalDistance, 2f, 500f, "%.0f");
         ImGui.SetNextItemWidth(220 * ImGui.GetIO().FontGlobalScale);
-        ImGui.SliderFloat("ClosedList 垂直渲染距离###closedListRenderVerticalDistance", ref _closedListRenderVerticalDistance, 1f, 100f, "%.0f");
+        ImGui.SliderFloat("ClosedList 垂直渲染距离###closedListRenderVerticalDistance", ref closedListRenderVerticalDistance, 1f, 100f, "%.0f");
 
         using var nt = tree.Node($"区块 (最多 {param.maxTiles} 个)###tiles");
         if (nt.SelectedOrHovered)
@@ -194,15 +201,15 @@ public class DebugDetourNavmesh
                                 {
                                     for (var k = 0; k < sub.triCount; ++k)
                                     {
-                                        var offset = (sub.triBase + k) * 4;
-                                        var v1i    = tile.data.detailTris[offset];
-                                        var v2i    = tile.data.detailTris[offset + 1];
-                                        var v3i    = tile.data.detailTris[offset + 2];
-                                        var flags  = tile.data.detailTris[offset + 3];
-                                        var v1     = GetDetailVertex(tile, poly, v1i);
-                                        var v2     = GetDetailVertex(tile, poly, v2i);
-                                        var v3     = GetDetailVertex(tile, poly, v3i);
-                                        if (tree.LeafNode($"{k}: {v1i}x{v2i}x{v3i} ({v1:f3}x{v2:f3}x{v3:f3})，标志={flags:X}").SelectedOrHovered)
+                                        var offset  = (sub.triBase + k) * 4;
+                                        var v1Index = tile.data.detailTris[offset];
+                                        var v2Index = tile.data.detailTris[offset + 1];
+                                        var v3Index = tile.data.detailTris[offset + 2];
+                                        var flags   = tile.data.detailTris[offset + 3];
+                                        var v1      = GetDetailVertex(tile, poly, v1Index);
+                                        var v2      = GetDetailVertex(tile, poly, v2Index);
+                                        var v3      = GetDetailVertex(tile, poly, v3Index);
+                                        if (tree.LeafNode($"{k}: {v1Index}x{v2Index}x{v3Index} ({v1:f3}x{v2:f3}x{v3:f3})，标志={flags:X}").SelectedOrHovered)
                                             VisualizeTriangle(v1, v2, v3, 0xff000000, 2);
                                     }
                                 }
@@ -263,29 +270,18 @@ public class DebugDetourNavmesh
         int tileIndex
     )
     {
-        ref var perTile = ref _perTile[tileIndex];
+        ref var tileCache = ref perTile[tileIndex];
 
-        if (perTile.VisuRough == null)
+        if (tileCache.VisuRough == null)
         {
             var primsPerPoly = navmesh.GetMaxVertsPerPoly() - 2;
             var tile         = navmesh.GetTile(tileIndex);
-            perTile.VisuRough = new(dd.RenderContext, tile.data.header.vertCount, tile.data.header.polyCount * primsPerPoly, (int)InstanceID.Count, false);
-            using var builder = perTile.VisuRough.Map(dd.RenderContext);
+            tileCache.VisuRough = new(dd.RenderContext, tile.data.header.vertCount, tile.data.header.polyCount * primsPerPoly, (int)InstanceID.Count, false);
+            using var builder = tileCache.VisuRough.Map(dd.RenderContext);
 
             var startTime = Stopwatch.GetTimestamp();
 
-            // instances differ only by color
-            builder.AddInstance(new(Matrix4x3.Identity, IntColor(tileIndex, 0.75f)));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaNull));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaGround));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaClimb));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaJump));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaManual));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaShortcut));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaTeleport));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaClientPath));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaUnreachable));
-            builder.AddInstance(new(Matrix4x3.Identity, _colClosedList));
+            AddDefaultInstances(builder, tileIndex);
 
             for (var i = 0; i < tile.data.header.vertCount; ++i)
                 builder.AddVertex(GetVertex(tile, i));
@@ -314,7 +310,7 @@ public class DebugDetourNavmesh
             dd.Log.Debug($"导航网格粗略可视化区块 #{tileIndex} 构建耗时：{Stopwatch.GetElapsedTime(startTime).TotalMilliseconds:f3}ms");
         }
 
-        return perTile.VisuRough;
+        return tileCache.VisuRough;
     }
 
     private EffectMesh.Data GetOrInitVisualizerDetail
@@ -322,12 +318,12 @@ public class DebugDetourNavmesh
         int tileIndex
     )
     {
-        ref var perTile = ref _perTile[tileIndex];
+        ref var tileCache = ref perTile[tileIndex];
 
-        if (perTile.VisuDetail == null)
+        if (tileCache.VisuDetail == null)
         {
             var tile = navmesh.GetTile(tileIndex);
-            perTile.VisuDetail = new
+            tileCache.VisuDetail = new
             (
                 dd.RenderContext,
                 tile.data.header.vertCount + tile.data.header.detailVertCount,
@@ -335,20 +331,9 @@ public class DebugDetourNavmesh
                 (int)InstanceID.Count,
                 false
             );
-            using var builder = perTile.VisuDetail.Map(dd.RenderContext);
+            using var builder = tileCache.VisuDetail.Map(dd.RenderContext);
 
-            // instances differ only by color
-            builder.AddInstance(new(Matrix4x3.Identity, IntColor(tileIndex, 0.75f)));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaNull));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaGround));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaClimb));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaJump));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaManual));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaShortcut));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaTeleport));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaClientPath));
-            builder.AddInstance(new(Matrix4x3.Identity, _colAreaUnreachable));
-            builder.AddInstance(new(Matrix4x3.Identity, _colClosedList));
+            AddDefaultInstances(builder, tileIndex);
 
             for (var i = 0; i < tile.data.header.vertCount; ++i)
                 builder.AddVertex(GetVertex(tile, i));
@@ -365,19 +350,19 @@ public class DebugDetourNavmesh
 
                 for (var j = 0; j < sub.triCount; ++j)
                 {
-                    var offset = (sub.triBase + j) * 4;
-                    var v1i    = tile.data.detailTris[offset];
-                    var v2i    = tile.data.detailTris[offset + 1];
-                    var v3i    = tile.data.detailTris[offset + 2];
-                    var v1 = v1i < poly.vertCount ?
-                                 poly.verts[v1i] :
-                                 tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + v1i - poly.vertCount;
-                    var v2 = v2i < poly.vertCount ?
-                                 poly.verts[v2i] :
-                                 tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + v2i - poly.vertCount;
-                    var v3 = v3i < poly.vertCount ?
-                                 poly.verts[v3i] :
-                                 tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + v3i - poly.vertCount;
+                    var offset  = (sub.triBase + j) * 4;
+                    var v1Index = tile.data.detailTris[offset];
+                    var v2Index = tile.data.detailTris[offset + 1];
+                    var v3Index = tile.data.detailTris[offset + 2];
+                    var v1 = v1Index < poly.vertCount ?
+                                 poly.verts[v1Index] :
+                                 tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + v1Index - poly.vertCount;
+                    var v2 = v2Index < poly.vertCount ?
+                                 poly.verts[v2Index] :
+                                 tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + v2Index - poly.vertCount;
+                    var v3 = v3Index < poly.vertCount ?
+                                 poly.verts[v3Index] :
+                                 tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + v3Index - poly.vertCount;
                     builder.AddTriangle(v1, v3, v2); // flipped for dx order
                 }
 
@@ -386,20 +371,242 @@ public class DebugDetourNavmesh
             }
         }
 
-        return perTile.VisuDetail;
+        return tileCache.VisuDetail;
+    }
+
+    private EffectMesh.Data GetOrInitVisualizerDetailBatched
+    (
+        int tileIndex
+    )
+    {
+        ref var tileCache = ref perTile[tileIndex];
+
+        if (tileCache.VisuDetailBatched == null)
+        {
+            var tile           = navmesh.GetTile(tileIndex);
+            var header         = tile.data.header;
+            var instanceCounts = new int[(int)InstanceID.Count];
+
+            for (var i = 0; i < header.detailMeshCount; ++i)
+            {
+                var instanceId = InstanceForPoly(tile.data.polys[i]);
+                instanceCounts[(int)instanceId] += tile.data.detailMeshes[i].triCount;
+            }
+
+            tileCache.VisuDetailBatched = new
+            (
+                dd.RenderContext,
+                header.vertCount + header.detailVertCount,
+                header.detailTriCount,
+                (int)InstanceID.Count,
+                false
+            );
+            using var builder = tileCache.VisuDetailBatched.Map(dd.RenderContext);
+
+            AddDefaultInstances(builder, tileIndex);
+
+            for (var i = 0; i < header.vertCount; ++i)
+                builder.AddVertex(GetVertex(tile, i));
+            for (var i = 0; i < header.detailVertCount; ++i)
+                builder.AddVertex(GetDetailVertex(tile, i));
+
+            var startingPrimitive = 0;
+
+            for (var instanceIndex = 0; instanceIndex < instanceCounts.Length; ++instanceIndex)
+            {
+                var primCount = instanceCounts[instanceIndex];
+                if (primCount <= 0)
+                    continue;
+
+                var targetInstance = (InstanceID)instanceIndex;
+
+                for (var i = 0; i < header.detailMeshCount; ++i)
+                {
+                    var poly = tile.data.polys[i];
+                    if (InstanceForPoly(poly) != targetInstance)
+                        continue;
+
+                    ref var sub = ref tile.data.detailMeshes[i];
+
+                    for (var j = 0; j < sub.triCount; ++j)
+                    {
+                        var offset = (sub.triBase + j) * 4;
+                        var v1     = ResolveDetailVertexIndex(tile, poly, tile.data.detailTris[offset]);
+                        var v2     = ResolveDetailVertexIndex(tile, poly, tile.data.detailTris[offset + 1]);
+                        var v3     = ResolveDetailVertexIndex(tile, poly, tile.data.detailTris[offset + 2]);
+                        builder.AddTriangle(v1, v3, v2);
+                    }
+                }
+
+                builder.AddMesh(0, startingPrimitive, primCount, instanceIndex, 1);
+                startingPrimitive += primCount;
+            }
+        }
+
+        return tileCache.VisuDetailBatched;
+    }
+
+    private EffectLine.Data? GetOrInitVisualizerDetailLines
+    (
+        int tileIndex
+    )
+    {
+        ref var tileCache = ref perTile[tileIndex];
+
+        if (tileCache.VisuDetailLines == null)
+        {
+            var tile   = navmesh.GetTile(tileIndex);
+            var header = tile.data.header;
+            var edges  = new Dictionary<long, bool>(header.detailTriCount * 2);
+
+            for (var i = 0; i < header.detailMeshCount; ++i)
+            {
+                var     poly = tile.data.polys[i];
+                ref var sub  = ref tile.data.detailMeshes[i];
+
+                for (var j = 0; j < sub.triCount; ++j)
+                {
+                    var offset = (sub.triBase + j) * 4;
+                    var v1     = ResolveDetailVertexIndex(tile, poly, tile.data.detailTris[offset]);
+                    var v2     = ResolveDetailVertexIndex(tile, poly, tile.data.detailTris[offset + 1]);
+                    var v3     = ResolveDetailVertexIndex(tile, poly, tile.data.detailTris[offset + 2]);
+                    var flags  = tile.data.detailTris[offset + 3];
+
+                    AddUniqueEdge(edges, v1, v2, (GetDetailTriEdgeFlags(flags, 0) & DtDetailTriEdgeFlags.DT_DETAIL_EDGE_BOUNDARY) != 0);
+                    AddUniqueEdge(edges, v2, v3, (GetDetailTriEdgeFlags(flags, 1) & DtDetailTriEdgeFlags.DT_DETAIL_EDGE_BOUNDARY) != 0);
+                    AddUniqueEdge(edges, v3, v1, (GetDetailTriEdgeFlags(flags, 2) & DtDetailTriEdgeFlags.DT_DETAIL_EDGE_BOUNDARY) != 0);
+                }
+            }
+
+            if (edges.Count == 0)
+                return null;
+
+            tileCache.VisuDetailLines = new(dd.RenderContext, edges.Count, false);
+            using var builder = tileCache.VisuDetailLines.Map(dd.RenderContext);
+
+            foreach (var (edgeKey, isBoundary) in edges)
+            {
+                var a = (int)(edgeKey >> 32);
+                var b = (int)(uint)edgeKey;
+                builder.AddLine
+                (
+                    GetCombinedDetailVertex(tile, a),
+                    GetCombinedDetailVertex(tile, b),
+                    isBoundary ?
+                        ColLineBoundary :
+                        ColLineInternal
+                );
+            }
+        }
+
+        return tileCache.VisuDetailLines;
     }
 
     private void VisualizeWithClosedList()
     {
-        var playerPosition        = dd.WorldState.ReferencePosition;
-        var maxHorizontalDistance = _closedListRenderHorizontalDistance;
-        var maxVerticalDistance   = _closedListRenderVerticalDistance;
+        if (dd.EffectMesh == null)
+            return;
 
-        for (var i = 0; i < _perTile.Length; ++i)
+        ref readonly var param = ref navmesh.GetParams();
+        if (param.tileWidth <= 0f || param.tileHeight <= 0f)
+            return;
+
+        var playerPosition        = dd.WorldState.ReferencePosition;
+        var maxHorizontalDistance = closedListRenderHorizontalDistance;
+        var maxVerticalDistance   = closedListRenderVerticalDistance;
+        var maxHorizontalDistSq   = maxHorizontalDistance * maxHorizontalDistance;
+
+        var minTx = (int)MathF.Floor((playerPosition.X                         - maxHorizontalDistance - param.orig.X) / param.tileWidth);
+        var maxTx = (int)MathF.Floor((playerPosition.X + maxHorizontalDistance - param.orig.X)                         / param.tileWidth);
+        var minTy = (int)MathF.Floor((playerPosition.Z                         - maxHorizontalDistance - param.orig.Z) / param.tileHeight);
+        var maxTy = (int)MathF.Floor((playerPosition.Z + maxHorizontalDistance - param.orig.Z)                         / param.tileHeight);
+
+        visibleTileIndices.Clear();
+        Span<int> tileBuffer = stackalloc int[32];
+
+        for (var ty = minTy; ty <= maxTy; ++ty)
         {
-            var tile = navmesh.GetTile(i);
-            if (tile.data != null)
-                VisualizeDetailPolygons(tile, true, playerPosition, maxHorizontalDistance, maxVerticalDistance);
+            for (var tx = minTx; tx <= maxTx; ++tx)
+            {
+                var count = navmesh.GetTilesAt(tx, ty, tileBuffer, tileBuffer.Length);
+
+                for (var i = 0; i < count; ++i)
+                {
+                    var tileIndex = tileBuffer[i];
+                    var tile      = navmesh.GetTile(tileIndex);
+                    if (tile.data == null)
+                        continue;
+
+                    var bmin = tile.data.header.bmin.ToSystem();
+                    var bmax = tile.data.header.bmax.ToSystem();
+
+                    if (!IsBoundsWithinDistance(playerPosition, bmin, bmax, maxHorizontalDistSq, maxVerticalDistance) ||
+                        !dd.IsBoundsVisible(bmin, bmax))
+                        continue;
+
+                    visibleTileIndices.Add(tileIndex);
+                }
+            }
+        }
+
+        if (visibleTileIndices.Count == 0)
+            return;
+
+        dd.SetDistanceClip(playerPosition, maxHorizontalDistance, maxVerticalDistance);
+
+        dd.EffectMesh.Bind(dd.RenderContext, false, false);
+        foreach (var tileIndex in visibleTileIndices)
+            GetOrInitVisualizerDetailBatched(tileIndex).DrawAll(dd.RenderContext);
+
+        if (dd.EffectLine != null)
+        {
+            dd.EffectLine.Bind(dd.RenderContext);
+            foreach (var tileIndex in visibleTileIndices)
+                GetOrInitVisualizerDetailLines(tileIndex)?.Draw(dd.RenderContext);
+        }
+
+        if (query != null && query.GetNodePool().GetNodeCount() > 0)
+        {
+            dd.EffectMesh.Bind(dd.RenderContext, false, false);
+
+            foreach (var tileIndex in visibleTileIndices)
+            {
+                var tile = navmesh.GetTile(tileIndex);
+                VisualizeClosedListPolygonsForTile(tile);
+            }
+        }
+
+        dd.ClearDistanceClip();
+    }
+
+    private void VisualizeClosedListPolygonsForTile
+    (
+        DtMeshTile tile
+    )
+    {
+        if (query == null)
+            return;
+
+        EffectMesh.Data? visu = null;
+
+        for (var i = 0; i < tile.data.header.detailMeshCount; ++i)
+        {
+            var poly    = tile.data.polys[i];
+            var polyRef = EncodePolyId(tile.salt, tile.index, poly.index);
+            if (!query.IsInClosedList(polyRef))
+                continue;
+
+            if (visu == null)
+            {
+                visu = GetOrInitVisualizerDetail(tile.index);
+                visu.Bind(dd.RenderContext);
+            }
+
+            var mesh = visu.Meshes[poly.index] with
+            {
+                FirstInstance = (int)InstanceID.ClosedList
+            };
+            EffectMesh.Data.DrawManual(dd.RenderContext, mesh);
         }
     }
 
@@ -460,15 +667,13 @@ public class DebugDetourNavmesh
             if (poly.vertCount < 3)
                 return;
             // triangles
-            var polyRef = EncodePolyId(tile.salt, tile.index, poly.index);
-            var instance = query != null && query.IsInClosedList(polyRef) ? InstanceID.ClosedList :
-                           !colorByArea                                   ? InstanceID.Tile :
-                                                                            InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
+            var polyRef  = EncodePolyId(tile.salt, tile.index, poly.index);
+            var instance = ResolveInstance(polyRef, poly, colorByArea);
             var mesh = visu.Meshes[poly.index] with
             {
                 FirstInstance = (int)instance
             };
-            visu.DrawManual(dd.RenderContext, mesh);
+            EffectMesh.Data.DrawManual(dd.RenderContext, mesh);
 
             // edges
             var from = GetVertex(tile, poly.verts[0]);
@@ -522,32 +727,35 @@ public class DebugDetourNavmesh
     private void VisualizeDetailPolygons
     (
         DtMeshTile tile,
-        bool       colorByArea,
-        Vector3?   playerPosition        = null,
-        float      maxHorizontalDistance = float.PositiveInfinity,
-        float      maxVerticalDistance   = float.PositiveInfinity
+        bool       colorByArea
     )
     {
         if (dd.EffectMesh == null)
             return;
-        var visu = GetOrInitVisualizerDetail(tile.index);
+
         dd.EffectMesh.Bind(dd.RenderContext, false, false);
-        visu.Bind(dd.RenderContext);
 
-        for (var i = 0; i < tile.data.header.detailMeshCount; ++i)
+        if (colorByArea)
+            GetOrInitVisualizerDetailBatched(tile.index).DrawAll(dd.RenderContext);
+        else
+            GetOrInitVisualizerDetail(tile.index).DrawAll(dd.RenderContext);
+
+        if (dd.EffectLine != null)
         {
-            var poly = tile.data.polys[i];
-            if (ShouldVisualizeDetailSubmesh(tile, poly, playerPosition, maxHorizontalDistance, maxVerticalDistance))
-                VisualizeDetailSubmeshWithEdges(tile, visu, poly, colorByArea, false);
+            dd.EffectLine.Bind(dd.RenderContext);
+            GetOrInitVisualizerDetailLines(tile.index)?.Draw(dd.RenderContext);
         }
 
-        if (playerPosition == null)
+        if (query != null && query.GetNodePool().GetNodeCount() > 0)
         {
-            for (var i = 0; i < tile.data.header.vertCount; ++i)
-                dd.DrawWorldPointFilled(GetVertex(tile, i), 3, 0xff00ff00);
-            for (var i = 0; i < tile.data.header.detailVertCount; ++i)
-                dd.DrawWorldPointFilled(GetDetailVertex(tile, i), 2, 0xff0000ff);
+            dd.EffectMesh.Bind(dd.RenderContext, false, false);
+            VisualizeClosedListPolygonsForTile(tile);
         }
+
+        for (var i = 0; i < tile.data.header.vertCount; ++i)
+            dd.DrawWorldPointFilled(GetVertex(tile, i), 3, 0xff00ff00);
+        for (var i = 0; i < tile.data.header.detailVertCount; ++i)
+            dd.DrawWorldPointFilled(GetDetailVertex(tile, i), 2, 0xff0000ff);
     }
 
     private void VisualizeDetailSubmesh
@@ -584,15 +792,13 @@ public class DebugDetourNavmesh
     )
     {
         // triangles
-        var polyRef = EncodePolyId(tile.salt, tile.index, poly.index);
-        var instance = query != null && query.IsInClosedList(polyRef) ? InstanceID.ClosedList :
-                       !colorByArea                                   ? InstanceID.Tile :
-                                                                        InstanceForPoly(polyRef, (NavmeshArea)poly.GetArea());
+        var polyRef  = EncodePolyId(tile.salt, tile.index, poly.index);
+        var instance = ResolveInstance(polyRef, poly, colorByArea);
         var mesh = visu.Meshes[poly.index] with
         {
             FirstInstance = (int)instance
         };
-        visu.DrawManual(dd.RenderContext, mesh);
+        EffectMesh.Data.DrawManual(dd.RenderContext, mesh);
 
         // edges
         ref var sub = ref tile.data.detailMeshes[poly.index];
@@ -602,14 +808,14 @@ public class DebugDetourNavmesh
 
         for (var i = 0; i < sub.triCount; ++i)
         {
-            var offset = (sub.triBase + i) * 4;
-            var v1i    = tile.data.detailTris[offset];
-            var v2i    = tile.data.detailTris[offset + 1];
-            var v3i    = tile.data.detailTris[offset + 2];
-            var flags  = tile.data.detailTris[offset + 3];
-            var v1     = GetDetailVertex(tile, poly, v1i);
-            var v2     = GetDetailVertex(tile, poly, v2i);
-            var v3     = GetDetailVertex(tile, poly, v3i);
+            var offset  = (sub.triBase + i) * 4;
+            var v1Index = tile.data.detailTris[offset];
+            var v2Index = tile.data.detailTris[offset + 1];
+            var v3Index = tile.data.detailTris[offset + 2];
+            var flags   = tile.data.detailTris[offset + 3];
+            var v1      = GetDetailVertex(tile, poly, v1Index);
+            var v2      = GetDetailVertex(tile, poly, v2Index);
+            var v3      = GetDetailVertex(tile, poly, v3Index);
             dd.DrawWorldLine
             (
                 v1,
@@ -640,153 +846,94 @@ public class DebugDetourNavmesh
         }
     }
 
-    private bool ShouldVisualizeDetailSubmesh
+    private static void AddDefaultInstances
+    (
+        EffectMesh.Data.Builder builder,
+        int                     tileIndex
+    )
+    {
+        builder.AddInstance(new(Matrix4x3.Identity, IntColor(tileIndex, 0.75f)));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaNull));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaGround));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaClimb));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaJump));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaManual));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaShortcut));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaTeleport));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaClientPath));
+        builder.AddInstance(new(Matrix4x3.Identity, ColAreaUnreachable));
+        builder.AddInstance(new(Matrix4x3.Identity, ColClosedList));
+    }
+
+    private static void AddUniqueEdge
+    (
+        Dictionary<long, bool> edges,
+        int                    v1,
+        int                    v2,
+        bool                   isBoundary
+    )
+    {
+        var min = Math.Min(v1, v2);
+        var max = Math.Max(v1, v2);
+        var key = ((long)min << 32) | (uint)max;
+
+        if (edges.TryGetValue(key, out var existing))
+        {
+            if (isBoundary && !existing)
+                edges[key] = true;
+            return;
+        }
+
+        edges[key] = isBoundary;
+    }
+
+    private static int ResolveDetailVertexIndex
     (
         DtMeshTile tile,
         DtPoly     poly,
-        Vector3?   playerPosition,
-        float      maxHorizontalDistance,
-        float      maxVerticalDistance
-    )
-    {
-        if (playerPosition == null)
-            return true;
+        int        localIndex
+    ) => localIndex < poly.vertCount ?
+             poly.verts[localIndex] :
+             tile.data.header.vertCount + tile.data.detailMeshes[poly.index].vertBase + localIndex - poly.vertCount;
 
-        ref var sub = ref tile.data.detailMeshes[poly.index];
-
-        for (var i = 0; i < sub.triCount; ++i)
-        {
-            var offset = (sub.triBase + i) * 4;
-            var v1     = GetDetailVertex(tile, poly, tile.data.detailTris[offset]);
-            var v2     = GetDetailVertex(tile, poly, tile.data.detailTris[offset + 1]);
-            var v3     = GetDetailVertex(tile, poly, tile.data.detailTris[offset + 2]);
-            if (IsTriangleWithinClosedListRenderDistance(playerPosition.Value, v1, v2, v3, maxHorizontalDistance, maxVerticalDistance))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsTriangleWithinClosedListRenderDistance
+    private static Vector3 GetCombinedDetailVertex
     (
-        Vector3 playerPosition,
-        Vector3 v1,
-        Vector3 v2,
-        Vector3 v3,
-        float   maxHorizontalDistance,
+        DtMeshTile tile,
+        int        index
+    ) => index < tile.data.header.vertCount ?
+             GetVertex(tile, index) :
+             GetDetailVertex(tile, index - tile.data.header.vertCount);
+
+    private static bool IsBoundsWithinDistance
+    (
+        Vector3 position,
+        Vector3 min,
+        Vector3 max,
+        float   maxHorizontalDistSq,
         float   maxVerticalDistance
     )
     {
-        if (IsVertexWithinClosedListRenderDistance(playerPosition, v1, maxHorizontalDistance, maxVerticalDistance) ||
-            IsVertexWithinClosedListRenderDistance(playerPosition, v2, maxHorizontalDistance, maxVerticalDistance) ||
-            IsVertexWithinClosedListRenderDistance(playerPosition, v3, maxHorizontalDistance, maxVerticalDistance))
-            return true;
-
-        var minY = MathF.Min(v1.Y, MathF.Min(v2.Y, v3.Y));
-        var maxY = MathF.Max(v1.Y, MathF.Max(v2.Y, v3.Y));
-        if (playerPosition.Y < minY - maxVerticalDistance || playerPosition.Y > maxY + maxVerticalDistance)
+        if (position.Y < min.Y - maxVerticalDistance || position.Y > max.Y + maxVerticalDistance)
             return false;
 
-        var playerXZ = new Vector2(playerPosition.X, playerPosition.Z);
-        var v1XZ     = new Vector2(v1.X,             v1.Z);
-        var v2XZ     = new Vector2(v2.X,             v2.Z);
-        var v3XZ     = new Vector2(v3.X,             v3.Z);
-        var closest  = ClosestPointOnTriangleXZ(playerXZ, v1XZ, v2XZ, v3XZ);
-        return Vector2.DistanceSquared(playerXZ, closest) <= maxHorizontalDistance * maxHorizontalDistance;
+        var dx = MathF.Max(0f, MathF.Max(min.X - position.X, position.X - max.X));
+        var dz = MathF.Max(0f, MathF.Max(min.Z - position.Z, position.Z - max.Z));
+        return (dx * dx) + (dz * dz) <= maxHorizontalDistSq;
     }
 
-    private static bool IsVertexWithinClosedListRenderDistance
+    private InstanceID ResolveInstance
     (
-        Vector3 playerPosition,
-        Vector3 vertex,
-        float   maxHorizontalDistance,
-        float   maxVerticalDistance
+        long   polyRef,
+        DtPoly poly,
+        bool   colorByArea
     )
     {
-        var horizontalDelta = new Vector2(playerPosition.X - vertex.X, playerPosition.Z - vertex.Z);
-        var verticalDelta   = MathF.Abs(playerPosition.Y   - vertex.Y);
-        return horizontalDelta.LengthSquared() <= maxHorizontalDistance * maxHorizontalDistance && verticalDelta <= maxVerticalDistance;
-    }
+        if (query != null && query.IsInClosedList(polyRef))
+            return InstanceID.ClosedList;
 
-    private static Vector2 ClosestPointOnTriangleXZ
-    (
-        Vector2 point,
-        Vector2 a,
-        Vector2 b,
-        Vector2 c
-    )
-    {
-        if (TryProjectPointInsideTriangleXZ(point, a, b, c, out var projected))
-            return projected;
-
-        var ab = ClosestPointOnSegmentXZ(point, a, b);
-        var bc = ClosestPointOnSegmentXZ(point, b, c);
-        var ca = ClosestPointOnSegmentXZ(point, c, a);
-
-        var abDist = Vector2.DistanceSquared(point, ab);
-        var bcDist = Vector2.DistanceSquared(point, bc);
-        var caDist = Vector2.DistanceSquared(point, ca);
-
-        if (abDist <= bcDist && abDist <= caDist)
-            return ab;
-        return bcDist <= caDist ?
-                   bc :
-                   ca;
-    }
-
-    private static bool TryProjectPointInsideTriangleXZ
-    (
-        Vector2     point,
-        Vector2     a,
-        Vector2     b,
-        Vector2     c,
-        out Vector2 projected
-    )
-    {
-        var v0  = b     - a;
-        var v1  = c     - a;
-        var v2  = point - a;
-        var d00 = Vector2.Dot(v0, v0);
-        var d01 = Vector2.Dot(v0, v1);
-        var d11 = Vector2.Dot(v1, v1);
-        var d20 = Vector2.Dot(v2, v0);
-        var d21 = Vector2.Dot(v2, v1);
-        var den = (d00 * d11) - (d01 * d01);
-
-        if (MathF.Abs(den) <= float.Epsilon)
-        {
-            projected = default;
-            return false;
-        }
-
-        var v = ((d11 * d20) - (d01 * d21)) / den;
-        var w = ((d00 * d21) - (d01 * d20)) / den;
-        var u = 1 - v - w;
-
-        if (u < 0 || v < 0 || w < 0)
-        {
-            projected = default;
-            return false;
-        }
-
-        projected = (u * a) + (v * b) + (w * c);
-        return true;
-    }
-
-    private static Vector2 ClosestPointOnSegmentXZ
-    (
-        Vector2 point,
-        Vector2 a,
-        Vector2 b
-    )
-    {
-        var ab       = b - a;
-        var lengthSq = ab.LengthSquared();
-        if (lengthSq <= float.Epsilon)
-            return a;
-
-        var progress = Math.Clamp(Vector2.Dot(point - a, ab) / lengthSq, 0f, 1f);
-        return a + (progress * ab);
+        return colorByArea ?
+                   InstanceForPoly(poly) :
+                   InstanceID.Tile;
     }
 
     private void VisualizeTriangle
@@ -808,17 +955,12 @@ public class DebugDetourNavmesh
         Vector3 v
     ) => dd.DrawWorldPoint(v, 5, 0xff0000ff, 2);
 
-    private InstanceID InstanceForPoly
+    private static InstanceID InstanceForPoly
     (
-        long        polyRef,
-        NavmeshArea area
-    )
-    {
-        if (TryGetPolyFlags(polyRef, out var flags) && (flags & (int)NavmeshPolyFlags.Unreachable) != 0)
-            return InstanceID.AreaUnreachable;
-
-        return InstanceForArea(area);
-    }
+        DtPoly poly
+    ) => (poly.flags & (int)NavmeshPolyFlags.Unreachable) != 0 ?
+             InstanceID.AreaUnreachable :
+             InstanceForArea((NavmeshArea)poly.GetArea());
 
     private bool TryGetPolyFlags
     (
@@ -842,22 +984,11 @@ public class DebugDetourNavmesh
         _                               => InstanceID.AreaGround
     };
 
-    private Vector3 GetVertex
+    private static Vector3 GetVertex
     (
         DtMeshTile tile,
         int        i
-    )
-    {
-        try
-        {
-            return new(tile.data.verts[i * 3], tile.data.verts[(i * 3) + 1], tile.data.verts[(i * 3) + 2]);
-        }
-        catch (IndexOutOfRangeException)
-        {
-            dd.Log.Debug($"vertex {i} is out of bounds for tile");
-            throw;
-        }
-    }
+    ) => new(tile.data.verts[i * 3], tile.data.verts[(i * 3) + 1], tile.data.verts[(i * 3) + 2]);
 
     private static Vector3 GetDetailVertex
     (
@@ -865,7 +996,7 @@ public class DebugDetourNavmesh
         int        i
     ) => new(tile.data.detailVerts[i * 3], tile.data.detailVerts[(i * 3) + 1], tile.data.detailVerts[(i * 3) + 2]);
 
-    private Vector3 GetDetailVertex
+    private static Vector3 GetDetailVertex
     (
         DtMeshTile tile,
         DtPoly     poly,

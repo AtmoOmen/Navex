@@ -26,9 +26,13 @@ public class EffectMesh : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     public struct Constants
     {
-        public Matrix4x4 ViewProj;
-        public Vector3   CameraPos;
-        public float     LightingWorldYThreshold; // to match recast demo, this should be equal to cos of max walkable angle
+        public  Matrix4x4 ViewProj;
+        public  Vector3   CameraPos;
+        public  float     LightingWorldYThreshold; // to match recast demo, this should be equal to cos of max walkable angle
+        public  Vector3   ClipCenter;
+        public  float     ClipMaxHorizontalDistSq;
+        public  float     ClipMaxVerticalDist;
+        private Vector3   _padding;
     }
 
     // can't use tuple of 3 ints directly because of alignment :(
@@ -70,14 +74,14 @@ public class EffectMesh : IDisposable
     {
         public class Builder : IDisposable
         {
-            private Data                           _data;
-            private RenderBuffer<Vector3>.Builder  _vertices;
-            private RenderBuffer<Triangle>.Builder _primitives;
-            private RenderBuffer<Instance>.Builder _instances;
+            private readonly Data                           data;
+            private readonly RenderBuffer<Vector3>.Builder  vertices;
+            private readonly RenderBuffer<Triangle>.Builder primitives;
+            private readonly RenderBuffer<Instance>.Builder instances;
 
-            public int NumVertices   => _vertices.CurElements;
-            public int NumPrimitives => _primitives.CurElements;
-            public int NumInstances  => _instances.CurElements;
+            public int NumVertices   => vertices.CurElements;
+            public int NumPrimitives => primitives.CurElements;
+            public int NumInstances  => instances.CurElements;
 
             internal Builder
             (
@@ -85,38 +89,39 @@ public class EffectMesh : IDisposable
                 Data          data
             )
             {
-                _data       = data;
-                _vertices   = data._vertexBuffer.Map(ctx);
-                _primitives = data._primBuffer.Map(ctx);
-                _instances  = data._instanceBuffer.Map(ctx);
+                this.data  = data;
+                vertices   = data.vertexBuffer.Map(ctx);
+                primitives = data.primBuffer.Map(ctx);
+                instances  = data.instanceBuffer.Map(ctx);
 
-                data._meshes.Clear();
+                data.meshes.Clear();
             }
 
             public void Dispose()
             {
-                _vertices.Dispose();
-                _primitives.Dispose();
-                _instances.Dispose();
+                vertices.Dispose();
+                primitives.Dispose();
+                instances.Dispose();
+                GC.SuppressFinalize(this);
             }
 
             // manually fill the mesh
             public void AddVertex
             (
                 Vector3 v
-            ) => _vertices.Add(v);
+            ) => vertices.Add(v);
 
             public void AddTriangle
             (
                 int v1,
                 int v2,
                 int v3
-            ) => _primitives.Add(new((v1, v2, v3)));
+            ) => primitives.Add(new((v1, v2, v3)));
 
             public void AddInstance
             (
                 Instance i
-            ) => _instances.Add(ref i);
+            ) => instances.Add(ref i);
 
             public void AddMesh
             (
@@ -125,16 +130,16 @@ public class EffectMesh : IDisposable
                 int numPrimitives,
                 int firstInstance,
                 int numInstances
-            ) => _data._meshes.Add
+            ) => data.meshes.Add
                 (new(firstVertex, firstPrimitive, numPrimitives, firstInstance, numInstances));
         }
 
-        private RenderBuffer<Vector3>  _vertexBuffer;
-        private RenderBuffer<Triangle> _primBuffer;
-        private RenderBuffer<Instance> _instanceBuffer;
-        private List<Mesh>             _meshes = new();
+        private readonly RenderBuffer<Vector3>  vertexBuffer;
+        private readonly RenderBuffer<Triangle> primBuffer;
+        private readonly RenderBuffer<Instance> instanceBuffer;
+        private readonly List<Mesh>             meshes = [];
 
-        public IReadOnlyList<Mesh> Meshes => _meshes;
+        public IReadOnlyList<Mesh> Meshes => meshes;
 
         public Data
         (
@@ -145,16 +150,17 @@ public class EffectMesh : IDisposable
             bool          dynamic
         )
         {
-            _vertexBuffer   = new(ctx, maxVertices, BindFlags.VertexBuffer, dynamic);
-            _primBuffer     = new(ctx, maxPrimitives, BindFlags.IndexBuffer, dynamic);
-            _instanceBuffer = new(ctx, maxInstances, BindFlags.VertexBuffer, dynamic);
+            vertexBuffer   = new(ctx, maxVertices, BindFlags.VertexBuffer, dynamic);
+            primBuffer     = new(ctx, maxPrimitives, BindFlags.IndexBuffer, dynamic);
+            instanceBuffer = new(ctx, maxInstances, BindFlags.VertexBuffer, dynamic);
         }
 
         public void Dispose()
         {
-            _vertexBuffer.Dispose();
-            _primBuffer.Dispose();
-            _instanceBuffer.Dispose();
+            vertexBuffer.Dispose();
+            primBuffer.Dispose();
+            instanceBuffer.Dispose();
+            GC.SuppressFinalize(this);
         }
 
         public Builder Map
@@ -171,14 +177,14 @@ public class EffectMesh : IDisposable
             ctx.Context.InputAssembler.SetVertexBuffers
             (
                 0,
-                new VertexBufferBinding(_vertexBuffer.Buffer,   _vertexBuffer.ElementSize,   0),
-                new VertexBufferBinding(_instanceBuffer.Buffer, _instanceBuffer.ElementSize, 0)
+                new VertexBufferBinding(vertexBuffer.Buffer,   vertexBuffer.ElementSize,   0),
+                new VertexBufferBinding(instanceBuffer.Buffer, instanceBuffer.ElementSize, 0)
             );
-            ctx.Context.InputAssembler.SetIndexBuffer(_primBuffer.Buffer, Format.R32_UInt, 0);
+            ctx.Context.InputAssembler.SetIndexBuffer(primBuffer.Buffer, Format.R32_UInt, 0);
         }
 
         // draw custom mesh; assumes both effect and data were bound
-        public void DrawManual
+        public static void DrawManual
         (
             RenderContext ctx,
             Mesh          mesh
@@ -194,7 +200,7 @@ public class EffectMesh : IDisposable
         )
         {
             Bind(ctx);
-            foreach (var m in _meshes.Skip(firstMesh).Take(numMeshes))
+            foreach (var m in meshes.Skip(firstMesh).Take(numMeshes))
                 DrawManual(ctx, m);
         }
 
@@ -204,17 +210,17 @@ public class EffectMesh : IDisposable
         )
         {
             Bind(ctx);
-            foreach (var m in _meshes)
+            foreach (var m in meshes)
                 DrawManual(ctx, m);
         }
     }
 
-    private Buffer          _constantBuffer;
-    private InputLayout     _il;
-    private VertexShader    _vs;
-    private PixelShader     _psUnlit;
-    private PixelShader     _ps;
-    private RasterizerState _rsWireframe;
+    private readonly Buffer          constantBuffer;
+    private readonly InputLayout     il;
+    private readonly VertexShader    vs;
+    private readonly PixelShader     psUnlit;
+    private readonly PixelShader     ps;
+    private readonly RasterizerState rsWireframe;
 
     public EffectMesh
     (
@@ -222,97 +228,119 @@ public class EffectMesh : IDisposable
         IPluginLog    log
     )
     {
-        var shader = """
-                     struct Vertex
-                     {
-                         float3 pos : Position;
-                     };
+        const string SHADER = """
+                              struct Vertex
+                              {
+                                  float3 pos : Position;
+                              };
 
-                     struct Instance
-                     {
-                         float4 worldColX : World0;
-                         float4 worldColY : World1;
-                         float4 worldColZ : World2;
-                         float4 color : Color;
-                     };
+                              struct Instance
+                              {
+                                  float4 worldColX : World0;
+                                  float4 worldColY : World1;
+                                  float4 worldColZ : World2;
+                                  float4 color : Color;
+                              };
 
-                     struct VSOutput
-                     {
-                         float3 relPos : Position;
-                         float4 color : Color;
-                         float4 projPos : SV_Position;
-                     };
+                              struct VSOutput
+                              {
+                                  float3 worldPos : TexCoord0;
+                                  float3 relPos : Position;
+                                  float4 color : Color;
+                                  float4 projPos : SV_Position;
+                              };
 
-                     struct Constants
-                     {
-                         float4x4 viewProj;
-                         float3 cameraPos;
-                         float lightingWorldYThreshold;
-                     };
-                     Constants k : register(c0);
+                              struct Constants
+                              {
+                                  float4x4 viewProj;
+                                  float3 cameraPos;
+                                  float lightingWorldYThreshold;
+                                  float3 clipCenter;
+                                  float clipMaxHorizontalDistSq;
+                                  float clipMaxVerticalDist;
+                                  float3 padding;
+                              };
+                              Constants k : register(c0);
 
-                     VSOutput vs(Vertex v, Instance i)
-                     {
-                         VSOutput res;
-                         float4 lp = float4(v.pos, 1.0);
-                         float wx = dot(lp, i.worldColX);
-                         float wy = dot(lp, i.worldColY);
-                         float wz = dot(lp, i.worldColZ);
-                         res.relPos = float3(wx, wy, wz) - k.cameraPos;
-                         res.color = i.color;
-                         res.projPos = mul(float4(wx, wy, wz, 1), k.viewProj);
-                         return res;
-                     }
+                              VSOutput vs(Vertex v, Instance i)
+                              {
+                                  VSOutput res;
+                                  float4 lp = float4(v.pos, 1.0);
+                                  float wx = dot(lp, i.worldColX);
+                                  float wy = dot(lp, i.worldColY);
+                                  float wz = dot(lp, i.worldColZ);
+                                  res.worldPos = float3(wx, wy, wz);
+                                  res.relPos = res.worldPos - k.cameraPos;
+                                  res.color = i.color;
+                                  res.projPos = mul(float4(wx, wy, wz, 1), k.viewProj);
+                                  return res;
+                              }
 
-                     float4 psUnlit(VSOutput input) : SV_Target
-                     {
-                         return input.color;
-                     }
+                              float4 psUnlit(VSOutput input) : SV_Target
+                              {
+                                  if (k.clipMaxHorizontalDistSq > 0.0)
+                                  {
+                                      float3 delta = input.worldPos - k.clipCenter;
+                                      float horizDistSq = delta.x * delta.x + delta.z * delta.z;
+                                      if (horizDistSq > k.clipMaxHorizontalDistSq || abs(delta.y) > k.clipMaxVerticalDist)
+                                          discard;
+                                  }
 
-                     float4 ps(VSOutput input) : SV_Target
-                     {
-                         // calculate world-space triangle normal
-                         float3 ab = ddx(input.relPos);
-                         float3 ac = ddy(input.relPos);
-                         float3 normal = normalize(cross(ab, ac));
+                                  return input.color;
+                              }
 
-                         // lighting calculations are taken from recast demo
-                         float tint = 0.216 * (2 + normal.x + normal.z);
-                         float3 lighting = float3(tint, tint, tint);
-                         if (-normal.y < k.lightingWorldYThreshold)
-                             lighting = /*float3(0,0,0);*/lerp(lighting, float3(0.45, 0.15, 0), 0.4);
+                              float4 ps(VSOutput input) : SV_Target
+                              {
+                                  if (k.clipMaxHorizontalDistSq > 0.0)
+                                  {
+                                      float3 delta = input.worldPos - k.clipCenter;
+                                      float horizDistSq = delta.x * delta.x + delta.z * delta.z;
+                                      if (horizDistSq > k.clipMaxHorizontalDistSq || abs(delta.y) > k.clipMaxVerticalDist)
+                                          discard;
+                                  }
 
-                         float4 color = input.color;
-                         color.rgb *= lighting;
+                                  // calculate world-space triangle normal
+                                  float3 ab = ddx(input.relPos);
+                                  float3 ac = ddy(input.relPos);
+                                  float3 normal = normalize(cross(ab, ac));
 
-                         // to give some idea of depth, attenuate color by z-based 'fog'
-                         //float fogStart = 0.1;
-                         //float fogEnd = 1.25;
-                         //float fogFactor = saturate((input.projPos.w / 500 - fogStart) / (fogEnd - fogStart));
-                         //float fogFactor = input.projPos.w < 100 ? 0 : 1;
-                         //float3 color = lerp(input.color.rgb, float3(0.3, 0.3, 0.32), fogFactor);
-                         //return float4(color, input.color.a);
-                         return color;
-                     }
-                     """;
-        var vs = ShaderBytecode.Compile(shader, "vs", "vs_5_0");
-        log.Debug($"VS compile: {vs.Message}");
-        _vs = new(ctx.Device, vs.Bytecode);
+                                  // lighting calculations are taken from recast demo
+                                  float tint = 0.216 * (2 + normal.x + normal.z);
+                                  float3 lighting = float3(tint, tint, tint);
+                                  if (-normal.y < k.lightingWorldYThreshold)
+                                      lighting = /*float3(0,0,0);*/lerp(lighting, float3(0.45, 0.15, 0), 0.4);
 
-        var psUnlit = ShaderBytecode.Compile(shader, "psUnlit", "ps_5_0");
-        log.Debug($"PS Unlit compile: {psUnlit.Message}");
-        _psUnlit = new(ctx.Device, psUnlit.Bytecode);
+                                  float4 color = input.color;
+                                  color.rgb *= lighting;
 
-        var ps = ShaderBytecode.Compile(shader, "ps", "ps_5_0");
-        log.Debug($"PS compile: {ps.Message}");
-        _ps = new(ctx.Device, ps.Bytecode);
+                                  // to give some idea of depth, attenuate color by z-based 'fog'
+                                  //float fogStart = 0.1;
+                                  //float fogEnd = 1.25;
+                                  //float fogFactor = saturate((input.projPos.w / 500 - fogStart) / (fogEnd - fogStart));
+                                  //float fogFactor = input.projPos.w < 100 ? 0 : 1;
+                                  //float3 color = lerp(input.color.rgb, float3(0.3, 0.3, 0.32), fogFactor);
+                                  //return float4(color, input.color.a);
+                                  return color;
+                              }
+                              """;
+        var vsCode = ShaderBytecode.Compile(SHADER, "vs", "vs_5_0");
+        log.Debug($"VS compile: {vsCode.Message}");
+        vs = new(ctx.Device, vsCode.Bytecode);
 
-        _constantBuffer = new(ctx.Device, 4 * 64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+        var psUnlitCode = ShaderBytecode.Compile(SHADER, "psUnlit", "ps_5_0");
+        log.Debug($"PS Unlit compile: {psUnlitCode.Message}");
+        psUnlit = new(ctx.Device, psUnlitCode.Bytecode);
 
-        _il = new
+        var psCode = ShaderBytecode.Compile(SHADER, "ps", "ps_5_0");
+        log.Debug($"PS compile: {psCode.Message}");
+        ps = new(ctx.Device, psCode.Bytecode);
+
+        constantBuffer = new(ctx.Device, 4 * 64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+
+        il = new
         (
             ctx.Device,
-            vs.Bytecode,
+            vsCode.Bytecode,
             [
                 new InputElement("Position", 0, Format.R32G32B32_Float,    0),
                 new InputElement("World",    0, Format.R32G32B32A32_Float, -1, 1, InputClassification.PerInstanceData, 1),
@@ -324,16 +352,18 @@ public class EffectMesh : IDisposable
 
         var rsDesc = RasterizerStateDescription.Default();
         rsDesc.FillMode = FillMode.Wireframe;
-        _rsWireframe    = new(ctx.Device, rsDesc);
+        rsWireframe     = new(ctx.Device, rsDesc);
     }
 
     public void Dispose()
     {
-        _constantBuffer.Dispose();
-        _il.Dispose();
-        _vs.Dispose();
-        _ps.Dispose();
-        _rsWireframe.Dispose();
+        constantBuffer.Dispose();
+        il.Dispose();
+        vs.Dispose();
+        psUnlit.Dispose();
+        ps.Dispose();
+        rsWireframe.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     public void UpdateConstants
@@ -343,7 +373,7 @@ public class EffectMesh : IDisposable
     )
     {
         consts.ViewProj = Matrix4x4.Transpose(consts.ViewProj);
-        ctx.Context.UpdateSubresource(ref consts, _constantBuffer);
+        ctx.Context.UpdateSubresource(ref consts, constantBuffer);
     }
 
     public void Bind
@@ -354,18 +384,19 @@ public class EffectMesh : IDisposable
     )
     {
         ctx.Context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
-        ctx.Context.InputAssembler.InputLayout       = _il;
-        ctx.Context.VertexShader.Set(_vs);
-        ctx.Context.VertexShader.SetConstantBuffer(0, _constantBuffer);
-        if (wireframe)
-            ctx.Context.Rasterizer.State = _rsWireframe;
+        ctx.Context.InputAssembler.InputLayout       = il;
+        ctx.Context.VertexShader.Set(vs);
+        ctx.Context.VertexShader.SetConstantBuffer(0, constantBuffer);
+        ctx.Context.Rasterizer.State = wireframe ?
+                                           rsWireframe :
+                                           null;
         ctx.Context.PixelShader.Set
         (
             unlit ?
-                _psUnlit :
-                _ps
+                psUnlit :
+                ps
         );
-        ctx.Context.PixelShader.SetConstantBuffer(0, _constantBuffer);
+        ctx.Context.PixelShader.SetConstantBuffer(0, constantBuffer);
     }
 
     // shortcut to bind + draw

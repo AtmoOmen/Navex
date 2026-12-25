@@ -22,6 +22,7 @@ public unsafe class DebugDrawer : IDisposable
     public RenderContext  RenderContext { get; init; } = new();
     public RenderTarget?  RenderTarget  { get; private set; }
     public EffectMesh?    EffectMesh    { get; init; }
+    public EffectLine?    EffectLine    { get; init; }
 
     public Vector3   Origin;
     public Matrix4x4 View;
@@ -32,9 +33,17 @@ public unsafe class DebugDrawer : IDisposable
     public float     CameraAltitude; // facing horizontally = 0, facing down = pi/4, facing up = -pi/4
     public Vector2   ViewportSize;
 
-    private readonly List<(Vector2 from, Vector2 to, uint col, int thickness)> _viewportLines   = [];
-    private readonly List<(Vector2 center, float radius, uint color)>          _viewportCircles = [];
-    private readonly List<(Vector2 pos, uint color, string text)>              _viewportTexts   = [];
+    private readonly List<(Vector2 from, Vector2 to, uint col, int thickness)> viewportLines   = [];
+    private readonly List<(Vector2 center, float radius, uint color)>          viewportCircles = [];
+    private readonly List<(Vector2 pos, uint color, string text)>              viewportTexts   = [];
+
+    private Vector2 viewportPos;
+    private Vector4 frustumLeft;
+    private Vector4 frustumRight;
+    private Vector4 frustumBottom;
+    private Vector4 frustumTop;
+    private Vector4 frustumNear;
+    private bool    meshSurfaceActive;
 
     public DebugDrawer
     (
@@ -48,6 +57,7 @@ public unsafe class DebugDrawer : IDisposable
         try
         {
             EffectMesh = new(RenderContext, log);
+            EffectLine = new(RenderContext, log);
         }
         catch (Exception ex)
         {
@@ -57,20 +67,19 @@ public unsafe class DebugDrawer : IDisposable
 
     public void Dispose()
     {
+        EffectLine?.Dispose();
         EffectMesh?.Dispose();
         RenderTarget?.Dispose();
         RenderContext.Dispose();
         GC.SuppressFinalize(this);
     }
 
-    private bool _meshSurfaceActive;
-
     public void StartFrame
     (
         bool prepareMeshSurface = true
     )
     {
-        _meshSurfaceActive = false;
+        meshSurfaceActive = false;
 
         var controlCamera = CameraManager.Instance()->GetActiveCamera();
         var renderCamera = controlCamera != null ?
@@ -96,13 +105,73 @@ public unsafe class DebugDrawer : IDisposable
             CameraAltitude = MathF.Asin(View.M23);
             var device = Device.Instance();
             ViewportSize = new(device->Width, device->Height);
+
+            frustumLeft   = new(ViewProj.M14 + ViewProj.M11, ViewProj.M24 + ViewProj.M21, ViewProj.M34 + ViewProj.M31, ViewProj.M44 + ViewProj.M41);
+            frustumRight  = new(ViewProj.M14 - ViewProj.M11, ViewProj.M24 - ViewProj.M21, ViewProj.M34 - ViewProj.M31, ViewProj.M44 - ViewProj.M41);
+            frustumBottom = new(ViewProj.M14 + ViewProj.M12, ViewProj.M24 + ViewProj.M22, ViewProj.M34 + ViewProj.M32, ViewProj.M44 + ViewProj.M42);
+            frustumTop    = new(ViewProj.M14 - ViewProj.M12, ViewProj.M24 - ViewProj.M22, ViewProj.M34 - ViewProj.M32, ViewProj.M44 - ViewProj.M42);
+            frustumNear   = -NearPlane;
         }
+
+        viewportPos = ImGuiHelpers.MainViewport.Pos;
 
         if (!prepareMeshSurface  ||
             ViewportSize.X <= 0f ||
             ViewportSize.Y <= 0f)
             return;
 
+        ClearDistanceClip();
+
+        if (RenderTarget      == null ||
+            RenderTarget.Size != ViewportSize)
+        {
+            RenderTarget?.Dispose();
+            RenderTarget = new(RenderContext, (int)ViewportSize.X, (int)ViewportSize.Y);
+        }
+
+        RenderTarget.Bind(RenderContext);
+        meshSurfaceActive = true;
+    }
+
+    public void SetDistanceClip
+    (
+        Vector3 center,
+        float   maxHorizontalDistance,
+        float   maxVerticalDistance
+    )
+    {
+        var maxHorizontalDistSq = maxHorizontalDistance * maxHorizontalDistance;
+
+        EffectMesh?.UpdateConstants
+        (
+            RenderContext,
+            new()
+            {
+                ViewProj                = ViewProj,
+                CameraPos               = Origin,
+                LightingWorldYThreshold = 55.Degrees().Cos(),
+                ClipCenter              = center,
+                ClipMaxHorizontalDistSq = maxHorizontalDistSq,
+                ClipMaxVerticalDist     = maxVerticalDistance
+            }
+        );
+
+        EffectLine?.UpdateConstants
+        (
+            RenderContext,
+            new()
+            {
+                ViewProj                = ViewProj,
+                CameraPos               = Origin,
+                ClipCenter              = center,
+                ClipMaxHorizontalDistSq = maxHorizontalDistSq,
+                ClipMaxVerticalDist     = maxVerticalDistance
+            }
+        );
+    }
+
+    public void ClearDistanceClip()
+    {
         EffectMesh?.UpdateConstants
         (
             RenderContext,
@@ -114,52 +183,62 @@ public unsafe class DebugDrawer : IDisposable
             }
         );
 
-        if (RenderTarget      == null ||
-            RenderTarget.Size != ViewportSize)
-        {
-            RenderTarget?.Dispose();
-            RenderTarget = new(RenderContext, (int)ViewportSize.X, (int)ViewportSize.Y);
-        }
-
-        RenderTarget.Bind(RenderContext);
-        _meshSurfaceActive = true;
+        EffectLine?.UpdateConstants
+        (
+            RenderContext,
+            new()
+            {
+                ViewProj  = ViewProj,
+                CameraPos = Origin
+            }
+        );
     }
+
+    public bool IsBoundsVisible
+    (
+        Vector3 min,
+        Vector3 max
+    ) =>
+        IsBoundsOnPositiveSide(frustumNear,   min, max) &&
+        IsBoundsOnPositiveSide(frustumLeft,   min, max) &&
+        IsBoundsOnPositiveSide(frustumRight,  min, max) &&
+        IsBoundsOnPositiveSide(frustumBottom, min, max) &&
+        IsBoundsOnPositiveSide(frustumTop,    min, max);
 
     public void EndFrame()
     {
-        var hasOverlay = _meshSurfaceActive         ||
-                         _viewportLines.Count   > 0 ||
-                         _viewportCircles.Count > 0 ||
-                         _viewportTexts.Count   > 0;
+        var hasOverlay = meshSurfaceActive         ||
+                         viewportLines.Count   > 0 ||
+                         viewportCircles.Count > 0 ||
+                         viewportTexts.Count   > 0;
 
         if (!hasOverlay)
             return;
 
-        var dl          = ImGui.GetForegroundDrawList();
-        var viewportPos = ImGuiHelpers.MainViewport.Pos;
+        var dl = ImGui.GetForegroundDrawList();
 
-        if (_meshSurfaceActive)
+        if (meshSurfaceActive)
         {
             RenderContext.Execute();
 
             if (RenderTarget != null)
                 dl.AddImage(RenderTarget.ImguiHandle, viewportPos, viewportPos + new Vector2(RenderTarget.Size.X, RenderTarget.Size.Y));
 
-            _meshSurfaceActive = false;
+            meshSurfaceActive = false;
         }
 
-        foreach (var l in _viewportLines)
+        foreach (var l in viewportLines)
             dl.AddLine(l.from, l.to, l.col, l.thickness);
 
-        foreach (var c in _viewportCircles)
+        foreach (var c in viewportCircles)
             dl.AddCircleFilled(c.center, c.radius, c.color);
 
-        foreach (var t in _viewportTexts)
+        foreach (var t in viewportTexts)
             dl.AddText(t.pos, t.color, t.text);
 
-        _viewportLines.Clear();
-        _viewportCircles.Clear();
-        _viewportTexts.Clear();
+        viewportLines.Clear();
+        viewportCircles.Clear();
+        viewportTexts.Clear();
     }
 
     public void DrawWorldLine
@@ -170,8 +249,20 @@ public unsafe class DebugDrawer : IDisposable
         int     thickness = 1
     )
     {
-        if (ClipLineToNearPlane(ref start, ref end))
-            _viewportLines.Add((WorldToScreen(start), WorldToScreen(end), color, thickness));
+        if (!ClipLineToNearPlane(ref start, ref end))
+            return;
+
+        var screenStart = WorldToScreen(start);
+        var screenEnd   = WorldToScreen(end);
+        var vpMax       = viewportPos + ViewportSize;
+
+        if ((screenStart.X < viewportPos.X && screenEnd.X < viewportPos.X) ||
+            (screenStart.X > vpMax.X       && screenEnd.X > vpMax.X)       ||
+            (screenStart.Y < viewportPos.Y && screenEnd.Y < viewportPos.Y) ||
+            (screenStart.Y > vpMax.Y       && screenEnd.Y > vpMax.Y))
+            return;
+
+        viewportLines.Add((screenStart, screenEnd, color, thickness));
     }
 
     public void DrawWorldPolygon
@@ -185,7 +276,7 @@ public unsafe class DebugDrawer : IDisposable
             DrawWorldLine(a, b, color, thickness);
     }
 
-    public void DrawWorldAABB
+    public void DrawWorldAabb
     (
         Vector3 origin,
         Vector3 halfSize,
@@ -217,12 +308,12 @@ public unsafe class DebugDrawer : IDisposable
         DrawWorldLine(bab, bbb, color, thickness);
     }
 
-    public void DrawWorldAABB
+    public void DrawWorldAabb
     (
         AABB aabb,
         uint color,
         int  thickness = 1
-    ) => DrawWorldAABB
+    ) => DrawWorldAabb
         ((aabb.Min + aabb.Max) * 0.5f, (aabb.Max - aabb.Min) * 0.5f, color, thickness);
 
     public void DrawWorldCylinder
@@ -322,7 +413,7 @@ public unsafe class DebugDrawer : IDisposable
 
         var ps = WorldToScreen(p);
         foreach (var (from, to) in AdjacentPairs(SampleCircle(ps, radius, 1)))
-            _viewportLines.Add((from, to, color, thickness));
+            viewportLines.Add((from, to, color, thickness));
     }
 
     public void DrawWorldPointFilled
@@ -334,7 +425,7 @@ public unsafe class DebugDrawer : IDisposable
     {
         if (Vector4.Dot(new(p, 1), NearPlane) >= 0)
             return;
-        _viewportCircles.Add((WorldToScreen(p), radius, color));
+        viewportCircles.Add((WorldToScreen(p), radius, color));
     }
 
     public void DrawWorldText
@@ -347,7 +438,7 @@ public unsafe class DebugDrawer : IDisposable
         if (string.IsNullOrWhiteSpace(text) || Vector4.Dot(new(p, 1), NearPlane) >= 0)
             return;
 
-        _viewportTexts.Add((WorldToScreen(p), color, text));
+        viewportTexts.Add((WorldToScreen(p), color, text));
     }
 
     public bool TryWorldToScreen
@@ -384,8 +475,8 @@ public unsafe class DebugDrawer : IDisposable
         var qs = WorldToScreen(q);
         var d  = Vector2.Normalize(qs - ps) * l;
         var n  = new Vector2(-d.Y, d.X)     * 0.5f;
-        _viewportLines.Add((ps, ps     + d + n, color, thickness));
-        _viewportLines.Add((ps, ps + d - n, color, thickness));
+        viewportLines.Add((ps, ps     + d + n, color, thickness));
+        viewportLines.Add((ps, ps + d - n, color, thickness));
     }
 
     public void DrawWorldArc
@@ -403,23 +494,23 @@ public unsafe class DebugDrawer : IDisposable
         var len   = delta.Length();
         h *= len;
 
-        const int   NumPoints = 8;
-        const float u0        = 0.05f;
-        const float du        = (1.0f - (u0 * 2)) / NumPoints;
-        var         from      = Eval(a, delta, u0);
+        const int   NUM_POINTS = 8;
+        const float U0         = 0.05f;
+        const float DU         = (1.0f - (U0 * 2)) / NUM_POINTS;
+        var         from       = Eval(a, delta, U0);
 
         if (arrowA > 1)
-            DrawWorldArrowPoint(from, Eval(a, delta, 2 * u0), arrowA, color, thickness);
+            DrawWorldArrowPoint(from, Eval(a, delta, 2 * U0), arrowA, color, thickness);
 
-        for (var i = 1; i <= NumPoints; ++i)
+        for (var i = 1; i <= NUM_POINTS; ++i)
         {
-            var to = Eval(a, delta, u0 + (i * du));
+            var to = Eval(a, delta, U0 + (i * DU));
             DrawWorldLine(from, to, color, thickness);
             from = to;
         }
 
         if (arrowB > 1)
-            DrawWorldArrowPoint(from, Eval(a, delta, 1 - (2 * u0)), arrowB, color, thickness);
+            DrawWorldArrowPoint(from, Eval(a, delta, 1 - (2 * U0)), arrowB, color, thickness);
 
         return;
 
@@ -470,7 +561,26 @@ public unsafe class DebugDrawer : IDisposable
     {
         var pp = Vector4.Transform(w, ViewProj);
         var iw = 1 / pp.W;
-        return new Vector2(0.5f * ViewportSize.X * (1 + (pp.X * iw)), 0.5f * ViewportSize.Y * (1 - (pp.Y * iw))) + ImGuiHelpers.MainViewport.Pos;
+        return new Vector2(0.5f * ViewportSize.X * (1 + (pp.X * iw)), 0.5f * ViewportSize.Y * (1 - (pp.Y * iw))) + viewportPos;
+    }
+
+    private static bool IsBoundsOnPositiveSide
+    (
+        Vector4 plane,
+        Vector3 min,
+        Vector3 max
+    )
+    {
+        var px = plane.X >= 0f ?
+                     max.X :
+                     min.X;
+        var py = plane.Y >= 0f ?
+                     max.Y :
+                     min.Y;
+        var pz = plane.Z >= 0f ?
+                     max.Z :
+                     min.Z;
+        return (plane.X * px) + (plane.Y * py) + (plane.Z * pz) + plane.W >= 0f;
     }
 
     private static IEnumerable<(T, T)> AdjacentPairs<T>

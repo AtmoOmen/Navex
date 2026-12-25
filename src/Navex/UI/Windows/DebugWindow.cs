@@ -419,7 +419,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
             "常驻 3D 可视化图层",
             () =>
             {
-                ImGui.Checkbox("常驻显示地面导航网格 (Detour)", ref showGroundMeshOverlay);
+                ImGui.Checkbox("常驻显示地面导航网格", ref showGroundMeshOverlay);
 
                 if (showGroundMeshOverlay)
                 {

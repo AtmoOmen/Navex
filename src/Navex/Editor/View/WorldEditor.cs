@@ -368,7 +368,7 @@ internal sealed partial class WorldEditor
                             if (!collision.IsBoundsWithinEditorRenderDistance(bounds.ToGame()))
                                 continue;
 
-                            drawer.DrawWorldAABB(bounds.ToGame(), color, 2);
+                            drawer.DrawWorldAabb(bounds.ToGame(), color, 2);
                             var box = new BoundingBox(bounds.Min.AsPoint(), bounds.Max.AsPoint());
 
                             if (testing                                  &&
@@ -431,7 +431,7 @@ internal sealed partial class WorldEditor
                     drawer.DrawWorldLine(link.Start, link.End, PREVIEW, 4);
                     break;
                 case DraftSceneInstancePatch:
-                    drawer.DrawWorldAABB(hoveredBounds.ToGame(), PREVIEW, 3);
+                    drawer.DrawWorldAabb(hoveredBounds.ToGame(), PREVIEW, 3);
                     break;
             }
 
@@ -571,7 +571,7 @@ internal sealed partial class WorldEditor
             if (!collision.IsBoundsWithinEditorRenderDistance(bounds.ToGame()))
                 return float.PositiveInfinity;
 
-            drawer.DrawWorldAABB(bounds.ToGame(), color, 2);
+            drawer.DrawWorldAabb(bounds.ToGame(), color, 2);
             var box = new BoundingBox(bounds.Min.AsPoint(), bounds.Max.AsPoint());
             if (ray.HasValue &&
                 ray.Value.Intersects(ref box, out float hit))

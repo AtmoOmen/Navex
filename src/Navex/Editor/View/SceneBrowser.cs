@@ -139,7 +139,7 @@ internal sealed class SceneBrowser
         var position = ray.Position + (ray.Direction * nearest.Distance);
         var point    = new Vector3(position.X, position.Y, position.Z);
         collision.VisualizeInstance(target.Mesh, collider, new(0.12f, 0.9f, 1, 0.4f));
-        drawer.DrawWorldAABB(collider.WorldBounds.ToGame(), PREVIEW, 2);
+        drawer.DrawWorldAabb(collider.WorldBounds.ToGame(), PREVIEW, 2);
         drawer.DrawWorldTriangle
         (
             collider.WorldTransform.TransformCoordinate(surface.Vertices[triangle.V1]),
@@ -254,7 +254,7 @@ internal sealed class SceneBrowser
             instanceIndex = Math.Clamp(instanceIndex, 0, mesh.Instances.Count - 1);
             instance      = mesh.Instances[instanceIndex];
             collision.VisualizeInstance(mesh, instance, new(1, 0.75f, 0.2f, 0.35f));
-            drawer.DrawWorldAABB(instance.WorldBounds.ToGame(), HIGHLIGHT, 2);
+            drawer.DrawWorldAabb(instance.WorldBounds.ToGame(), HIGHLIGHT, 2);
             ImGui.TextWrapped($"ID {instance.ID:X} · 材质 {instance.Material:X} · 掩码 {instance.MaterialMask:X}");
             ImGui.TextWrapped($"位置 {instance.WorldTransform.Row3:F2}\n设置 {instance.ForceSetPrimFlags} · 清除 {instance.ForceClearPrimFlags}");
         }
