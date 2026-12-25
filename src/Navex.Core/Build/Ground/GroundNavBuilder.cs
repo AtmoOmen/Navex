@@ -503,7 +503,9 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 walkableDetourRatio: DROP_DOWN_WALKABLE_DETOUR_RATIO,
                 walkableDetourMargin: DROP_DOWN_WALKABLE_DETOUR_MARGIN,
                 sampleSpacing: DROP_DOWN_SAMPLE_SPACING,
-                adjacentMergeDistance: DROP_DOWN_ADJACENT_MERGE_DIST
+                adjacentMergeDistance: DROP_DOWN_ADJACENT_MERGE_DIST,
+                edgeSampleStep: WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+                radialScanStep: WorldCharacterPhysics.COLLISION_SPHERE_RADIUS
             );
             var dropDownLinks = jumpLinkBuilder.Build(dropConfig, DtJumpLinkType.EDGE_CLIMB_DOWN);
             var addStart      = Stopwatch.GetTimestamp();
@@ -547,7 +549,9 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 UPWARD_JUMP_WALKABLE_DETOUR_RATIO,
                 UPWARD_JUMP_WALKABLE_DETOUR_MARGIN,
                 UPWARD_JUMP_SAMPLE_SPACING,
-                UPWARD_JUMP_ADJACENT_MERGE_DIST
+                UPWARD_JUMP_ADJACENT_MERGE_DIST,
+                WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
+                WorldCharacterPhysics.COLLISION_SPHERE_RADIUS
             );
             var upwardLinks = jumpLinkBuilder.Build(upwardConfig, DtJumpLinkType.EDGE_CLIMB_UP);
             var addStart    = Stopwatch.GetTimestamp();
