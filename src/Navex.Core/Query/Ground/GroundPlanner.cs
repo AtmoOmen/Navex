@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using Navex.Core.Build.Ground.Enums;
@@ -13,26 +15,6 @@ using static DtDetour;
 
 public sealed class GroundPlanner : IGroundPlanner
 {
-    private const int MAX_SEARCH_ITERATIONS = 262144;
-
-    private const int MAX_STRAIGHT_PATH_POINTS = 2048;
-
-    private const float AVOIDANCE_PENALTY_SCALE = 8f;
-
-    private static readonly DtQueryDefaultFilter GroundSnapFilter = new
-    (
-        (int)(NavmeshPolyFlags.Ground | NavmeshPolyFlags.Water),
-        (int)NavmeshPolyFlags.Unreachable,
-        []
-    );
-
-    private static readonly DtQueryDefaultFilter TraversableFilter = new
-    (
-        (int)NavmeshPolyFlags.AllTraversable,
-        (int)NavmeshPolyFlags.Unreachable,
-        []
-    );
-
     private readonly record struct OverlayEdge
     (
         long        TargetPolyRef,
@@ -42,29 +24,19 @@ public sealed class GroundPlanner : IGroundPlanner
         float       Cost
     );
 
-    private sealed class SearchNode
-    (
-        long         polyRef,
-        Vector3      position,
-        long         parentPolyRef,
-        OverlayEdge? incomingOverlay,
-        float        g,
-        float        f
-    )
+    private struct SearchNode
     {
-        public long PolyRef { get; } = polyRef;
+        public long PolyRef;
 
-        public Vector3 Position { get; set; } = position;
+        public Vector3 Position;
 
-        public long ParentPolyRef { get; set; } = parentPolyRef;
+        public int ParentIndex;
 
-        public OverlayEdge? IncomingOverlay { get; set; } = incomingOverlay;
+        public OverlayEdge? IncomingOverlay;
 
-        public float G { get; set; } = g;
+        public float G;
 
-        public float F { get; set; } = f;
-
-        public bool Closed { get; set; }
+        public bool Closed;
     }
 
     private readonly record struct PathTraceItem
@@ -116,14 +88,25 @@ public sealed class GroundPlanner : IGroundPlanner
 
         var overlayMap = BuildOverlayAdjacency(query, links, cancel);
 
-        var openSet   = new PriorityQueue<long, float>();
-        var nodes     = new Dictionary<long, SearchNode>(512);
-        var startH    = Vector3.Distance(startSys, endSys);
-        var startNode = new SearchNode(startRef, startSys, 0, null, 0f, startH);
-        nodes[startRef] = startNode;
-        openSet.Enqueue(startRef, startH);
+        var openSet     = new PriorityQueue<int, float>();
+        var nodes       = new List<SearchNode>(512);
+        var nodeIndices = new Dictionary<long, int>(512);
+        var startH      = Vector3.Distance(startSys, endSys);
 
-        var bestNode       = startNode;
+        nodes.Add
+        (
+            new()
+            {
+                PolyRef     = startRef,
+                Position    = startSys,
+                ParentIndex = -1,
+                G           = 0f
+            }
+        );
+        nodeIndices[startRef] = 0;
+        openSet.Enqueue(0, startH);
+
+        var bestNodeIndex  = 0;
         var bestDistToGoal = Vector3.DistanceSquared(startSys, endSys);
         var reachedGoal    = false;
         var iterations     = 0;
@@ -135,19 +118,21 @@ public sealed class GroundPlanner : IGroundPlanner
             if ((dequeueCount++ & 255) == 0)
                 cancel.ThrowIfCancellationRequested();
 
-            var currentRef = openSet.Dequeue();
-            var current    = nodes[currentRef];
+            var currentIndex = openSet.Dequeue();
+            var nodesSpan    = CollectionsMarshal.AsSpan(nodes);
 
-            if (current.Closed)
+            if (nodesSpan[currentIndex].Closed)
                 continue;
 
             iterations++;
-            current.Closed = true;
+            nodesSpan[currentIndex].Closed = true;
 
-            if (currentRef == endRef)
+            var current = nodesSpan[currentIndex];
+
+            if (current.PolyRef == endRef)
             {
-                bestNode    = current;
-                reachedGoal = true;
+                bestNodeIndex = currentIndex;
+                reachedGoal   = true;
                 break;
             }
 
@@ -156,28 +141,33 @@ public sealed class GroundPlanner : IGroundPlanner
             if (distSq < bestDistToGoal)
             {
                 bestDistToGoal = distSq;
-                bestNode       = current;
+                bestNodeIndex  = currentIndex;
             }
 
             ExpandPhysicalNeighbors
             (
                 mesh,
                 query,
+                currentIndex,
                 current,
+                endRef,
                 endSys,
                 request.Avoidance,
                 nodes,
+                nodeIndices,
                 openSet
             );
 
-            if (overlayMap.TryGetValue(currentRef, out var overlayEdges))
+            if (overlayMap.TryGetValue(current.PolyRef, out var overlayEdges))
             {
                 ExpandOverlayNeighbors
                 (
+                    currentIndex,
                     current,
                     overlayEdges,
                     endSys,
                     nodes,
+                    nodeIndices,
                     openSet
                 );
             }
@@ -185,11 +175,21 @@ public sealed class GroundPlanner : IGroundPlanner
 
         cancel.ThrowIfCancellationRequested();
 
-        var trace = ReconstructTrace(nodes, bestNode);
+        var trace = ReconstructTrace(nodes, bestNodeIndex);
         var targetPos = reachedGoal ?
                             endSys :
-                            bestNode.Position;
-        var steps = BuildSteps(mesh, query, startSys, targetPos, trace, request.DestinationTolerance, cancel);
+                            nodes[bestNodeIndex].Position;
+        var steps = BuildSteps
+        (
+            mesh,
+            query,
+            startSys,
+            targetPos,
+            trace,
+            request.Avoidance,
+            request.DestinationTolerance,
+            cancel
+        );
 
         if (steps.Count == 0)
             return NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
@@ -216,15 +216,22 @@ public sealed class GroundPlanner : IGroundPlanner
 
     private static void ExpandPhysicalNeighbors
     (
-        DtNavMesh                    mesh,
-        DtNavMeshQuery               query,
-        SearchNode                   current,
-        Vector3                      endPos,
-        AvoidanceConstraint?         avoidance,
-        Dictionary<long, SearchNode> nodes,
-        PriorityQueue<long, float>   openSet
+        DtNavMesh                 mesh,
+        DtNavMeshQuery            query,
+        int                       currentIndex,
+        SearchNode                current,
+        long                      endRef,
+        Vector3                   endPos,
+        AvoidanceConstraint?      avoidance,
+        List<SearchNode>          nodes,
+        Dictionary<long, int>     nodeIndices,
+        PriorityQueue<int, float> openSet
     )
     {
+        var parentPolyRef = current.ParentIndex >= 0 ?
+                                nodes[current.ParentIndex].PolyRef :
+                                0;
+
         mesh.GetTileAndPolyByRefUnsafe(current.PolyRef, out var tile, out var poly);
 
         for (var linkIdx = poly.firstLink; linkIdx != DT_NULL_LINK; linkIdx = tile.links[linkIdx].next)
@@ -232,7 +239,7 @@ public sealed class GroundPlanner : IGroundPlanner
             var neighborRef = tile.links[linkIdx].refs;
 
             if (neighborRef == 0 ||
-                neighborRef == current.ParentPolyRef)
+                neighborRef == parentPolyRef)
                 continue;
 
             mesh.GetTileAndPolyByRefUnsafe(neighborRef, out var nextTile, out var nextPoly);
@@ -240,11 +247,7 @@ public sealed class GroundPlanner : IGroundPlanner
             if (!TraversableFilter.PassFilter(neighborRef, nextTile, nextPoly))
                 continue;
 
-            if (nodes.TryGetValue(neighborRef, out var existing) &&
-                existing.Closed)
-                continue;
-
-            if (!TryGetTransitionPosition(query, current.PolyRef, neighborRef, out var nextPos))
+            if (!TryGetTransitionPosition(query, current.PolyRef, neighborRef, current.Position, endPos, out var nextPos))
                 continue;
 
             var nextArea   = (NavmeshArea)nextPoly.GetArea();
@@ -253,69 +256,97 @@ public sealed class GroundPlanner : IGroundPlanner
             var avoidCost  = ComputeAvoidancePenalty(current.Position, nextPos, avoidance);
             var tentativeG = current.G + stepCost + avoidCost;
 
-            if (existing   != null &&
-                tentativeG >= existing.G)
-                continue;
+            float f;
 
-            var f = tentativeG + Vector3.Distance(nextPos, endPos);
-
-            if (existing == null)
+            if (neighborRef == endRef)
             {
-                existing           = new(neighborRef, nextPos, current.PolyRef, null, tentativeG, f);
-                nodes[neighborRef] = existing;
+                tentativeG += Vector3.Distance(nextPos, endPos) * areaWeight;
+                f          =  tentativeG;
+            }
+            else
+                f = tentativeG + Vector3.Distance(nextPos, endPos);
+
+            if (nodeIndices.TryGetValue(neighborRef, out var existingIndex))
+            {
+                var nodesSpan = CollectionsMarshal.AsSpan(nodes);
+
+                if (tentativeG + REOPEN_EPSILON >= nodesSpan[existingIndex].G)
+                    continue;
+
+                nodesSpan[existingIndex].Position        = nextPos;
+                nodesSpan[existingIndex].ParentIndex     = currentIndex;
+                nodesSpan[existingIndex].IncomingOverlay = null;
+                nodesSpan[existingIndex].G               = tentativeG;
+                nodesSpan[existingIndex].Closed          = false;
+                openSet.Enqueue(existingIndex, f);
             }
             else
             {
-                existing.Position        = nextPos;
-                existing.ParentPolyRef   = current.PolyRef;
-                existing.IncomingOverlay = null;
-                existing.G               = tentativeG;
-                existing.F               = f;
+                var newIndex = nodes.Count;
+                nodes.Add
+                (
+                    new()
+                    {
+                        PolyRef     = neighborRef,
+                        Position    = nextPos,
+                        ParentIndex = currentIndex,
+                        G           = tentativeG
+                    }
+                );
+                nodeIndices[neighborRef] = newIndex;
+                openSet.Enqueue(newIndex, f);
             }
-
-            openSet.Enqueue(neighborRef, f);
         }
     }
 
     private static void ExpandOverlayNeighbors
     (
-        SearchNode                   current,
-        List<OverlayEdge>            edges,
-        Vector3                      endPos,
-        Dictionary<long, SearchNode> nodes,
-        PriorityQueue<long, float>   openSet
+        int                       currentIndex,
+        SearchNode                current,
+        List<OverlayEdge>         edges,
+        Vector3                   endPos,
+        List<SearchNode>          nodes,
+        Dictionary<long, int>     nodeIndices,
+        PriorityQueue<int, float> openSet
     )
     {
         foreach (var edge in edges)
         {
-            if (nodes.TryGetValue(edge.TargetPolyRef, out var existing) &&
-                existing.Closed)
-                continue;
-
             var approachCost = Vector3.Distance(current.Position, edge.EntryPoint);
-            var tentativeG   = current.G + approachCost + edge.Cost;
+            var tentativeG   = current.G  + approachCost + edge.Cost;
+            var f            = tentativeG + Vector3.Distance(edge.ExitPoint, endPos);
 
-            if (existing   != null &&
-                tentativeG >= existing.G)
-                continue;
-
-            var f = tentativeG + Vector3.Distance(edge.ExitPoint, endPos);
-
-            if (existing == null)
+            if (nodeIndices.TryGetValue(edge.TargetPolyRef, out var existingIndex))
             {
-                existing                  = new(edge.TargetPolyRef, edge.ExitPoint, current.PolyRef, edge, tentativeG, f);
-                nodes[edge.TargetPolyRef] = existing;
+                var nodesSpan = CollectionsMarshal.AsSpan(nodes);
+
+                if (tentativeG + REOPEN_EPSILON >= nodesSpan[existingIndex].G)
+                    continue;
+
+                nodesSpan[existingIndex].Position        = edge.ExitPoint;
+                nodesSpan[existingIndex].ParentIndex     = currentIndex;
+                nodesSpan[existingIndex].IncomingOverlay = edge;
+                nodesSpan[existingIndex].G               = tentativeG;
+                nodesSpan[existingIndex].Closed          = false;
+                openSet.Enqueue(existingIndex, f);
             }
             else
             {
-                existing.Position        = edge.ExitPoint;
-                existing.ParentPolyRef   = current.PolyRef;
-                existing.IncomingOverlay = edge;
-                existing.G               = tentativeG;
-                existing.F               = f;
+                var newIndex = nodes.Count;
+                nodes.Add
+                (
+                    new()
+                    {
+                        PolyRef         = edge.TargetPolyRef,
+                        Position        = edge.ExitPoint,
+                        ParentIndex     = currentIndex,
+                        IncomingOverlay = edge,
+                        G               = tentativeG
+                    }
+                );
+                nodeIndices[edge.TargetPolyRef] = newIndex;
+                openSet.Enqueue(newIndex, f);
             }
-
-            openSet.Enqueue(edge.TargetPolyRef, f);
         }
     }
 
@@ -376,23 +407,20 @@ public sealed class GroundPlanner : IGroundPlanner
 
     private static List<PathTraceItem> ReconstructTrace
     (
-        Dictionary<long, SearchNode> nodes,
-        SearchNode                   goalNode
+        List<SearchNode> nodes,
+        int              goalIndex
     )
     {
         var trace         = new List<PathTraceItem>();
-        var curr          = goalNode;
+        var currIndex     = goalIndex;
         var maxTraceSteps = nodes.Count + 1;
 
-        while (trace.Count < maxTraceSteps)
+        while (currIndex   >= 0 &&
+               trace.Count < maxTraceSteps)
         {
+            var curr = nodes[currIndex];
             trace.Add(new(curr.PolyRef, curr.IncomingOverlay));
-
-            if (curr.ParentPolyRef == 0 ||
-                !nodes.TryGetValue(curr.ParentPolyRef, out var parent))
-                break;
-
-            curr = parent;
+            currIndex = curr.ParentIndex;
         }
 
         trace.Reverse();
@@ -401,13 +429,14 @@ public sealed class GroundPlanner : IGroundPlanner
 
     private static List<NavigationStep> BuildSteps
     (
-        DtNavMesh           mesh,
-        DtNavMeshQuery      query,
-        Vector3             startPos,
-        Vector3             endPos,
-        List<PathTraceItem> trace,
-        float               destinationTolerance,
-        CancellationToken   cancel
+        DtNavMesh            mesh,
+        DtNavMeshQuery       query,
+        Vector3              startPos,
+        Vector3              endPos,
+        List<PathTraceItem>  trace,
+        AvoidanceConstraint? avoidance,
+        float                destinationTolerance,
+        CancellationToken    cancel
     )
     {
         var steps        = new List<NavigationStep>();
@@ -422,7 +451,7 @@ public sealed class GroundPlanner : IGroundPlanner
             {
                 if (corridor.Count > 0)
                 {
-                    AppendCorridorSteps(mesh, query, segmentStart, overlay.EntryPoint, corridor, 0f, steps);
+                    AppendCorridorSteps(mesh, query, segmentStart, overlay.EntryPoint, corridor, avoidance, 0f, steps);
                     corridor.Clear();
                 }
 
@@ -445,7 +474,7 @@ public sealed class GroundPlanner : IGroundPlanner
         }
 
         if (corridor.Count > 0)
-            AppendCorridorSteps(mesh, query, segmentStart, endPos, corridor, destinationTolerance, steps);
+            AppendCorridorSteps(mesh, query, segmentStart, endPos, corridor, avoidance, destinationTolerance, steps);
 
         return steps;
     }
@@ -457,62 +486,158 @@ public sealed class GroundPlanner : IGroundPlanner
         Vector3              startPos,
         Vector3              endPos,
         List<long>           corridor,
+        AvoidanceConstraint? avoidance,
         float                finalTolerance,
         List<NavigationStep> steps
     )
     {
-        var       straightPath = new DtStraightPath[MAX_STRAIGHT_PATH_POINTS];
-        const int OPTIONS      = DtStraightPathOptions.DT_STRAIGHTPATH_AREA_CROSSINGS | DtStraightPathOptions.DT_STRAIGHTPATH_ALL_CROSSINGS;
+        var straightPath = new DtStraightPath[MAX_STRAIGHT_PATH_POINTS];
         var status = query.FindStraightPath
         (
             startPos.ToRecast(),
             endPos.ToRecast(),
-            [.. corridor],
+            CollectionsMarshal.AsSpan(corridor),
             corridor.Count,
             straightPath,
             out var count,
             straightPath.Length,
-            OPTIONS
+            DtStraightPathOptions.DT_STRAIGHTPATH_AREA_CROSSINGS
         );
 
         if (status.Failed() ||
             count <= 0)
         {
-            if (Vector3.DistanceSquared(startPos, endPos) > 1e-4f)
+            if (Vector3.DistanceSquared(startPos, endPos) > MIN_STEP_DISTANCE_SQ)
                 steps.Add(new(NavigationActionKind.Walk, startPos, endPos, finalTolerance));
 
             return;
         }
 
-        var prevPoint = straightPath[0].pos.ToSystem();
-        var prevRef   = straightPath[0].refs;
+        var rayBuffer = ArrayPool<long>.Shared.Rent(RAYCAST_MAX_PATH);
 
-        for (var i = 1; i < count; ++i)
+        try
         {
-            var currPoint = straightPath[i].pos.ToSystem();
-            var currRef   = straightPath[i].refs;
-            var isLast    = i == count - 1;
+            var i = 0;
 
-            if (Vector3.DistanceSquared(prevPoint, currPoint) > 1e-4f)
+            while (i < count - 1)
             {
-                var action = ResolveStepAction(mesh, prevRef);
-                steps.Add
-                (
-                    new
-                    (
-                        action,
-                        prevPoint,
-                        currPoint,
-                        isLast ?
-                            finalTolerance :
-                            0f
-                    )
-                );
-            }
+                if (!IsPureGroundWalk(mesh, straightPath[i].refs))
+                {
+                    AppendSingleStep(mesh, straightPath[i], straightPath[i + 1], i + 1 == count - 1, finalTolerance, steps);
+                    i++;
+                    continue;
+                }
 
-            prevPoint = currPoint;
-            prevRef   = currRef;
+                var runEnd = i + 1;
+
+                while (runEnd < count - 1 &&
+                       IsPureGroundWalk(mesh, straightPath[runEnd].refs))
+                    runEnd++;
+
+                if (runEnd - i <= 1)
+                {
+                    AppendSingleStep(mesh, straightPath[i], straightPath[i + 1], i + 1 == count - 1, finalTolerance, steps);
+                    i++;
+                    continue;
+                }
+
+                var anchor = i;
+
+                while (anchor < runEnd)
+                {
+                    var nextIndex = anchor + 1;
+
+                    for (var candidate = runEnd; candidate >= anchor + 2; --candidate)
+                    {
+                        if (!CanDirectWalk(query, straightPath[anchor].refs, straightPath[anchor].pos, straightPath[candidate].pos, avoidance, rayBuffer))
+                            continue;
+
+                        nextIndex = candidate;
+                        break;
+                    }
+
+                    AppendSingleStep(mesh, straightPath[anchor], straightPath[nextIndex], nextIndex == count - 1, finalTolerance, steps);
+                    anchor = nextIndex;
+                }
+
+                i = runEnd;
+            }
         }
+        finally
+        {
+            ArrayPool<long>.Shared.Return(rayBuffer);
+        }
+    }
+
+    private static void AppendSingleStep
+    (
+        DtNavMesh            mesh,
+        DtStraightPath       from,
+        DtStraightPath       to,
+        bool                 isLast,
+        float                finalTolerance,
+        List<NavigationStep> steps
+    )
+    {
+        var fromPos = from.pos.ToSystem();
+        var toPos   = to.pos.ToSystem();
+
+        if (Vector3.DistanceSquared(fromPos, toPos) <= MIN_STEP_DISTANCE_SQ)
+            return;
+
+        var action = ResolveStepAction(mesh, from.refs);
+        var tolerance = isLast ?
+                            finalTolerance :
+                            0f;
+        steps.Add(new(action, fromPos, toPos, tolerance));
+    }
+
+    private static bool IsPureGroundWalk
+    (
+        DtNavMesh mesh,
+        long      polyRef
+    )
+    {
+        if (polyRef == 0)
+            return false;
+
+        mesh.GetTileAndPolyByRefUnsafe(polyRef, out _, out var poly);
+        return poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION &&
+               (NavmeshArea)poly.GetArea() is NavmeshArea.Ground or NavmeshArea.UnlandableGround;
+    }
+
+    private static bool CanDirectWalk
+    (
+        DtNavMeshQuery       query,
+        long                 startRef,
+        RcVec3f              startPos,
+        RcVec3f              endPos,
+        AvoidanceConstraint? avoidance,
+        long[]               rayBuffer
+    )
+    {
+        if (avoidance is { IsActive: true } &&
+            ComputeAvoidancePenalty(startPos.ToSystem(), endPos.ToSystem(), avoidance) > 0f)
+            return false;
+
+        var hit = new DtRaycastHit
+        {
+            path    = rayBuffer,
+            maxPath = rayBuffer.Length
+        };
+        var status = query.Raycast(startRef, startPos, endPos, GroundOnlyFilter, 0, ref hit, 0);
+
+        if (status.Failed()    ||
+            hit.t         < 1f ||
+            hit.pathCount <= 0)
+            return false;
+
+        var lastPolyRef = rayBuffer[hit.pathCount - 1];
+
+        if (query.GetPolyHeight(lastPolyRef, endPos, out var resolvedY).Failed())
+            return false;
+
+        return MathF.Abs(resolvedY - endPos.Y) <= RAYCAST_MAX_END_DY;
     }
 
     private static NavigationActionKind ResolveStepAction
@@ -604,6 +729,8 @@ public sealed class GroundPlanner : IGroundPlanner
         DtNavMeshQuery query,
         long           fromRef,
         long           toRef,
+        Vector3        fromPos,
+        Vector3        targetPos,
         out Vector3    position
     )
     {
@@ -612,13 +739,12 @@ public sealed class GroundPlanner : IGroundPlanner
         if (query.GetPortalPoints(fromRef, toRef, out var left, out var right, out _, out _).Failed())
             return false;
 
-        var mid = new RcVec3f
-        (
-            (left.X + right.X) * 0.5f,
-            (left.Y + right.Y) * 0.5f,
-            (left.Z + right.Z) * 0.5f
-        );
-        position = mid.ToSystem();
+        var t = 0.5f;
+
+        if (DtUtils.IntersectSegSeg2D(fromPos.ToRecast(), targetPos.ToRecast(), left, right, out _, out var t2))
+            t = Math.Clamp(t2, PORTAL_INTERSECT_MIN_T, PORTAL_INTERSECT_MAX_T);
+
+        position = RcVec3f.Lerp(left, right, t).ToSystem();
         return true;
     }
 
@@ -676,4 +802,47 @@ public sealed class GroundPlanner : IGroundPlanner
 
         return PathfindStatus.Partial;
     }
+
+    #region 常量
+
+    private const int MAX_SEARCH_ITERATIONS = 262144;
+
+    private const int MAX_STRAIGHT_PATH_POINTS = 2048;
+
+    private const int RAYCAST_MAX_PATH = 512;
+
+    private const float AVOIDANCE_PENALTY_SCALE = 8f;
+
+    private const float REOPEN_EPSILON = 1e-3f;
+
+    private const float PORTAL_INTERSECT_MIN_T = 0.1f;
+
+    private const float PORTAL_INTERSECT_MAX_T = 0.9f;
+
+    private const float MIN_STEP_DISTANCE_SQ = 1e-4f;
+
+    private const float RAYCAST_MAX_END_DY = 0.5f;
+
+    private static readonly DtQueryDefaultFilter GroundSnapFilter = new
+    (
+        (int)(NavmeshPolyFlags.Ground | NavmeshPolyFlags.Water),
+        (int)NavmeshPolyFlags.Unreachable,
+        []
+    );
+
+    private static readonly DtQueryDefaultFilter GroundOnlyFilter = new
+    (
+        (int)NavmeshPolyFlags.Ground,
+        (int)NavmeshPolyFlags.Unreachable,
+        []
+    );
+
+    private static readonly DtQueryDefaultFilter TraversableFilter = new
+    (
+        (int)NavmeshPolyFlags.AllTraversable,
+        (int)NavmeshPolyFlags.Unreachable,
+        []
+    );
+
+    #endregion
 }
