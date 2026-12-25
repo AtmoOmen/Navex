@@ -547,14 +547,18 @@ public sealed class NavDataLoader
     {
         var baseLinks = BuildLogicalLinks(customization);
 
-        if (scene.IntraZoneTeleports.Count == 0)
+        if (scene.IntraZoneTeleports.Count   == 0 &&
+            scene.IntraZoneClientPaths.Count == 0)
             return baseLinks;
 
-        var autoLinks  = new List<LogicalLink>(scene.IntraZoneTeleports.Count);
+        var autoLinks  = new List<LogicalLink>(scene.IntraZoneTeleports.Count + scene.IntraZoneClientPaths.Count);
         var nextAutoID = -1;
 
         foreach (var tp in scene.IntraZoneTeleports)
             autoLinks.Add(new(nextAutoID--, tp.Start, tp.End, LogicalLinkKind.Teleport, false, 0f, 0.5f, tp.ConditionMask));
+
+        foreach (var cp in scene.IntraZoneClientPaths)
+            autoLinks.Add(new(nextAutoID--, cp.Start, cp.End, LogicalLinkKind.ClientPath, false, 0f, 0.5f, LogicalLinkConditions.NONE, cp.TriggerPoint));
 
         return baseLinks.AddRange(autoLinks);
     }

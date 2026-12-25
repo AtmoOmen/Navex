@@ -50,7 +50,7 @@ internal sealed class WaypointOverlayRenderer
 
         for (var i = startIndex; i < path.Steps.Count; ++i)
         {
-            var (action, _, to, _, _) = path.Steps[i];
+            var (action, _, to, _, _, _) = path.Steps[i];
             uint color;
 
             if (byAction)

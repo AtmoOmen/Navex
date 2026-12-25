@@ -1,4 +1,5 @@
 using System.Numerics;
+using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Group;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
@@ -22,6 +23,7 @@ public class SceneDefinition
     public List<(ulong key, Transform transform, uint crc, ulong matId, ulong matMask, ColliderType type)> Colliders = [];
     public List<(ulong key, Transform transform)> ExitRanges = [];
     public List<SceneTeleportLink> IntraZoneTeleports = [];
+    public List<SceneClientPathLink> IntraZoneClientPaths = [];
 
     public unsafe void FillFromActiveLayout
     (
@@ -57,6 +59,7 @@ public class SceneDefinition
 
         FillCommonMetadata(layout, layoutService, worldState);
         FillExitAndTeleportRanges(layout, false);
+        FillClientPaths(layout, worldState);
     }
 
     public unsafe void FillFromLayout
@@ -141,6 +144,7 @@ public class SceneDefinition
         }
 
         FillExitAndTeleportRanges(layout, true);
+        FillClientPaths(layout, worldState);
     }
 
     private unsafe void FillCommonMetadata
@@ -181,18 +185,7 @@ public class SceneDefinition
         if (exitRanges == null)
             return;
 
-        var popPositions = new Dictionary<uint, Vector3>();
-        var popRanges    = layout->InstancesByType.FindPtr(InstanceType.PopRange);
-
-        if (popRanges != null)
-        {
-            foreach (var (_, popEntry) in *popRanges)
-            {
-                var pop = (PopRangeLayoutInstance*)popEntry.Value;
-                if (pop != null)
-                    popPositions[pop->Id.InstanceKey] = popEntry.Value->GetTransformImpl()->Translation;
-            }
-        }
+        var popPositions = CollectInstancePositions(layout, InstanceType.PopRange);
 
         foreach (var (k, v) in *exitRanges)
         {
@@ -222,6 +215,116 @@ public class SceneDefinition
                 }
             }
         }
+    }
+
+    private unsafe void FillClientPaths
+    (
+        LayoutManager* layout,
+        GameWorldState worldState
+    )
+    {
+        var clientPathMap = layout->InstancesByType.FindPtr(InstanceType.ClientPath);
+        if (clientPathMap        == null ||
+            clientPathMap->Count == 0)
+            return;
+
+        var eventRangeMap = layout->InstancesByType.FindPtr(InstanceType.EventRange);
+        var popRangeMap   = layout->InstancesByType.FindPtr(InstanceType.PopRange);
+
+        if (eventRangeMap        == null ||
+            eventRangeMap->Count == 0    ||
+            popRangeMap          == null ||
+            popRangeMap->Count   == 0)
+            return;
+
+        var pathSheet = worldState.GetLuminaSheet<EventMountGimmickPathMove>();
+        if (pathSheet == null)
+            return;
+
+        var conditionSheet      = worldState.GetLuminaSheet<EventExtraConditionSet>();
+        var eventRangePositions = CollectInstancePositions(layout, InstanceType.EventRange);
+        var clientPathPositions = CollectInstancePositions(layout, InstanceType.ClientPath);
+        var popRangePositions   = CollectInstancePositions(layout, InstanceType.PopRange);
+
+        var wks       = WKSManager.Instance();
+        var wksLoaded = wks != null && wks->IsLoaded;
+        var devGrade = wksLoaded ?
+                           wks->State.DevGrade :
+                           (ushort)0;
+
+        foreach (var row in pathSheet)
+        {
+            if (row.Unknown0 <= 0 ||
+                row.Unknown1 <= 0 ||
+                row.Unknown3 <= 0 ||
+                row.Unknown5 != 0 ||
+                row.Unknown7)
+                continue;
+
+            if (!eventRangePositions.TryGetValue((uint)row.Unknown0, out var eventRangePos) ||
+                !clientPathPositions.TryGetValue((uint)row.Unknown1, out var clientPathPos) ||
+                !popRangePositions.TryGetValue((uint)row.Unknown3, out var popPos))
+                continue;
+
+            if (row.Unknown4 != 0)
+            {
+                if (conditionSheet?.GetRowOrDefault(row.Unknown4) is not { } cond)
+                    continue;
+
+                var satisfied = cond.Unknown1 switch
+                {
+                    0 => true,
+                    1 => wksLoaded && devGrade >= cond.Unknown0,
+                    3 => wksLoaded && devGrade == cond.Unknown0,
+                    _ => false
+                };
+
+                if (!satisfied)
+                    continue;
+            }
+
+            var forward = clientPathPos - eventRangePos;
+            forward.Y = 0f;
+
+            Vector3 startPos;
+            Vector3 triggerPos;
+
+            if (forward.LengthSquared() > 1e-4f)
+            {
+                var dir = Vector3.Normalize(forward);
+                startPos   = eventRangePos - (dir * CLIENT_PATH_APPROACH_OFFSET);
+                triggerPos = eventRangePos + (dir * CLIENT_PATH_TRIGGER_OFFSET);
+            }
+            else
+            {
+                startPos   = eventRangePos;
+                triggerPos = eventRangePos;
+            }
+
+            IntraZoneClientPaths.Add(new(row.RowId, startPos, popPos, triggerPos));
+        }
+    }
+
+    private static unsafe Dictionary<uint, Vector3> CollectInstancePositions
+    (
+        LayoutManager* layout,
+        InstanceType   instanceType
+    )
+    {
+        var positions = new Dictionary<uint, Vector3>();
+        var instances = layout->InstancesByType.FindPtr(instanceType);
+
+        if (instances == null)
+            return positions;
+
+        foreach (var (_, entry) in *instances)
+        {
+            var inst = entry.Value;
+            if (inst != null)
+                positions[inst->Id.InstanceKey] = inst->GetTransformImpl()->Translation;
+        }
+
+        return positions;
     }
 
     private static unsafe HashSet<nint> CollectPassableInstances
@@ -265,4 +368,11 @@ public class SceneDefinition
 
         return instances;
     }
+
+    #region 常量
+
+    private const float CLIENT_PATH_APPROACH_OFFSET = 1.85f;
+    private const float CLIENT_PATH_TRIGGER_OFFSET  = 0.5f;
+
+    #endregion
 }

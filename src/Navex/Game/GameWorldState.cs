@@ -52,6 +52,9 @@ public sealed class GameWorldState
     ) where T : struct, IExcelRow<T> =>
         dataManager.GameData.GetExcelSheet<T>()?.GetRowOrDefault(rowID);
 
+    public ExcelSheet<T>? GetLuminaSheet<T>() where T : struct, IExcelRow<T> =>
+        dataManager.GameData.GetExcelSheet<T>();
+
     public unsafe bool TryGetFlagMarker
     (
         out FlagMarker marker

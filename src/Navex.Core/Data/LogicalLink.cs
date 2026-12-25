@@ -11,7 +11,8 @@ public readonly record struct LogicalLink
     bool            Bidirectional,
     float           DistanceScale,
     float           FixedPenalty,
-    uint            ConditionMask = 0
+    uint            ConditionMask = 0,
+    Vector3?        TriggerPoint  = null
 )
 {
     public float EstimateCost()

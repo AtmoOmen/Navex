@@ -435,7 +435,8 @@ public sealed class GroundPlanner : IGroundPlanner
                         overlay.EntryPoint,
                         overlay.ExitPoint,
                         0f,
-                        overlay.Link.ID
+                        overlay.Link.ID,
+                        overlay.Link.TriggerPoint
                     )
                 );
 

@@ -134,7 +134,7 @@ internal sealed class LocomotionReconciler
                                 (dxStart * dxStart) + (dzStart * dzStart);
         var target = distToStartSq > 0.75f * 0.75f ?
                          step.Start :
-                         step.End;
+                         step.TriggerPoint ?? step.End;
 
         context.DriveTo(target, allowVertical);
         return StepDriveResult.Continue;
