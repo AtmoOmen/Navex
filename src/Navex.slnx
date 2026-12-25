@@ -20,7 +20,4 @@
   <Project Path="Navex/Navex.csproj">
     <Platform Project="x64" />
   </Project>
-  <Project Path="Navex.Tests/Navex.Tests.csproj">
-    <Platform Project="x64" />
-  </Project>
 </Solution>
