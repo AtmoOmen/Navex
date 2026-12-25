@@ -497,7 +497,20 @@ public sealed class NavigationMoveExecutor
                                            activePath.Steps[activeStepIndex + 1];
 
             if (!StepArrivalEvaluator.IsStepReached(gameControl, step, nextStep, currentPos, prevPos, isFinalStep))
-                break;
+            {
+                var skippedTransferIndex = FindCompletedUpcomingTransferStep(currentPos, prevPos);
+                if (skippedTransferIndex < 0)
+                    break;
+
+                completedTransfer   = true;
+                activeStepIndex     = skippedTransferIndex + 1;
+                bestStepDistanceSq  = null;
+                stuckRetryCount     = 0;
+                stuckOriginPosition = null;
+                reconciler.ResetAll();
+                ResetStuckClock(currentPos);
+                continue;
+            }
 
             var isTransfer = step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath;
             completedTransfer |= isTransfer;
@@ -531,6 +544,35 @@ public sealed class NavigationMoveExecutor
         }
 
         return completedTransfer;
+    }
+
+    private int FindCompletedUpcomingTransferStep
+    (
+        Vector3 currentPos,
+        Vector3 prevPos
+    )
+    {
+        if (activePath == null)
+            return -1;
+
+        var maxIndex = Math.Min(activePath.Steps.Count - 1, activeStepIndex + 2);
+
+        for (var i = activeStepIndex + 1; i <= maxIndex; ++i)
+        {
+            var candidate = activePath.Steps[i];
+            if (candidate.Action is not (NavigationActionKind.Teleport or NavigationActionKind.ClientPath))
+                continue;
+
+            var candidateIsFinal = i == activePath.Steps.Count - 1;
+            NavigationStep? afterCandidate = candidateIsFinal ?
+                                                 null :
+                                                 activePath.Steps[i + 1];
+
+            if (StepArrivalEvaluator.IsStepReached(gameControl, candidate, afterCandidate, currentPos, prevPos, candidateIsFinal))
+                return i;
+        }
+
+        return -1;
     }
 
     private void CheckStuckAndRepath

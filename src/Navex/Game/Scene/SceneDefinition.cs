@@ -371,7 +371,7 @@ public class SceneDefinition
 
     #region 常量
 
-    private const float CLIENT_PATH_APPROACH_OFFSET = 1.85f;
+    private const float CLIENT_PATH_APPROACH_OFFSET = 2.3f;
     private const float CLIENT_PATH_TRIGGER_OFFSET  = 0.5f;
 
     #endregion
