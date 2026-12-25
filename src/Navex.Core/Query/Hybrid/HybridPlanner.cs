@@ -75,6 +75,24 @@ public sealed class HybridPlanner
                        NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
         }
 
+        // A submerged interactable may be solid and have no transition cell directly above it.
+        // Only infer depth near a valid dive transition, never from altitude alone.
+        if (!endUnderwater && request.StartInDive == true && request.AllowDive && flight != null &&
+            !diveLayer.TryGetTransitionAt(request.Destination.X, request.Destination.Z, out _, out _) &&
+            diveLayer.TryFindNearestTransition(request.Destination, 10f, out _, out var nearbyExit) &&
+            Vector2.DistanceSquared(new(nearbyExit.X, nearbyExit.Z), new(request.Destination.X, request.Destination.Z)) <= 100f &&
+            request.Destination.Y <= nearbyExit.Y - 3f &&
+            flightQuery.FindNearestOpenPoint(flight, request.Destination, new(2f, 1.9f, 2f)) is { } approach &&
+            Vector3.DistanceSquared(approach, request.Destination) <= 4f &&
+            MathF.Abs(approach.Y - request.Destination.Y) <= 1.9f &&
+            flightQuery.IsConnected(flight, request.Start, approach))
+        {
+            var dive = PlanUnderwaterToUnderwater(flight, data.Links, request with { Destination = approach }, cancel);
+            if (dive.Status is PathfindStatus.Complete or PathfindStatus.ReachedWithinRange &&
+                dive.Steps.Count > 0 && Vector3.DistanceSquared(dive.FinalDestination, approach) <= 0.0625f)
+                return dive with { RequestedDestination = request.Destination };
+        }
+
         return (startUnderwater, endUnderwater) switch
         {
             (true, true)   => PlanUnderwaterToUnderwater(flight, data.Links, request, cancel),

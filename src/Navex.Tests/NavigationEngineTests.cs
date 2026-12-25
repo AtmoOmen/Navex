@@ -10,11 +10,36 @@ using Navex.Core.Navigation.Enums;
 using Navex.Core.Query.Flight;
 using Navex.Core.Query.Ground;
 using Navex.Core.Query.Hybrid;
+using Navex.Core.Plan;
 
 namespace Navex.Tests;
 
 public sealed class NavigationEngineTests
 {
+    [Fact]
+    public void DiveTargetOutsideTransitionGridUsesNearbyOpenVoxel()
+    {
+        var scene = CreateOpenGround();
+        var g = new GroundNavBuilder().Build("dive-test", scene, new());
+        try
+        {
+            var layer = new Navex.Core.Data.Ground.DiveLayerData(-2, -2, 4, 1, 1, [24f], [12f]);
+            var ground = new GroundNavData(g.Metadata, g.Mesh, diveLayer: layer);
+            var flight = new FlightNavBuilder().Build("dive-test", scene, new());
+            var data = new NavData("dive-test", ground, flight, LogicalLinkSet.Empty);
+            var planner = new HybridPlanner(new GroundPlanner(), new FlightPlanner(), new GroundSpatialQuery(), new FlightSpatialQuery());
+            var target = new Vector3(4f, 0f, 4f);
+            Assert.False(layer.IsUnderwater(target));
+            Assert.True(flight.Volume.IsSolidWorld(target));
+            var route = planner.Plan(data, new(new(-4, 4, -4), target, NavigationMode.Flight, AllowFlight: false, StartInDive: true));
+            Assert.True(route.Succeeded);
+            Assert.NotEmpty(route.Steps);
+            Assert.All(route.Steps, step => Assert.Equal(NavigationActionKind.DiveMove, step.Action));
+            Assert.InRange(Vector3.Distance(route.FinalDestination, target), 0f, 2f);
+        }
+        finally { g.Release(); }
+    }
+
     [Fact]
     public void GroundAndFlightPlansReachTheTarget()
     {
