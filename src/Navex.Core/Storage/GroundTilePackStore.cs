@@ -956,7 +956,7 @@ public sealed class GroundTilePackStore
 
     public const uint MANIFEST_MAGIC = 0x4D475856u;
 
-    public const int MANIFEST_FORMAT_VERSION = 2;
+    public const int MANIFEST_FORMAT_VERSION = 3;
 
     private const int PACK_HEADER_BYTES = sizeof(uint) + sizeof(int);
 

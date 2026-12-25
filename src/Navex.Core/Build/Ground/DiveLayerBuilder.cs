@@ -14,7 +14,8 @@ public static class DiveLayerBuilder
         Vector3 V1,
         Vector3 V2,
         bool    IsEntry,
-        bool    IsExit
+        bool    IsExit,
+        bool    IsCeiling
     );
 
     public static DiveLayerData Build
@@ -50,7 +51,7 @@ public static class DiveLayerBuilder
                     {
                         var mat = (CollisionMaterialFlags)instance.GetEffectiveMaterial(prim);
 
-                        if ((mat & (CollisionMaterialFlags.DiveEntry | CollisionMaterialFlags.DiveExit)) != 0)
+                        if ((mat & (CollisionMaterialFlags.DiveEntry | CollisionMaterialFlags.DiveExit | CollisionMaterialFlags.SwimSurface)) != 0)
                         {
                             hasDivePrimitives = true;
                             break;
@@ -72,16 +73,31 @@ public static class DiveLayerBuilder
                         foreach (ref readonly var prim in primitives)
                         {
                             var mat     = (CollisionMaterialFlags)instance.GetEffectiveMaterial(prim);
-                            var isEntry = (mat & CollisionMaterialFlags.DiveEntry) != 0;
-                            var isExit  = (mat & CollisionMaterialFlags.DiveExit)  != 0;
+                            var isEntry = (mat & CollisionMaterialFlags.DiveEntry)   != 0;
+                            var isExit  = (mat & CollisionMaterialFlags.DiveExit)    != 0;
+                            var isSwim  = (mat & CollisionMaterialFlags.SwimSurface) != 0;
 
                             if (!isEntry &&
-                                !isExit)
+                                !isExit  &&
+                                !isSwim)
                                 continue;
 
                             var v0 = worldVerts[prim.V1];
                             var v1 = worldVerts[prim.V2];
                             var v2 = worldVerts[prim.V3];
+
+                            var isCeiling = isExit;
+
+                            if (!isCeiling &&
+                                isSwim)
+                            {
+                                var crossY = ((v1.Z - v0.Z) * (v2.X - v0.X)) - ((v1.X - v0.X) * (v2.Z - v0.Z));
+                                isCeiling = crossY < 0f;
+                            }
+
+                            if (!isEntry &&
+                                !isCeiling)
+                                continue;
 
                             var triMinX = MathF.Min(v0.X, MathF.Min(v1.X, v2.X));
                             var triMaxX = MathF.Max(v0.X, MathF.Max(v1.X, v2.X));
@@ -99,7 +115,7 @@ public static class DiveLayerBuilder
                             maxX = MathF.Max(maxX, MathF.Min(triMaxX, WorldBounds.MAX));
                             maxZ = MathF.Max(maxZ, MathF.Min(triMaxZ, WorldBounds.MAX));
 
-                            triangles.Add(new(v0, v1, v2, isEntry, isExit));
+                            triangles.Add(new(v0, v1, v2, isEntry, isExit, isCeiling));
                         }
                     }
                     finally
@@ -120,11 +136,13 @@ public static class DiveLayerBuilder
         var         countX    = Math.Max(1, (int)MathF.Ceiling((maxX - originX) / CELL_SIZE) + 1);
         var         countZ    = Math.Max(1, (int)MathF.Ceiling((maxZ - originZ) / CELL_SIZE) + 1);
 
-        var totalCells   = countX * countZ;
-        var entryHeights = new float[totalCells];
-        var exitHeights  = new float[totalCells];
-        Array.Fill(entryHeights, float.NaN);
-        Array.Fill(exitHeights,  float.NaN);
+        var totalCells     = countX * countZ;
+        var entryHeights   = new float[totalCells];
+        var exitHeights    = new float[totalCells];
+        var ceilingHeights = new float[totalCells];
+        Array.Fill(entryHeights,   float.NaN);
+        Array.Fill(exitHeights,    float.NaN);
+        Array.Fill(ceilingHeights, float.NaN);
 
         const float INV_CELL = 1f / CELL_SIZE;
 
@@ -161,21 +179,27 @@ public static class DiveLayerBuilder
                     if (tri.IsExit &&
                         (float.IsNaN(exitHeights[idx]) || sampleY > exitHeights[idx]))
                         exitHeights[idx] = sampleY;
+
+                    if (tri.IsCeiling &&
+                        (float.IsNaN(ceilingHeights[idx]) || sampleY > ceilingHeights[idx]))
+                        ceilingHeights[idx] = sampleY;
                 }
             }
         }
 
-        var hasAnyExit = false;
+        var hasAnyTransition = false;
 
         for (var i = 0; i < totalCells; ++i)
-            if (!float.IsNaN(exitHeights[i]))
+            if (!float.IsNaN(entryHeights[i]) &&
+                !float.IsNaN(exitHeights[i])  &&
+                entryHeights[i] > exitHeights[i])
             {
-                hasAnyExit = true;
+                hasAnyTransition = true;
                 break;
             }
 
-        return hasAnyExit ?
-                   new(originX, originZ, CELL_SIZE, countX, countZ, entryHeights, exitHeights) :
+        return hasAnyTransition ?
+                   new(originX, originZ, CELL_SIZE, countX, countZ, entryHeights, exitHeights, ceilingHeights) :
                    DiveLayerData.Empty;
     }
 

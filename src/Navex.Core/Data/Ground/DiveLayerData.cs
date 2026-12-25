@@ -8,7 +8,7 @@ public sealed class DiveLayerData
 
     private const float UNDERWATER_MARGIN = 0.5f;
 
-    public static DiveLayerData Empty { get; } = new(0f, 0f, DEFAULT_CELL_SIZE, 0, 0, [], []);
+    public static DiveLayerData Empty { get; } = new(0f, 0f, DEFAULT_CELL_SIZE, 0, 0, [], [], []);
 
     public float OriginX { get; }
 
@@ -24,10 +24,12 @@ public sealed class DiveLayerData
 
     public float[] ExitHeights { get; }
 
+    public float[] CeilingHeights { get; }
+
     public bool HasDiveZones =>
-        CountX             > 0 &&
-        CountZ             > 0 &&
-        ExitHeights.Length > 0;
+        CountX                > 0 &&
+        CountZ                > 0 &&
+        CeilingHeights.Length > 0;
 
     public DiveLayerData
     (
@@ -37,16 +39,18 @@ public sealed class DiveLayerData
         int     countX,
         int     countZ,
         float[] entryHeights,
-        float[] exitHeights
+        float[] exitHeights,
+        float[] ceilingHeights
     )
     {
-        OriginX      = originX;
-        OriginZ      = originZ;
-        CellSize     = cellSize;
-        CountX       = countX;
-        CountZ       = countZ;
-        EntryHeights = entryHeights;
-        ExitHeights  = exitHeights;
+        OriginX        = originX;
+        OriginZ        = originZ;
+        CellSize       = cellSize;
+        CountX         = countX;
+        CountZ         = countZ;
+        EntryHeights   = entryHeights;
+        ExitHeights    = exitHeights;
+        CeilingHeights = ceilingHeights;
     }
 
     public bool IsUnderwater
@@ -54,11 +58,12 @@ public sealed class DiveLayerData
         Vector3 position
     )
     {
-        if (!TrySampleCell(position.X, position.Z, out _, out var exitY) ||
-            float.IsNaN(exitY))
+        if (!TryGetCellIndex(position.X, position.Z, out var idx))
             return false;
 
-        return position.Y <= exitY + UNDERWATER_MARGIN;
+        var ceilingY = CeilingHeights[idx];
+        return !float.IsNaN(ceilingY) &&
+               position.Y <= ceilingY + UNDERWATER_MARGIN;
     }
 
     public bool TryGetTransitionAt
@@ -69,9 +74,18 @@ public sealed class DiveLayerData
         out float exitY
     )
     {
-        if (!TrySampleCell(x, z, out entryY, out exitY) ||
-            float.IsNaN(entryY)                         ||
-            float.IsNaN(exitY)                          ||
+        if (!TryGetCellIndex(x, z, out var idx))
+        {
+            entryY = float.NaN;
+            exitY  = float.NaN;
+            return false;
+        }
+
+        entryY = EntryHeights[idx];
+        exitY  = ExitHeights[idx];
+
+        if (float.IsNaN(entryY) ||
+            float.IsNaN(exitY)  ||
             entryY <= exitY)
         {
             entryY = float.NaN;
@@ -174,16 +188,14 @@ public sealed class DiveLayerData
         return found;
     }
 
-    private bool TrySampleCell
+    private bool TryGetCellIndex
     (
-        float     x,
-        float     z,
-        out float entryY,
-        out float exitY
+        float   x,
+        float   z,
+        out int idx
     )
     {
-        entryY = float.NaN;
-        exitY  = float.NaN;
+        idx = -1;
 
         if (!HasDiveZones)
             return false;
@@ -195,9 +207,7 @@ public sealed class DiveLayerData
             (uint)gz >= (uint)CountZ)
             return false;
 
-        var idx = (gz * CountX) + gx;
-        entryY = EntryHeights[idx];
-        exitY  = ExitHeights[idx];
+        idx = (gz * CountX) + gx;
         return true;
     }
 }

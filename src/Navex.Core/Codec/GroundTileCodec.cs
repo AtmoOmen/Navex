@@ -77,7 +77,7 @@ public static class GroundTileCodec
         writer.Write(diveLayer.CountZ);
 
         var cellCount = diveLayer.CountX * diveLayer.CountZ;
-        var rawSize   = cellCount        * 2 * sizeof(float);
+        var rawSize   = cellCount        * 3 * sizeof(float);
         var rawBuffer = ArrayPool<byte>.Shared.Rent(rawSize);
 
         try
@@ -85,6 +85,7 @@ public static class GroundTileCodec
             var offset = 0;
             WriteStructSpan(rawBuffer.AsSpan(0, rawSize), ref offset, diveLayer.EntryHeights.AsSpan(0, cellCount));
             WriteStructSpan(rawBuffer.AsSpan(0, rawSize), ref offset, diveLayer.ExitHeights.AsSpan(0, cellCount));
+            WriteStructSpan(rawBuffer.AsSpan(0, rawSize), ref offset, diveLayer.CeilingHeights.AsSpan(0, cellCount));
 
             using var compressor = new Compressor(ZSTD_COMPRESSION_LEVEL);
             var       compressed = CompressChunk(compressor, rawBuffer.AsSpan(0, rawSize));
@@ -119,7 +120,7 @@ public static class GroundTileCodec
         if (countX          <= 0 ||
             countZ          <= 0 ||
             compressedBytes <= 0 ||
-            rawBytes        != countX * countZ * 2 * sizeof(float))
+            rawBytes        != countX * countZ * 3 * sizeof(float))
             return DiveLayerData.Empty;
 
         var compressedPool = ArrayPool<byte>.Shared.Rent(compressedBytes);
@@ -132,11 +133,12 @@ public static class GroundTileCodec
             using var decompressor = new Decompressor();
             DecompressChunk(decompressor, compressedPool.AsSpan(0, compressedBytes), rawPool.AsSpan(0, rawBytes));
 
-            var cellCount    = countX * countZ;
-            var offset       = 0;
-            var entryHeights = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
-            var exitHeights  = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
-            return new(originX, originZ, cellSize, countX, countZ, entryHeights, exitHeights);
+            var cellCount      = countX * countZ;
+            var offset         = 0;
+            var entryHeights   = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
+            var exitHeights    = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
+            var ceilingHeights = ReadStructArray<float>(rawPool.AsSpan(0, rawBytes), ref offset, cellCount);
+            return new(originX, originZ, cellSize, countX, countZ, entryHeights, exitHeights, ceilingHeights);
         }
         finally
         {
