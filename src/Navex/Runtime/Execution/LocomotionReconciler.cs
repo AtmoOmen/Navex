@@ -129,14 +129,23 @@ internal sealed class LocomotionReconciler
 
         var dxStart = step.Start.X - currentPos.X;
         var dzStart = step.Start.Z - currentPos.Z;
-        var distToStartSq = allowVertical ?
-                                Vector3.DistanceSquared(currentPos, step.Start) :
-                                (dxStart * dxStart) + (dzStart * dzStart);
-        var target = distToStartSq > 0.75f * 0.75f ?
-                         step.Start :
-                         step.TriggerPoint ?? step.End;
+        var reachedStart = allowVertical ?
+                               Vector3.DistanceSquared(currentPos, step.Start) <= TRANSFER_START_RADIUS_SQ :
+                               (dxStart * dxStart) + (dzStart * dzStart) <= TRANSFER_START_RADIUS_SQ &&
+                               MathF.Abs(step.Start.Y - currentPos.Y)    <= TRANSFER_START_MAX_DY;
+        var target = reachedStart ?
+                         step.TriggerPoint ?? step.End :
+                         step.Start;
 
         context.DriveTo(target, allowVertical);
         return StepDriveResult.Continue;
     }
+
+    #region 常量
+
+    private const float TRANSFER_START_RADIUS_SQ = 0.6f * 0.6f;
+
+    private const float TRANSFER_START_MAX_DY = 0.6f;
+
+    #endregion
 }

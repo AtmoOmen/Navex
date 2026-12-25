@@ -11,6 +11,7 @@ internal static class StepArrivalEvaluator
     (
         GameControlService gameControl,
         NavigationStep     step,
+        NavigationStep?    nextStep,
         Vector3            currentPos,
         Vector3            prevPos,
         bool               isFinalStep
@@ -29,7 +30,7 @@ internal static class StepArrivalEvaluator
             NavigationActionKind.Jump       => IsJumpStepReached(gameControl, step, currentPos, prevPos, tolerance, isFinalStep),
             NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos, tolerance),
             NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos, tolerance),
-            _                               => IsGroundStepReached(gameControl, step, currentPos, prevPos, tolerance, isFinalStep)
+            _                               => IsGroundStepReached(gameControl, step, nextStep, currentPos, prevPos, tolerance, isFinalStep)
         };
     }
 
@@ -229,6 +230,7 @@ internal static class StepArrivalEvaluator
     (
         GameControlService gameControl,
         NavigationStep     step,
+        NavigationStep?    nextStep,
         Vector3            currentPos,
         Vector3            prevPos,
         float              tolerance,
@@ -239,16 +241,49 @@ internal static class StepArrivalEvaluator
             gameControl.IsFlying())
             return false;
 
-        if (IsHorizontalReached(currentPos, prevPos, step.End, tolerance, 1.2f))
+        var requiresPrecise = RequiresPreciseGroundArrival(step, nextStep);
+        var maxDy = requiresPrecise ?
+                        GROUND_PRECISE_MAX_DY :
+                        GROUND_DEFAULT_MAX_DY;
+
+        if (IsHorizontalReached(currentPos, prevPos, step.End, tolerance, maxDy))
             return true;
 
-        if (isFinalStep)
+        if (isFinalStep ||
+            requiresPrecise)
             return false;
 
         var dy = MathF.Abs(step.End.Y - currentPos.Y);
 
-        return dy <= 1.5f &&
+        return dy <= GROUND_PASS_MAX_DY &&
                HasPassedFlatSegment(step, currentPos);
+    }
+
+    private static bool RequiresPreciseGroundArrival
+    (
+        NavigationStep  step,
+        NavigationStep? nextStep
+    )
+    {
+        if (nextStep is not { } next)
+            return true;
+
+        if (next.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.Jump)
+            return true;
+
+        if (MathF.Abs(step.End.Y - step.Start.Y) > GROUND_SLOPE_DY_THRESHOLD ||
+            MathF.Abs(next.End.Y - next.Start.Y) > GROUND_SLOPE_DY_THRESHOLD)
+            return true;
+
+        var curDir = new Vector2(step.End.X - step.Start.X, step.End.Z - step.Start.Z);
+        var nxtDir = new Vector2(next.End.X - next.Start.X, next.End.Z - next.Start.Z);
+
+        if (curDir.LengthSquared() <= 1e-4f ||
+            nxtDir.LengthSquared() <= 1e-4f)
+            return true;
+
+        var cosAngle = Vector2.Dot(Vector2.Normalize(curDir), Vector2.Normalize(nxtDir));
+        return cosAngle < SHARP_TURN_COS_THRESHOLD;
     }
 
     private static bool HasPassedFlatSegment
@@ -273,7 +308,7 @@ internal static class StepArrivalEvaluator
 
         return segDir.LengthSquared()                                                      > 0.01f &&
                Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f   &&
-               WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= 1.2f;
+               WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= GROUND_PASS_MAX_LATERAL;
     }
 
     private static bool IsHorizontalReached
@@ -325,6 +360,18 @@ internal static class StepArrivalEvaluator
     private const float LAND_GROUND_WALK_MAX_DIST_SQ = 6f * 6f;
 
     private const float LAND_GROUND_WALK_MAX_DY = 2.5f;
+
+    private const float GROUND_DEFAULT_MAX_DY = 0.9f;
+
+    private const float GROUND_PRECISE_MAX_DY = 0.5f;
+
+    private const float GROUND_PASS_MAX_DY = 0.6f;
+
+    private const float GROUND_PASS_MAX_LATERAL = 0.45f;
+
+    private const float GROUND_SLOPE_DY_THRESHOLD = 0.35f;
+
+    private const float SHARP_TURN_COS_THRESHOLD = 0.7f;
 
     #endregion
 }

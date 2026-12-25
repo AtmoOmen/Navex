@@ -492,8 +492,11 @@ public sealed class NavigationMoveExecutor
         {
             var step        = activePath.Steps[activeStepIndex];
             var isFinalStep = activeStepIndex == activePath.Steps.Count - 1;
+            NavigationStep? nextStep = isFinalStep ?
+                                           null :
+                                           activePath.Steps[activeStepIndex + 1];
 
-            if (!StepArrivalEvaluator.IsStepReached(gameControl, step, currentPos, prevPos, isFinalStep))
+            if (!StepArrivalEvaluator.IsStepReached(gameControl, step, nextStep, currentPos, prevPos, isFinalStep))
                 break;
 
             var isTransfer = step.Action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath;
