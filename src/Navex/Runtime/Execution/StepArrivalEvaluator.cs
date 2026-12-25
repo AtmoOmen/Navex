@@ -242,11 +242,17 @@ internal static class StepArrivalEvaluator
             return false;
 
         var requiresPrecise = RequiresPreciseGroundArrival(step, nextStep);
-        var maxDy = requiresPrecise ?
-                        GROUND_PRECISE_MAX_DY :
-                        GROUND_DEFAULT_MAX_DY;
+        var effectiveTolerance = !isFinalStep && requiresPrecise ?
+                                     MathF.Max(GROUND_PRECISE_TOLERANCE, step.Tolerance) :
+                                     tolerance;
+        var maxDyBelow = requiresPrecise ?
+                             GROUND_PRECISE_MAX_DY_BELOW :
+                             GROUND_DEFAULT_MAX_DY;
+        var maxDyAbove = requiresPrecise ?
+                             GROUND_PRECISE_MAX_DY_ABOVE :
+                             GROUND_DEFAULT_MAX_DY;
 
-        if (IsHorizontalReached(currentPos, prevPos, step.End, tolerance, maxDy))
+        if (IsHorizontalReached(currentPos, prevPos, step.End, effectiveTolerance, maxDyBelow, maxDyAbove))
             return true;
 
         if (isFinalStep ||
@@ -318,11 +324,23 @@ internal static class StepArrivalEvaluator
         Vector3 target,
         float   tolerance,
         float   maxDy
+    ) =>
+        IsHorizontalReached(current, previous, target, tolerance, maxDy, maxDy);
+
+    private static bool IsHorizontalReached
+    (
+        Vector3 current,
+        Vector3 previous,
+        Vector3 target,
+        float   tolerance,
+        float   maxDyBelow,
+        float   maxDyAbove
     )
     {
-        var dy = MathF.Abs(target.Y - current.Y);
+        var signedDy = current.Y - target.Y;
 
-        if (dy > maxDy)
+        if (signedDy < -maxDyBelow ||
+            signedDy > maxDyAbove)
             return false;
 
         var dx = target.X - current.X;
@@ -363,15 +381,19 @@ internal static class StepArrivalEvaluator
 
     private const float GROUND_DEFAULT_MAX_DY = 0.9f;
 
-    private const float GROUND_PRECISE_MAX_DY = 0.5f;
+    private const float GROUND_PRECISE_TOLERANCE = 0.12f;
+
+    private const float GROUND_PRECISE_MAX_DY_BELOW = 0.18f;
+
+    private const float GROUND_PRECISE_MAX_DY_ABOVE = 0.45f;
 
     private const float GROUND_PASS_MAX_DY = 0.6f;
 
     private const float GROUND_PASS_MAX_LATERAL = 0.45f;
 
-    private const float GROUND_SLOPE_DY_THRESHOLD = 0.35f;
+    private const float GROUND_SLOPE_DY_THRESHOLD = 0.20f;
 
-    private const float SHARP_TURN_COS_THRESHOLD = 0.7f;
+    private const float SHARP_TURN_COS_THRESHOLD = 0.85f;
 
     #endregion
 }

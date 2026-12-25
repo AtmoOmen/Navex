@@ -31,7 +31,7 @@ public readonly record struct GroundTileGridSpec
         const float SLOPE_RADIANS        = WorldCharacterPhysics.MAX_WALKABLE_SLOPE_DEG * (MathF.PI / 180f);
         var         normalCos            = MathF.Cos(SLOPE_RADIANS);
         var         walkableSlopeTan     = MathF.Tan(SLOPE_RADIANS);
-        var         borderSizeVoxels     = 3 + walkableRadiusVoxels;
+        var         borderSizeVoxels     = 3 + walkableRadiusVoxels + BOUNDARY_EROSION_VOXELS;
         var         borderSizeWorld      = borderSizeVoxels * CELL_SIZE;
         var         tileSizeVoxels       = (int)MathF.Ceiling(tileWorldSize / CELL_SIZE) + (2 * borderSizeVoxels);
 
@@ -70,6 +70,8 @@ public readonly record struct GroundTileGridSpec
     public const float TILE_WORLD_SIZE = 64f;
 
     public const int POLY_MAX_VERTS = 6;
+
+    public const int BOUNDARY_EROSION_VOXELS = 1;
 
     #endregion
 }

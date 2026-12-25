@@ -310,6 +310,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             WorldCharacterPhysics.COLLISION_SPHERE_RADIUS,
             spec.WalkableSlopeTan
         );
+        RcAreas.ErodeWalkableBoundaryPreservingNarrow(telemetry, chf);
         sphereErosionMs  = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
         nonNullSpanCount = chf.areas.Count(area => area != 0);
 
