@@ -129,8 +129,10 @@ public sealed unsafe class MovementInputHook : IDisposable
     {
         rmiWalkHook.Original(self, sumLeft, sumForward, sumTurnLeft, haveBackwardOrStrafe, a6, bAdditiveUnk);
 
-        var movementAllowed = bAdditiveUnk == 0            &&
-                              rmiWalkIsInputEnabled1(self) &&
+        if (bAdditiveUnk != 0)
+            return;
+
+        var movementAllowed = rmiWalkIsInputEnabled1(self) &&
                               rmiWalkIsInputEnabled2(self);
         NativeInputAllowed = movementAllowed;
 

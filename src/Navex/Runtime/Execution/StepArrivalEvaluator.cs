@@ -1,6 +1,7 @@
 using System.Numerics;
 using Navex.Core.Geometry;
 using Navex.Core.Plan;
+using Navex.Core.World;
 using Navex.Game;
 
 namespace Navex.Runtime.Execution;
@@ -253,6 +254,25 @@ internal static class StepArrivalEvaluator
                              GROUND_DEFAULT_MAX_DY;
 
         if (IsHorizontalReached(currentPos, prevPos, step.End, effectiveTolerance, maxDyBelow, maxDyAbove))
+            return true;
+
+        if (requiresPrecise                                                                                                            &&
+            currentPos.Y - step.End.Y is >= -WorldCharacterPhysics.MAX_CLIMB_HEIGHT and < -GROUND_PRECISE_MAX_DY_BELOW                 &&
+            IsHorizontalReached(currentPos, prevPos, step.End, effectiveTolerance, WorldCharacterPhysics.MAX_CLIMB_HEIGHT, maxDyAbove) &&
+            GameWorldState.TrySampleGroundHeight(step.End, out var realGroundY)                                                        &&
+            step.End.Y - realGroundY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT                                                         &&
+            IsHorizontalReached
+            (
+                currentPos,
+                prevPos,
+                step.End with
+                {
+                    Y = realGroundY
+                },
+                effectiveTolerance,
+                maxDyBelow,
+                maxDyAbove
+            ))
             return true;
 
         if (isFinalStep ||

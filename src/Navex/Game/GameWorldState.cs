@@ -5,6 +5,7 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Lumina.Data;
 using Lumina.Excel;
 using CSFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
@@ -70,6 +71,23 @@ public sealed class GameWorldState
 
         var raw = map->FlagMapMarkers[0];
         marker = new(raw.TerritoryId, raw.MapId, new(raw.XFloat, raw.YFloat));
+        return true;
+    }
+
+    public static bool TrySampleGroundHeight
+    (
+        Vector3   referencePoint,
+        out float groundY
+    )
+    {
+        groundY = 0f;
+
+        var origin = new Vector3(referencePoint.X, referencePoint.Y + 0.5f, referencePoint.Z);
+
+        if (!BGCollisionModule.RaycastMaterialFilter(origin, -Vector3.UnitY, out var hit, 1.5f))
+            return false;
+
+        groundY = hit.Point.Y;
         return true;
     }
 }
