@@ -7,6 +7,7 @@ public sealed record GroundZoneManifest
     string                           CacheKey,
     string                           ShardKey,
     int                              FormatVersion,
+    int                              SceneVersion,
     int                              CustomizationVersion,
     string                           BuildSignature,
     IReadOnlyList<GroundZoneTileRef> Tiles,

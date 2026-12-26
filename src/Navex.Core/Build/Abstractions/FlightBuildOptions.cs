@@ -1,14 +1,16 @@
 using System.Globalization;
+using Navex.Core.Data;
 using Navex.Core.World;
 
 namespace Navex.Core.Build.Abstractions;
 
 public sealed record FlightBuildOptions
 {
-    // 飞行构建逻辑变更时递增，旧缓存会因签名不匹配自动失效重建
-    public const int BUILD_VERSION = 6;
+    public int SceneVersion { get; init; }
 
     public int CustomizationVersion { get; init; }
+
+    public ContentHash? SceneHash { get; init; }
 
     public static string ComputeBuildSignature() =>
         string.Create
@@ -16,4 +18,11 @@ public sealed record FlightBuildOptions
             CultureInfo.InvariantCulture,
             $"v={BUILD_VERSION};r={WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS:F2};gc={WorldCharacterPhysics.FLIGHT_GROUND_CLEARANCE:F2};hc={WorldCharacterPhysics.FLIGHT_HEAD_CLEARANCE:F2};"
         );
+
+    #region 常量
+
+    // 飞行体素化、高层图算法或飞行物理参数变更时递增；会使全部飞行缓存失效重建
+    public const int BUILD_VERSION = 6;
+
+    #endregion
 }

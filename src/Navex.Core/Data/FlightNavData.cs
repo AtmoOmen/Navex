@@ -6,7 +6,8 @@ public sealed class FlightNavData
 (
     NavDataMetadata metadata,
     FlightVolume    volume,
-    FlightGraph     graph
+    FlightGraph     graph,
+    ContentHash     sceneHash = default
 )
 {
     public NavDataMetadata Metadata { get; } = metadata;
@@ -14,4 +15,6 @@ public sealed class FlightNavData
     public FlightVolume Volume { get; } = volume;
 
     public FlightGraph Graph { get; } = graph;
+
+    public ContentHash SceneHash { get; } = sceneHash;
 }

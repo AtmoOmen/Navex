@@ -9,6 +9,7 @@ using Navex.Core.Build.Flight;
 using Navex.Core.Build.Ground;
 using Navex.Core.Build.Worker;
 using Navex.Core.Codec;
+using Navex.Core.Data;
 using Navex.Worker;
 
 var pipeName     = ReadOption(args, "--pipe");
@@ -271,7 +272,7 @@ static async Task<string> BuildAndWriteGroundAsync
 
     if (tileTargets != null)
     {
-        var targetMap = new Dictionary<int, GroundTileHash>(tileTargets.Length);
+        var targetMap = new Dictionary<int, ContentHash>(tileTargets.Length);
 
         foreach (var target in tileTargets)
             targetMap[target.TileIndex] = target.Hash;

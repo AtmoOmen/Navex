@@ -23,17 +23,19 @@ public sealed class FlightNavBuilder : IFlightBuilder
         ArgumentNullException.ThrowIfNull(options);
 
         progress?.Report(0d);
-        var volume = FlightVoxelizer.Build(scene, progress, cancel, MaxDegreeOfParallelism, ConcurrencySlots);
-        var graph  = FlightGraphBuilder.Build(volume, progress, cancel, MaxDegreeOfParallelism, ConcurrencySlots);
+        var volume    = FlightVoxelizer.Build(scene, progress, cancel, MaxDegreeOfParallelism, ConcurrencySlots);
+        var graph     = FlightGraphBuilder.Build(volume, progress, cancel, MaxDegreeOfParallelism, ConcurrencySlots);
+        var sceneHash = options.SceneHash ?? SceneGeometryHasher.ComputeFlightSceneHash(scene);
 
         var metadata = new NavDataMetadata
         (
             cacheKey,
             FlightNavCodec.FORMAT_VERSION,
+            options.SceneVersion,
             options.CustomizationVersion,
             FlightBuildOptions.ComputeBuildSignature()
         );
 
-        return new(metadata, volume, graph);
+        return new(metadata, volume, graph, sceneHash);
     }
 }

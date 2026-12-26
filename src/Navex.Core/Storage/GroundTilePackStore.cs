@@ -18,9 +18,9 @@ public sealed class GroundTilePackStore
 {
     private sealed record CachedShardIndex
     (
-        Dictionary<GroundTileHash, GroundTilePackEntry> Entries,
-        DateTime                                        LastWriteTimeUtc,
-        long                                            Length
+        Dictionary<ContentHash, GroundTilePackEntry> Entries,
+        DateTime                                     LastWriteTimeUtc,
+        long                                         Length
     );
 
     private readonly record struct TileReadItem
@@ -97,6 +97,7 @@ public sealed class GroundTilePackStore
 
             var cacheKey             = reader.ReadString();
             var shardKey             = reader.ReadString();
+            var sceneVersion         = reader.ReadInt32();
             var customizationVersion = reader.ReadInt32();
             var buildSignature       = reader.ReadString();
             var tileCount            = reader.ReadInt32();
@@ -110,12 +111,12 @@ public sealed class GroundTilePackStore
             {
                 var tileX = reader.ReadInt32();
                 var tileZ = reader.ReadInt32();
-                var hash  = GroundTileHash.Read(reader);
+                var hash  = ContentHash.Read(reader);
                 tiles[i] = new(tileX, tileZ, hash);
             }
 
             var diveLayer = GroundTileCodec.ReadDiveLayer(reader);
-            return new(cacheKey, shardKey, formatVersion, customizationVersion, buildSignature, tiles, diveLayer);
+            return new(cacheKey, shardKey, formatVersion, sceneVersion, customizationVersion, buildSignature, tiles, diveLayer);
         }
         catch (Exception ex) when (ex is FileNotFoundException or EndOfStreamException or InvalidDataException)
         {
@@ -126,6 +127,7 @@ public sealed class GroundTilePackStore
     public static GroundZoneManifest? TryReadManifest
     (
         string manifestPath,
+        int    expectedSceneVersion,
         int    expectedCustomizationVersion,
         string expectedBuildSignature
     )
@@ -135,7 +137,8 @@ public sealed class GroundTilePackStore
         if (manifest == null)
             return null;
 
-        return manifest.CustomizationVersion == expectedCustomizationVersion &&
+        return manifest.SceneVersion         == expectedSceneVersion         &&
+               manifest.CustomizationVersion == expectedCustomizationVersion &&
                string.Equals(manifest.BuildSignature, expectedBuildSignature, StringComparison.Ordinal) ?
                    manifest :
                    null;
@@ -166,6 +169,7 @@ public sealed class GroundTilePackStore
                 writer.Write(MANIFEST_FORMAT_VERSION);
                 writer.Write(manifest.CacheKey);
                 writer.Write(manifest.ShardKey);
+                writer.Write(manifest.SceneVersion);
                 writer.Write(manifest.CustomizationVersion);
                 writer.Write(manifest.BuildSignature);
                 writer.Write(manifest.Tiles.Count);
@@ -190,7 +194,7 @@ public sealed class GroundTilePackStore
         }
     }
 
-    public Dictionary<GroundTileHash, GroundTilePackEntry> ReadIndex
+    public Dictionary<ContentHash, GroundTilePackEntry> ReadIndex
     (
         string shardKey
     )
@@ -227,9 +231,9 @@ public sealed class GroundTilePackStore
 
         try
         {
-            var index        = new Dictionary<GroundTileHash, GroundTilePackEntry>(ReadIndexUnsafe(shardKey));
+            var index        = new Dictionary<ContentHash, GroundTilePackEntry>(ReadIndexUnsafe(shardKey));
             var packPath     = GetPackPath(shardKey);
-            var latestByHash = new Dictionary<GroundTileHash, GroundTileDeltaEntry>(entries.Count);
+            var latestByHash = new Dictionary<ContentHash, GroundTileDeltaEntry>(entries.Count);
             var hasPayload   = false;
 
             foreach (var entry in entries)
@@ -307,6 +311,7 @@ public sealed class GroundTilePackStore
     public NavCodecReadResult<GroundNavData>? TryLoadGround
     (
         string            manifestPath,
+        int               expectedSceneVersion,
         int               expectedCustomizationVersion,
         string            expectedBuildSignature,
         CancellationToken cancel = default
@@ -315,7 +320,7 @@ public sealed class GroundTilePackStore
         GroundTileCodec.EnsureLittleEndian();
         var startTimestamp = Stopwatch.GetTimestamp();
 
-        var manifest = TryReadManifest(manifestPath, expectedCustomizationVersion, expectedBuildSignature);
+        var manifest = TryReadManifest(manifestPath, expectedSceneVersion, expectedCustomizationVersion, expectedBuildSignature);
 
         if (manifest == null)
             return null;
@@ -374,7 +379,8 @@ public sealed class GroundTilePackStore
                 navMesh.AddTilesBatch(decodedTiles, 0, GetLoadParallelism(), cancel);
             }
 
-            var metadata = new NavDataMetadata(manifest.CacheKey, manifest.FormatVersion, manifest.CustomizationVersion, manifest.BuildSignature);
+            var metadata = new NavDataMetadata
+                (manifest.CacheKey, manifest.FormatVersion, manifest.SceneVersion, manifest.CustomizationVersion, manifest.BuildSignature);
             var ground   = new GroundNavData(metadata, navMesh, totalDropDown, totalUpwardJump, manifest.DiveLayer);
             var duration = Stopwatch.GetElapsedTime(startTimestamp);
             return new(ground, compressedTotal, rawTotal, duration);
@@ -463,8 +469,8 @@ public sealed class GroundTilePackStore
 
     public void CompactOrDeleteShard
     (
-        string                       shardKey,
-        IReadOnlySet<GroundTileHash> liveHashes
+        string                    shardKey,
+        IReadOnlySet<ContentHash> liveHashes
     )
     {
         ArgumentNullException.ThrowIfNull(liveHashes);
@@ -528,7 +534,7 @@ public sealed class GroundTilePackStore
                 (double)deadBytes / actualPackPayload <= COMPACT_DEAD_RATIO)
                 return;
 
-            var newIndex = new Dictionary<GroundTileHash, GroundTilePackEntry>(liveEntries.Count);
+            var newIndex = new Dictionary<ContentHash, GroundTilePackEntry>(liveEntries.Count);
 
             if (!hasLiveChunks)
             {
@@ -609,7 +615,7 @@ public sealed class GroundTilePackStore
     ) =>
         shardLocks.GetOrAdd(shardKey, static _ => new(LockRecursionPolicy.NoRecursion));
 
-    private Dictionary<GroundTileHash, GroundTilePackEntry> ReadIndexUnsafe
+    private Dictionary<ContentHash, GroundTilePackEntry> ReadIndexUnsafe
     (
         string shardKey
     )
@@ -631,7 +637,7 @@ public sealed class GroundTilePackStore
             cached.Length           == length)
             return cached.Entries;
 
-        var result = new Dictionary<GroundTileHash, GroundTilePackEntry>();
+        var result = new Dictionary<ContentHash, GroundTilePackEntry>();
 
         try
         {
@@ -666,7 +672,7 @@ public sealed class GroundTilePackStore
 
             for (var i = 0; i < count; ++i)
             {
-                var hash              = GroundTileHash.Read(reader);
+                var hash              = ContentHash.Read(reader);
                 var offset            = reader.ReadInt64();
                 var compressedBytes   = reader.ReadInt32();
                 var uncompressedBytes = reader.ReadInt32();
@@ -688,8 +694,8 @@ public sealed class GroundTilePackStore
 
     private void WriteIndexUnsafe
     (
-        string                                          shardKey,
-        Dictionary<GroundTileHash, GroundTilePackEntry> index
+        string                                       shardKey,
+        Dictionary<ContentHash, GroundTilePackEntry> index
     )
     {
         var indexPath = GetIndexPath(shardKey);
@@ -734,8 +740,8 @@ public sealed class GroundTilePackStore
 
     private static bool EnsurePackHeader
     (
-        FileStream                                      packStream,
-        Dictionary<GroundTileHash, GroundTilePackEntry> index
+        FileStream                                   packStream,
+        Dictionary<ContentHash, GroundTilePackEntry> index
     )
     {
         if (packStream.Length >= PACK_HEADER_BYTES)
@@ -956,7 +962,8 @@ public sealed class GroundTilePackStore
 
     public const uint MANIFEST_MAGIC = 0x4D475856u;
 
-    public const int MANIFEST_FORMAT_VERSION = 3;
+    // 地面清单二进制格式变更时递增；旧清单文件无法解析，会重新生成清单
+    public const int MANIFEST_FORMAT_VERSION = 4;
 
     private const int PACK_HEADER_BYTES = sizeof(uint) + sizeof(int);
 

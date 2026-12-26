@@ -148,6 +148,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
     public NavCodecReadResult<GroundNavData>? TryReadGround
     (
         string            cacheKey,
+        int               expectedSceneVersion,
         int               expectedCustomizationVersion,
         string            expectedBuildSignature,
         CancellationToken cancel = default
@@ -160,7 +161,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
 
         try
         {
-            var result = packStore.TryLoadGround(manifestPath, expectedCustomizationVersion, expectedBuildSignature, cancel);
+            var result = packStore.TryLoadGround(manifestPath, expectedSceneVersion, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
                 ScheduleRecordAccess(new(manifestPath));
@@ -286,6 +287,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
             cacheKey,
             shardKey,
             GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+            options.SceneVersion,
             options.CustomizationVersion,
             options.ComputeBuildSignature(),
             tileRefs,
@@ -300,6 +302,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
     public bool IsFlightCacheValid
     (
         FileInfo file,
+        int      expectedSceneVersion,
         int      expectedCustomizationVersion,
         string   expectedBuildSignature
     )
@@ -311,7 +314,12 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         {
             using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
             using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-            return flightCodec.IsHeaderValid(reader, expectedCustomizationVersion, expectedBuildSignature);
+            var       header = flightCodec.TryReadHeader(reader);
+
+            return header                      != null                         &&
+                   header.SceneVersion         == expectedSceneVersion         &&
+                   header.CustomizationVersion == expectedCustomizationVersion &&
+                   string.Equals(header.BuildSignature, expectedBuildSignature, StringComparison.Ordinal);
         }
         catch
         {
@@ -321,9 +329,73 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         return false;
     }
 
+    public bool TryRefreshFlightHeaderBySceneHash
+    (
+        FileInfo    file,
+        int         newSceneVersion,
+        int         newCustomizationVersion,
+        string      expectedBuildSignature,
+        ContentHash expectedSceneHash
+    )
+    {
+        if (!File.Exists(file.FullName))
+            return false;
+
+        lock (maintenanceLock)
+        {
+            if (!File.Exists(file.FullName))
+                return false;
+
+            try
+            {
+                FlightCacheHeader? header;
+
+                using (var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+                using (var reader = new BinaryReader(stream, Encoding.UTF8, true))
+                    header = flightCodec.TryReadHeader(reader);
+
+                if (header == null                                                                          ||
+                    !string.Equals(header.BuildSignature, expectedBuildSignature, StringComparison.Ordinal) ||
+                    header.SceneHash != expectedSceneHash)
+                    return false;
+
+                if (header.SceneVersion         == newSceneVersion &&
+                    header.CustomizationVersion == newCustomizationVersion)
+                    return true;
+
+                var tempPath = $"{file.FullName}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.{Guid.NewGuid():N}.tmp";
+
+                try
+                {
+                    using (var source = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan))
+                    using (var target = new FileStream(tempPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20, FileOptions.SequentialScan))
+                    {
+                        flightCodec.RewriteHeaderVersions(source, target, newSceneVersion, newCustomizationVersion);
+                        target.Flush();
+                    }
+
+                    File.Move(tempPath, file.FullName, true);
+                    file.Refresh();
+                    RecordAccessCore(file.FullName);
+                    return true;
+                }
+                finally
+                {
+                    TryDelete(tempPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Warning($"[NavCacheStore] 刷新飞行缓存头失败: {file.FullName}，原因: {ex.Message}");
+                return false;
+            }
+        }
+    }
+
     public NavCodecReadResult<FlightNavData>? TryReadFlight
     (
         FileInfo          file,
+        int               expectedSceneVersion,
         int               expectedCustomizationVersion,
         string            expectedBuildSignature,
         CancellationToken cancel = default
@@ -336,7 +408,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
         {
             using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
             using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-            var       result = flightCodec.TryRead(reader, expectedCustomizationVersion, expectedBuildSignature, cancel);
+            var       result = flightCodec.TryRead(reader, expectedSceneVersion, expectedCustomizationVersion, expectedBuildSignature, cancel);
 
             if (result != null)
                 ScheduleRecordAccess(file);
@@ -571,7 +643,7 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
 
     private void CollectLiveHashesAndCompactShards()
     {
-        var liveByShard = new Dictionary<string, HashSet<GroundTileHash>>(StringComparer.Ordinal);
+        var liveByShard = new Dictionary<string, HashSet<ContentHash>>(StringComparer.Ordinal);
         var shardKeys   = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var file in CacheDirectory.EnumerateFiles())
@@ -604,9 +676,9 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
 
         foreach (var shardKey in shardKeys)
         {
-            IReadOnlySet<GroundTileHash> liveHashes = liveByShard.TryGetValue(shardKey, out var set) ?
-                                                          set :
-                                                          [];
+            IReadOnlySet<ContentHash> liveHashes = liveByShard.TryGetValue(shardKey, out var set) ?
+                                                       set :
+                                                       [];
             packStore.CompactOrDeleteShard(shardKey, liveHashes);
         }
     }

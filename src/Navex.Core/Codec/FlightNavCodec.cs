@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Navex.Core.Data;
 using Navex.Core.Data.Flight;
 using ZstdSharp;
@@ -106,8 +107,10 @@ public sealed class FlightNavCodec : IFlightNavCodec
         writer.Write(MAGIC);
         writer.Write(FORMAT_VERSION);
         writer.Write(data.Metadata.CacheKey);
+        writer.Write(data.Metadata.SceneVersion);
         writer.Write(data.Metadata.CustomizationVersion);
         writer.Write(data.Metadata.BuildSignature);
+        data.SceneHash.Write(writer);
 
         writer.Write(volume.BoundsMin.X);
         writer.Write(volume.BoundsMin.Y);
@@ -146,37 +149,76 @@ public sealed class FlightNavCodec : IFlightNavCodec
             writer.BaseStream.Write(chunk.Data, 0, chunk.CompressedBytes);
     }
 
-    public bool IsHeaderValid
+    public FlightCacheHeader? TryReadHeader
+    (
+        BinaryReader reader
+    ) =>
+        TryReadHeaderCore(reader, out _);
+
+    public void RewriteHeaderVersions
+    (
+        Stream source,
+        Stream destination,
+        int    newSceneVersion,
+        int    newCustomizationVersion
+    )
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        EnsureLittleEndian();
+
+        source.Seek(0, SeekOrigin.Begin);
+
+        using var reader = new BinaryReader(source, Encoding.UTF8, true);
+
+        if (TryReadHeaderCore(reader, out var versionFieldOffset) == null)
+            throw new InvalidDataException("飞行缓存头无效，无法刷新版本字段");
+
+        source.Seek(0, SeekOrigin.Begin);
+        source.CopyTo(destination);
+        destination.Seek(versionFieldOffset, SeekOrigin.Begin);
+
+        using var writer = new BinaryWriter(destination, Encoding.UTF8, true);
+        writer.Write(newSceneVersion);
+        writer.Write(newCustomizationVersion);
+        writer.Flush();
+    }
+
+    private static FlightCacheHeader? TryReadHeaderCore
     (
         BinaryReader reader,
-        int          expectedCustomizationVersion,
-        string       expectedBuildSignature
+        out long     versionFieldOffset
     )
     {
         ArgumentNullException.ThrowIfNull(reader);
         EnsureLittleEndian();
 
+        versionFieldOffset = 0;
+
         if (reader.BaseStream.Length - reader.BaseStream.Position < sizeof(uint) + sizeof(int))
-            return false;
+            return null;
 
         var magic         = reader.ReadUInt32();
         var formatVersion = reader.ReadInt32();
 
         if (magic         != MAGIC ||
             formatVersion != FORMAT_VERSION)
-            return false;
+            return null;
 
-        _ = reader.ReadString();
+        var cacheKey = reader.ReadString();
+        versionFieldOffset = reader.BaseStream.Position;
+        var sceneVersion         = reader.ReadInt32();
         var customizationVersion = reader.ReadInt32();
         var buildSignature       = reader.ReadString();
+        var sceneHash            = ContentHash.Read(reader);
 
-        return customizationVersion == expectedCustomizationVersion &&
-               string.Equals(buildSignature, expectedBuildSignature, StringComparison.Ordinal);
+        return new(cacheKey, formatVersion, sceneVersion, customizationVersion, buildSignature, sceneHash);
     }
 
     public NavCodecReadResult<FlightNavData>? TryRead
     (
         BinaryReader      reader,
+        int               expectedSceneVersion,
         int               expectedCustomizationVersion,
         string            expectedBuildSignature,
         CancellationToken cancel = default
@@ -186,23 +228,12 @@ public sealed class FlightNavCodec : IFlightNavCodec
         EnsureLittleEndian();
 
         var startTimestamp = Stopwatch.GetTimestamp();
+        var header         = TryReadHeader(reader);
 
-        if (reader.BaseStream.Length - reader.BaseStream.Position < sizeof(uint) + sizeof(int))
-            return null;
-
-        var magic         = reader.ReadUInt32();
-        var formatVersion = reader.ReadInt32();
-
-        if (magic         != MAGIC ||
-            formatVersion != FORMAT_VERSION)
-            return null;
-
-        var cacheKey             = reader.ReadString();
-        var customizationVersion = reader.ReadInt32();
-        var buildSignature       = reader.ReadString();
-
-        if (customizationVersion != expectedCustomizationVersion ||
-            !string.Equals(buildSignature, expectedBuildSignature, StringComparison.Ordinal))
+        if (header                      == null                         ||
+            header.SceneVersion         != expectedSceneVersion         ||
+            header.CustomizationVersion != expectedCustomizationVersion ||
+            !string.Equals(header.BuildSignature, expectedBuildSignature, StringComparison.Ordinal))
             return null;
 
         var boundsMin      = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -380,8 +411,8 @@ public sealed class FlightNavCodec : IFlightNavCodec
             var portals = UnpackPortals(packedPortals, nodes, portalLen, volume.BoundsMin, volume.BoundsMax, concurrency, cancel);
 
             var graph    = new FlightGraph(nodes, portals, l0NodeLookup, l1NodeLookup, ranges, seeds, componentCount);
-            var metadata = new NavDataMetadata(cacheKey, formatVersion, customizationVersion, buildSignature);
-            var flight   = new FlightNavData(metadata, volume, graph);
+            var metadata = new NavDataMetadata(header.CacheKey, header.FormatVersion, header.SceneVersion, header.CustomizationVersion, header.BuildSignature);
+            var flight   = new FlightNavData(metadata, volume, graph, header.SceneHash);
             var duration = Stopwatch.GetElapsedTime(startTimestamp);
             return new(flight, compressedTotal, rawTotal, duration);
         }
@@ -1068,7 +1099,8 @@ public sealed class FlightNavCodec : IFlightNavCodec
 
     public const uint MAGIC = 0x4658564Eu;
 
-    public const int FORMAT_VERSION = 4;
+    // 飞行缓存二进制格式变更时递增；旧飞行缓存文件会失效并重建
+    public const int FORMAT_VERSION = 5;
 
     private const int ZSTD_COMPRESSION_LEVEL = 6;
 

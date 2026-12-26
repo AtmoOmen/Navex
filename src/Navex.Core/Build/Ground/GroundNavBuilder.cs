@@ -83,6 +83,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
         (
             cacheKey,
             GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+            options.SceneVersion,
             options.CustomizationVersion,
             options.ComputeBuildSignature()
         );

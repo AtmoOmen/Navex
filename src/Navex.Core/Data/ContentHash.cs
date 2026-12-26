@@ -1,16 +1,16 @@
 using System.Buffers.Binary;
 
-namespace Navex.Core.Build.Ground;
+namespace Navex.Core.Data;
 
-public readonly record struct GroundTileHash
+public readonly record struct ContentHash
 (
     ulong Low,
     ulong High
-) : IComparable<GroundTileHash>
+) : IComparable<ContentHash>
 {
-    public static GroundTileHash Empty => default;
+    public static ContentHash Empty => default;
 
-    public static GroundTileHash FromSha256
+    public static ContentHash FromSha256
     (
         ReadOnlySpan<byte> digest
     )
@@ -25,7 +25,7 @@ public readonly record struct GroundTileHash
 
     public int CompareTo
     (
-        GroundTileHash other
+        ContentHash other
     )
     {
         var lowCmp = Low.CompareTo(other.Low);
@@ -43,7 +43,7 @@ public readonly record struct GroundTileHash
         writer.Write(High);
     }
 
-    public static GroundTileHash Read
+    public static ContentHash Read
     (
         BinaryReader reader
     ) =>
@@ -58,7 +58,7 @@ public readonly record struct GroundTileHash
         BinaryPrimitives.WriteUInt64LittleEndian(destination.Slice(sizeof(ulong), sizeof(ulong)), High);
     }
 
-    public static GroundTileHash Read
+    public static ContentHash Read
     (
         ReadOnlySpan<byte> source
     ) =>

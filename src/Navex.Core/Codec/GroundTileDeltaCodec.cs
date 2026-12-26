@@ -1,4 +1,5 @@
 using Navex.Core.Build.Ground;
+using Navex.Core.Data;
 using ZstdSharp;
 
 namespace Navex.Core.Codec;
@@ -92,7 +93,7 @@ public static class GroundTileDeltaCodec
         {
             var tileX             = reader.ReadInt32();
             var tileZ             = reader.ReadInt32();
-            var hash              = GroundTileHash.Read(reader);
+            var hash              = ContentHash.Read(reader);
             var dropDownLinks     = reader.ReadInt32();
             var upwardJumpLinks   = reader.ReadInt32();
             var compressedBytes   = reader.ReadInt32();

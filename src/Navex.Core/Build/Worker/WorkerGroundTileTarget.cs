@@ -1,9 +1,9 @@
-using Navex.Core.Build.Ground;
+using Navex.Core.Data;
 
 namespace Navex.Core.Build.Worker;
 
 public readonly record struct WorkerGroundTileTarget
 (
-    int            TileIndex,
-    GroundTileHash Hash
+    int         TileIndex,
+    ContentHash Hash
 );

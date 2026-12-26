@@ -129,6 +129,7 @@ internal sealed class CustomizationPreviewBuilder
                     {
                         var flightOptions = new FlightBuildOptions
                         {
+                            SceneVersion         = SceneDefinition.SCENE_VERSION,
                             CustomizationVersion = customization.Version
                         };
                         var flightReporter = new BuildProgress(0.6f, 0.4f, v => Volatile.Write(ref progressValue, v));
@@ -219,6 +220,7 @@ internal sealed class CustomizationPreviewBuilder
         (
             cacheKey,
             GroundTilePackStore.MANIFEST_FORMAT_VERSION,
+            groundOptions.SceneVersion,
             groundOptions.CustomizationVersion,
             groundOptions.ComputeBuildSignature()
         );
