@@ -225,21 +225,37 @@ public class SceneDefinition
         {
             var group      = (SharedGroupLayoutInstance*)entry.Value;
             var controller = group->ActionController1;
-            if (controller == null || controller->AnimationType is < 1 or > 3)
+
+            if (controller == null)
                 continue;
 
             var door = (SGDoorActionController*)controller;
 
-            foreach (var doorObject in door->DoorObjects)
+            switch (controller->AnimationType)
             {
-                if (doorObject.Value != null)
-                    instances.Add((nint)doorObject.Value);
-            }
+                case 1 when door->Range != null:
+                    foreach (var doorObject in door->DoorObjects)
+                    {
+                        if (doorObject.Value != null)
+                            instances.Add((nint)doorObject.Value);
+                    }
 
-            foreach (var collision in new ReadOnlySpan<nint>(&door->Collision, 4))
-            {
-                if (collision != 0)
-                    instances.Add(collision);
+                    foreach (var collision in new ReadOnlySpan<nint>(&door->Collision, 4))
+                    {
+                        if (collision != 0)
+                            instances.Add(collision);
+                    }
+
+                    break;
+
+                case 2:
+                    foreach (var collision in new ReadOnlySpan<nint>(&door->Collision, 4))
+                    {
+                        if (collision != 0)
+                            instances.Add(collision);
+                    }
+
+                    break;
             }
         }
 
@@ -252,4 +268,11 @@ public class SceneDefinition
 
         return instances;
     }
+
+    #region 常量
+
+    // 场景碰撞提取或过滤规则变更时递增；不参与地面瓦片哈希，仅触发几何变化瓦片及受影响地图飞行缓存的增量重建
+    public const int SCENE_VERSION = 1;
+
+    #endregion
 }
