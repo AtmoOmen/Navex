@@ -28,6 +28,8 @@ public sealed class NavigationMoveExecutor
 {
     private readonly LocomotionReconciler reconciler = new(dataStore, worldState, gameControl, movement, log);
 
+    private readonly MountPreparer mountPreparer = new(gameControl, log);
+
     private NavigationPath? activePath;
 
     private ulong currentPlanID;
@@ -35,6 +37,8 @@ public sealed class NavigationMoveExecutor
     private long pendingPlanEpoch;
 
     private bool pendingIsRepath;
+
+    private bool pendingAllowAutoMount;
 
     private bool isPaused;
 
@@ -173,8 +177,9 @@ public sealed class NavigationMoveExecutor
     public ulong MoveTo
     (
         Vector3        destination,
-        NavigationMode mode      = NavigationMode.Hybrid,
-        float          tolerance = 0f
+        NavigationMode mode           = NavigationMode.Hybrid,
+        float          tolerance      = 0f,
+        bool           allowAutoMount = false
     )
     {
         var start   = worldState.ReferencePosition;
@@ -190,6 +195,7 @@ public sealed class NavigationMoveExecutor
         return StartManagedMovePlan
         (
             destination,
+            allowAutoMount,
             cancel => navigationService.PlanAsync(start, destination, mode, resolvedTolerance, null, cancel),
             $"[NavigationMoveExecutor] 开始算路: Start={start:f2}, Target={destination:f2}, Dist={Vector3.Distance(start, destination):f1}, Mode={mode}, HasFlight={current!.Flight != null}, AllowFlight={gameControl.IsFlightZoneAllowed()}, Diving={gameControl.IsDiving()}, Tol={resolvedTolerance:f2}"
         );
@@ -263,6 +269,18 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
+        if (mountPreparer.IsActive)
+        {
+            ResetHooks();
+
+            if (mountPreparer.Update(configStore.Current.PreferredMountID))
+            {
+                ResetStuckClock(currentPos);
+                previousPosition = currentPos;
+                return;
+            }
+        }
+
         var prevPos = previousPosition ?? currentPos;
         previousPosition = currentPos;
 
@@ -312,14 +330,16 @@ public sealed class NavigationMoveExecutor
     private ulong StartManagedMovePlan
     (
         Vector3                                       destination,
+        bool                                          allowAutoMount,
         Func<CancellationToken, Task<NavigationPath>> startPlan,
         string                                        logMessage
     )
     {
         StopInternal(NavigationPlanState.Canceled);
-        observedSessionEpoch = dataStore.SessionEpoch;
-        isPaused             = false;
-        pendingIsRepath      = false;
+        observedSessionEpoch  = dataStore.SessionEpoch;
+        isPaused              = false;
+        pendingIsRepath       = false;
+        pendingAllowAutoMount = allowAutoMount;
 
         var cancelSource = new CancellationTokenSource();
         var planID       = planStore.CreatePending(cancelSource, destination, out var epoch);
@@ -351,17 +371,19 @@ public sealed class NavigationMoveExecutor
         var previousPlanID = currentPlanID;
         observedSessionEpoch = dataStore.SessionEpoch;
         CancelPendingRepath();
-        pendingPlanTask     = null;
-        pendingIsRepath     = false;
-        pendingPlanEpoch    = 0L;
-        currentPlanID       = 0UL;
-        activePath          = null;
-        activeStepIndex     = 0;
-        isPaused            = false;
-        previousPosition    = null;
-        stuckRetryCount     = 0;
-        stuckOriginPosition = null;
-        bestStepDistanceSq  = null;
+        pendingPlanTask       = null;
+        pendingIsRepath       = false;
+        pendingAllowAutoMount = false;
+        pendingPlanEpoch      = 0L;
+        currentPlanID         = 0UL;
+        activePath            = null;
+        activeStepIndex       = 0;
+        isPaused              = false;
+        previousPosition      = null;
+        stuckRetryCount       = 0;
+        stuckOriginPosition   = null;
+        bestStepDistanceSq    = null;
+        mountPreparer.Reset();
         reconciler.ResetAll();
         ResetHooks();
 
@@ -419,9 +441,14 @@ public sealed class NavigationMoveExecutor
                     else if (planID == 0UL ||
                              planStore.TryBeginDirectExecution(planID, planEpoch, result))
                     {
-                        stuckRetryCount     = 0;
-                        stuckOriginPosition = null;
+                        var allowAutoMount = pendingAllowAutoMount;
+                        pendingAllowAutoMount = false;
+                        stuckRetryCount       = 0;
+                        stuckOriginPosition   = null;
                         BeginPath(result);
+
+                        if (allowAutoMount)
+                            mountPreparer.TryBegin(result, worldState.ReferencePosition, configStore.Current.PreferredMountID);
                     }
                     else
                         currentPlanID = 0UL;

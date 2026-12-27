@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
 using Navex.Core.Navigation.Enums;
@@ -12,15 +11,15 @@ namespace Navex.Integration;
 
 internal sealed class PluginCommands
 (
-    ICommandManager        commandManager,
-    IChatGui               chatGui,
-    PluginConfigStore      configStore,
-    NavDataLoader          dataLoader,
-    NavigationService      navigationService,
-    NavigationMoveExecutor moveExecutor,
-    WindowHost             windowHost,
-    GameWorldState         worldState,
-    IPluginLog             log
+    ICommandManager         commandManager,
+    IChatGui                chatGui,
+    PluginConfigStore       configStore,
+    NavDataLoader           dataLoader,
+    NavigationMoveExecutor  moveExecutor,
+    ManualNavigationService manualNavigation,
+    WindowHost              windowHost,
+    GameWorldState          worldState,
+    IPluginLog              log
 )
     : IPluginLifecycle
 {
@@ -206,7 +205,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                ExecuteMoveToFlag(flagMode, flagTolerance, loc);
+                manualNavigation.MoveToFlag(flagMode, flagTolerance);
                 return;
 
             case "target":
@@ -222,7 +221,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                ExecuteMoveToPosition(target.Position, targetMode, targetTolerance, loc);
+                manualNavigation.MoveToPosition(target.Position, targetMode, targetTolerance);
                 return;
 
             case "focus":
@@ -238,7 +237,7 @@ internal sealed class PluginCommands
                     return;
                 }
 
-                ExecuteMoveToPosition(focusTarget.Position, focusMode, focusTolerance, loc);
+                manualNavigation.MoveToPosition(focusTarget.Position, focusMode, focusTolerance);
                 return;
         }
 
@@ -252,60 +251,7 @@ internal sealed class PluginCommands
             return;
         }
 
-        ExecuteMoveToPosition(new(x, y, z), mode, tolerance, loc);
-    }
-
-    private void ExecuteMoveToPosition
-    (
-        Vector3        destination,
-        NavigationMode mode,
-        float          tolerance,
-        Localization   loc
-    )
-    {
-        var isReady = mode switch
-        {
-            NavigationMode.Ground => dataLoader.IsGroundReady,
-            NavigationMode.Flight => dataLoader.IsFlightReady,
-            _                     => dataLoader.IsGroundReady || dataLoader.IsFlightReady
-        };
-
-        if (!isReady)
-        {
-            chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
-            return;
-        }
-
-        moveExecutor.MoveTo(destination, mode, tolerance);
-    }
-
-    private void ExecuteMoveToFlag
-    (
-        NavigationMode mode,
-        float          tolerance,
-        Localization   loc
-    )
-    {
-        var status = navigationService.TryResolveFlagPoint(out var destination, mode);
-
-        switch (status)
-        {
-            case NavigationService.FlagResolveStatus.Success:
-                moveExecutor.MoveTo(destination, mode, tolerance);
-                return;
-            case NavigationService.FlagResolveStatus.NoFlag:
-                chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
-                return;
-            case NavigationService.FlagResolveStatus.DifferentTerritory:
-                chatGui.PrintError($"[Navex] {loc.CommandFlagDifferentTerritory}");
-                return;
-            case NavigationService.FlagResolveStatus.NavDataNotReady:
-                chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
-                return;
-            default:
-                chatGui.PrintError($"[Navex] {loc.CommandFlagUnresolvable}");
-                return;
-        }
+        manualNavigation.MoveToPosition(new(x, y, z), mode, tolerance);
     }
 
     private static bool TryParseMoveOptions

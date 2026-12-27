@@ -138,6 +138,60 @@ public sealed unsafe class GameControlService
     public bool IsSwimming() =>
         GetMovementState() == PlayerMovementState.Swimming;
 
+    public bool IsMounted() =>
+        condition[ConditionFlag.Mounted] ||
+        condition[ConditionFlag.RidingPillion];
+
+    public bool IsCasting() =>
+        condition[ConditionFlag.Casting] ||
+        condition[ConditionFlag.Casting87];
+
+    public bool IsInCombat() =>
+        condition[ConditionFlag.InCombat];
+
+    public bool IsMountUnlocked
+    (
+        uint mountID
+    )
+    {
+        if (mountID == 0)
+            return false;
+
+        var uiState = UIState.Instance();
+        return uiState != null               &&
+               uiState->PlayerState.IsLoaded &&
+               uiState->PlayerState.IsMountUnlocked(mountID);
+    }
+
+    public bool IsMountActionAvailable
+    (
+        uint preferredMountID
+    )
+    {
+        var actionManager = ActionManager.Instance();
+
+        if (actionManager == null)
+            return false;
+
+        var (actionType, actionID) = ResolveMountAction(preferredMountID);
+        return actionManager->GetActionStatus(actionType, actionID) == 0;
+    }
+
+    public bool TrySummonMount
+    (
+        uint preferredMountID
+    )
+    {
+        var actionManager = ActionManager.Instance();
+
+        if (actionManager == null)
+            return false;
+
+        var (actionType, actionID) = ResolveMountAction(preferredMountID);
+        return actionManager->GetActionStatus(actionType, actionID) == 0 &&
+               actionManager->UseAction(actionType, actionID);
+    }
+
     public MoveController.JumpPhase GetJumpState()
     {
         var localPlayer = Control.GetLocalPlayer();
@@ -217,9 +271,20 @@ public sealed unsafe class GameControlService
         actionManager->UseAction(ActionType.GeneralAction, 2);
     }
 
+    private (ActionType ActionType, uint ActionID) ResolveMountAction
+    (
+        uint preferredMountID
+    ) =>
+        preferredMountID != 0 &&
+        IsMountUnlocked(preferredMountID) ?
+            (ActionType.Mount, preferredMountID) :
+            (ActionType.GeneralAction, RANDOM_MOUNT_GENERAL_ACTION_ID);
+
     #region 常量
 
     private const uint DIVE_UNLOCK_LINK_ID = 340;
+
+    private const uint RANDOM_MOUNT_GENERAL_ACTION_ID = 9;
 
     private const byte LALAFELL_RACE_ID = 3;
 

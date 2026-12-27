@@ -39,6 +39,10 @@ public sealed class PluginConfig : IPluginConfiguration
 
     public bool CancelMoveOnUserInput { get; set; }
 
+    public bool AutoMountOnManualMove { get; set; }
+
+    public uint PreferredMountID { get; set; }
+
     public bool HandlePlayerStuck { get; set; } = true;
 
     public float UnstuckDetectionSeconds { get; set; } = 2.5f;

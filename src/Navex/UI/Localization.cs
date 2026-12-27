@@ -62,6 +62,8 @@ internal readonly struct Localization
 
     public string CardMovementControl => Select("移动控制", "Movement Control", "移動制御", "Bewegungssteuerung", "Contrôle du déplacement", "移動控制", "이동 제어");
 
+    public string CardAutoMount => Select("自动坐骑", "Auto Mount", "自動マウント", "Automatisches Reittier", "Monture automatique", "自動坐騎", "자동 탈것");
+
     public string CardStuckRecovery => Select("卡死脱困", "Stuck Recovery", "スタック復帰", "Befreiung bei Stillstand", "Déblocage", "卡住脫困", "끼임 해제");
 
     public string CardPathOverlay => Select("3D 路径显示", "3D Path Overlay", "3D 経路表示", "3D-Pfadanzeige", "Affichage 3D du chemin", "3D 路徑顯示", "3D 경로 표시");
@@ -305,6 +307,54 @@ internal readonly struct Localization
         "Lorsque la distance à la cible est inférieure à cette valeur, considérer la destination atteinte et terminer la navigation.",
         "當距離目標點不足該設定值時，視為已經到達目的地並結束尋路。",
         "목표 지점까지의 거리가 설정값보다 작아지면 목적지에 도착한 것으로 간주하고 경로 이동을 종료합니다."
+    );
+
+    public string AutoMountOnManualMove => Select
+    (
+        "手动导航时自动召唤坐骑",
+        "Auto-summon mount on manual navigation",
+        "手動ナビゲーション時に自動でマウントに騎乗",
+        "Bei manueller Navigation automatisch Reittier rufen",
+        "Invoquer automatiquement une monture en navigation manuelle",
+        "手動導航時自動召喚坐騎",
+        "수동 탐색 시 자동으로 탈것 소환"
+    );
+
+    public string AutoMountOnManualMoveHelp => Select
+    (
+        "仅在使用命令或“基本情报”栏手动发起移动时生效，外部 IPC 调用时不会自动上坐骑。",
+        "Only applies to manual movement triggered via commands or the Server Info Bar; external IPC calls will not auto-summon a mount.",
+        "コマンドやサーバー情報欄からの手動移動にのみ適用され、外部 IPC 呼び出し時は自動で騎乗しません。",
+        "Gilt nur für manuelle Bewegungen über Befehle oder die Serverinfo; bei externen IPC-Aufrufen wird kein Reittier automatisch gerufen.",
+        "S’applique uniquement aux déplacements manuels lancés par commande ou via les infos serveur ; les appels IPC externes n’invoquent pas automatiquement de monture.",
+        "僅在使用命令或「基本情報」欄手動發起移動時生效，外部 IPC 呼叫時不會自動上坐騎。",
+        "명령어나 서버 정보 바에서 수동으로 시작한 이동에만 적용되며, 외부 IPC 호출 시에는 자동으로 탈것을 소환하지 않습니다."
+    );
+
+    public string PreferredMount => Select("默认坐骑", "Preferred mount", "使用するマウント", "Bevorzugtes Reittier", "Monture préférée", "預設坐騎", "기본 탈것");
+
+    public string PreferredMountHelp => Select
+    (
+        "若所选坐骑未解锁，会选择随机坐骑。",
+        "If the selected mount is not unlocked, Random Mount will be used instead.",
+        "選択したマウントが未解放の場合は、マウント・ルーレットが使用されます。",
+        "Ist das gewählte Reittier nicht freigeschaltet, wird stattdessen ein zufälliges Reittier genutzt.",
+        "Si la monture choisie n’est pas débloquée, une monture aléatoire sera utilisée à la place.",
+        "若所選坐騎未解鎖，會選擇隨機坐騎。",
+        "선택한 탈것이 해금되지 않은 경우 무작위 탈것이 선택됩니다."
+    );
+
+    public string RandomMount => Select("随机坐骑", "Random Mount", "マウント・ルーレット", "Zufälliges Reittier", "Monture aléatoire", "隨機坐騎", "무작위 탈것");
+
+    public string MountSearchHint => Select
+    (
+        "搜索已解锁坐骑...",
+        "Search unlocked mounts...",
+        "解放済みマウントを検索...",
+        "Freigeschaltete Reittiere suchen...",
+        "Rechercher une monture débloquée...",
+        "搜尋已解鎖坐騎...",
+        "해금된 탈것 검색..."
     );
 
     public string HandlePlayerStuck => Select

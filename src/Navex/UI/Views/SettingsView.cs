@@ -8,6 +8,7 @@ using Navex.Game;
 using Navex.Hosting;
 using Navex.Movement;
 using Navex.Runtime;
+using Mount = Lumina.Excel.Sheets.Mount;
 using TerritoryType = Lumina.Excel.Sheets.TerritoryType;
 
 namespace Navex.UI.Views;
@@ -16,6 +17,7 @@ internal sealed class SettingsView
 (
     PluginConfigStore      configStore,
     GameWorldState         worldState,
+    GameControlService     gameControl,
     NavDataLoader          dataLoader,
     NavCacheStore          cacheStore,
     NavigationMoveExecutor moveExecutor
@@ -51,6 +53,7 @@ internal sealed class SettingsView
     private Section         activeSection = Section.General;
     private NavCacheSummary cachedSummary;
     private long            nextCacheRefreshTick;
+    private string          mountSearchText = string.Empty;
 
     public void Draw
     (
@@ -399,6 +402,28 @@ internal sealed class SettingsView
 
         NavexTheme.DrawCard
         (
+            loc.CardAutoMount,
+            () =>
+            {
+                DrawCheckbox
+                (
+                    loc.AutoMountOnManualMove,
+                    config.AutoMountOnManualMove,
+                    value => config.AutoMountOnManualMove = value,
+                    loc.AutoMountOnManualMoveHelp
+                );
+
+                if (config.AutoMountOnManualMove)
+                {
+                    ImGui.Spacing();
+                    using var indent = ImRaii.PushIndent();
+                    DrawMountSelector(config, loc);
+                }
+            }
+        );
+
+        NavexTheme.DrawCard
+        (
             loc.CardStuckRecovery,
             () =>
             {
@@ -584,6 +609,90 @@ internal sealed class SettingsView
             configStore.Save();
 
         NavexTheme.DrawHelpText(help);
+    }
+
+    private void DrawMountSelector
+    (
+        PluginConfig config,
+        Localization loc
+    )
+    {
+        var currentID   = config.PreferredMountID;
+        var previewText = FormatMountPreview(currentID, loc);
+        ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
+
+        using (var combo = ImRaii.Combo(loc.PreferredMount, previewText))
+        {
+            if (combo)
+            {
+                ImGui.SetNextItemWidth(-1f);
+                ImGui.InputTextWithHint("##MountSearch", loc.MountSearchHint, ref mountSearchText, 64);
+                ImGui.Separator();
+
+                var hasFilter = !string.IsNullOrWhiteSpace(mountSearchText);
+
+                if (!hasFilter ||
+                    loc.RandomMount.Contains(mountSearchText, StringComparison.OrdinalIgnoreCase))
+                {
+                    var randomSelected = currentID == 0;
+
+                    if (ImGui.Selectable($"{loc.RandomMount}##mount_random", randomSelected) &&
+                        !randomSelected)
+                    {
+                        config.PreferredMountID = 0;
+                        configStore.Save();
+                    }
+                }
+
+                var sheet = worldState.GetLuminaSheet<Mount>();
+
+                if (sheet != null)
+                {
+                    foreach (var row in sheet)
+                    {
+                        if (row.RowId == 0 ||
+                            !gameControl.IsMountUnlocked(row.RowId))
+                            continue;
+
+                        var name = row.Singular.ToString();
+
+                        if (string.IsNullOrWhiteSpace(name))
+                            continue;
+
+                        if (hasFilter                                                           &&
+                            !name.Contains(mountSearchText, StringComparison.OrdinalIgnoreCase) &&
+                            !row.RowId.ToString().Contains(mountSearchText, StringComparison.Ordinal))
+                            continue;
+
+                        var selected = currentID == row.RowId;
+
+                        if (ImGui.Selectable($"{name}##mount_{row.RowId}", selected) &&
+                            !selected)
+                        {
+                            config.PreferredMountID = row.RowId;
+                            configStore.Save();
+                        }
+                    }
+                }
+            }
+        }
+
+        NavexTheme.DrawHelpText(loc.PreferredMountHelp);
+    }
+
+    private string FormatMountPreview
+    (
+        uint         mountID,
+        Localization loc
+    )
+    {
+        if (mountID == 0)
+            return loc.RandomMount;
+
+        var name = worldState.GetLuminaRow<Mount>(mountID)?.Singular.ToString();
+        return string.IsNullOrWhiteSpace(name) ?
+                   $"#{mountID}" :
+                   name;
     }
 
     private void DrawDTRClickCombo

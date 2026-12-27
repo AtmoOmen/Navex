@@ -83,6 +83,7 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<NavigationMoveExecutor>();
             services.AddSingleton<SceneTransitionCleaner>();
 
+            services.AddSingleton<ManualNavigationService>();
             services.AddSingleton<PluginDTR>();
             services.AddSingleton<PluginCommands>();
             services.AddSingleton<PluginIPC>();

@@ -13,14 +13,14 @@ namespace Navex.Integration;
 
 internal sealed class PluginDTR
 (
-    IDtrBar                dtrBar,
-    IChatGui               chatGui,
-    PluginConfigStore      configStore,
-    GameWorldState         worldState,
-    NavDataLoader          dataLoader,
-    NavigationService      navigationService,
-    NavigationMoveExecutor moveExecutor,
-    WindowHost             windowHost
+    IDtrBar                 dtrBar,
+    PluginConfigStore       configStore,
+    GameWorldState          worldState,
+    NavDataLoader           dataLoader,
+    NavigationService       navigationService,
+    NavigationMoveExecutor  moveExecutor,
+    ManualNavigationService manualNavigation,
+    WindowHost              windowHost
 )
     : IPluginLifecycle
 {
@@ -134,37 +134,8 @@ internal sealed class PluginDTR
                 break;
 
             case DTRClickAction.MoveToFlag:
-                ExecuteMoveToFlag();
+                manualNavigation.MoveToFlag();
                 break;
-        }
-    }
-
-    private void ExecuteMoveToFlag()
-    {
-        var loc    = new Localization(configStore.Current.UILanguage);
-        var status = navigationService.TryResolveFlagPoint(out var destination);
-
-        switch (status)
-        {
-            case NavigationService.FlagResolveStatus.Success:
-                moveExecutor.MoveTo(destination);
-                return;
-
-            case NavigationService.FlagResolveStatus.NoFlag:
-                chatGui.PrintError($"[Navex] {loc.CommandNoFlag}");
-                return;
-
-            case NavigationService.FlagResolveStatus.DifferentTerritory:
-                chatGui.PrintError($"[Navex] {loc.CommandFlagDifferentTerritory}");
-                return;
-
-            case NavigationService.FlagResolveStatus.NavDataNotReady:
-                chatGui.PrintError($"[Navex] {loc.CommandNavmeshNotReady}");
-                return;
-
-            default:
-                chatGui.PrintError($"[Navex] {loc.CommandFlagUnresolvable}");
-                return;
         }
     }
 
