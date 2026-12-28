@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Plugin.Services;
 using Navex.Core.Plan;
@@ -12,6 +13,12 @@ internal sealed class LocomotionReconciler
     private readonly FlightStepDriver   flightDriver;
     private readonly DiveStepDriver     diveDriver;
     private readonly TransferStepDriver transferDriver;
+
+    private Vector3 groundWalkAnchorPos;
+
+    private long groundWalkProgressTimestamp;
+
+    private int groundWalkHopCount;
 
     public LocomotionReconciler
     (
@@ -44,6 +51,9 @@ internal sealed class LocomotionReconciler
         flightDriver.ResetStepState();
         diveDriver.Reset();
         transferDriver.Reset();
+        groundWalkAnchorPos         = default;
+        groundWalkProgressTimestamp = 0;
+        groundWalkHopCount          = 0;
     }
 
     public StepDriveResult Drive
@@ -72,7 +82,7 @@ internal sealed class LocomotionReconciler
 
                 return !StepArrivalEvaluator.CanWalkToLandTarget(step, currentPos) ?
                            StepDriveResult.Repath("降落阶段提前触地且偏离目标过远", false) :
-                           DriveGroundWalk(step);
+                           DriveGroundWalk(step, currentPos);
 
             case NavigationActionKind.DiveMove:
                 if (!isDiving)
@@ -105,16 +115,56 @@ internal sealed class LocomotionReconciler
             default:
                 return isFlying ?
                            flightDriver.DriveAerialApproachAndLand(step, currentPos, false) :
-                           DriveGroundWalk(step);
+                           DriveGroundWalk(step, currentPos);
         }
     }
 
     private StepDriveResult DriveGroundWalk
     (
-        NavigationStep step
+        NavigationStep step,
+        Vector3        currentPos
     )
     {
         context.DriveTo(step.End, false);
+
+        if (step.Action != NavigationActionKind.Walk ||
+            !context.Movement.NativeInputAllowed     ||
+            context.GameControl.IsJumping()          ||
+            step.End.Y         <= currentPos.Y       ||
+            groundWalkHopCount >= MAX_GROUND_WALK_HOPS)
+        {
+            groundWalkProgressTimestamp = 0;
+            return StepDriveResult.Continue;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+
+        if (groundWalkProgressTimestamp                              == 0 ||
+            Vector3.DistanceSquared(currentPos, groundWalkAnchorPos) >= GROUND_WALK_PROGRESS_MIN_DIST_SQ)
+        {
+            groundWalkAnchorPos         = currentPos;
+            groundWalkProgressTimestamp = now;
+            return StepDriveResult.Continue;
+        }
+
+        if (Stopwatch.GetElapsedTime(groundWalkProgressTimestamp, now).TotalSeconds >= GROUND_WALK_HOP_STALL_SECONDS &&
+            context.TryExecuteJump())
+        {
+            groundWalkHopCount++;
+            groundWalkAnchorPos         = currentPos;
+            groundWalkProgressTimestamp = now;
+        }
+
         return StepDriveResult.Continue;
     }
+
+    #region 常量
+
+    private const float GROUND_WALK_PROGRESS_MIN_DIST_SQ = 0.10f * 0.10f;
+
+    private const float GROUND_WALK_HOP_STALL_SECONDS = 0.40f;
+
+    private const int MAX_GROUND_WALK_HOPS = 2;
+
+    #endregion
 }
