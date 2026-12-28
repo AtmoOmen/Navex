@@ -638,11 +638,12 @@ public sealed class GroundPlanner : IGroundPlanner
     ) =>
         kind switch
         {
-            LogicalLinkKind.Teleport   => NavigationActionKind.Teleport,
-            LogicalLinkKind.ClientPath => NavigationActionKind.ClientPath,
-            LogicalLinkKind.Jump       => NavigationActionKind.Jump,
-            LogicalLinkKind.Drop       => NavigationActionKind.Drop,
-            _                          => NavigationActionKind.Walk
+            LogicalLinkKind.Teleport    => NavigationActionKind.Teleport,
+            LogicalLinkKind.ClientPath  => NavigationActionKind.ClientPath,
+            LogicalLinkKind.GimmickJump => NavigationActionKind.GimmickJump,
+            LogicalLinkKind.Jump        => NavigationActionKind.Jump,
+            LogicalLinkKind.Drop        => NavigationActionKind.Drop,
+            _                           => NavigationActionKind.Walk
         };
 
     private static float GetAreaCostWeight

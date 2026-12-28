@@ -52,6 +52,8 @@ internal static class ServiceCollectionExtensions
             services.AddSingleton<GameWorldState>();
             services.AddSingleton<ISceneLinkProvider, ExitRangeLinkProvider>();
             services.AddSingleton<ISceneLinkProvider, ClientPathLinkProvider>();
+            services.AddSingleton<ISceneLinkProvider, GimmickPathLinkProvider>();
+            services.AddSingleton<ISceneLinkProvider, GimmickJumpLinkProvider>();
             services.AddSingleton<GameLayoutService>();
             services.AddSingleton<GameControlService>();
             services.AddSingleton<MovementInputHook>();

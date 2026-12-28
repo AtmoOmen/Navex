@@ -101,6 +101,7 @@ internal sealed class LocomotionReconciler
 
             case NavigationActionKind.Teleport:
             case NavigationActionKind.ClientPath:
+            case NavigationActionKind.GimmickJump:
                 return transferDriver.Drive(step, currentPos, isFlying || isDiving);
 
             case NavigationActionKind.Jump:

@@ -8,9 +8,9 @@ public static class NavigationActionKindExtensions
     )
     {
         public bool IsTransfer =>
-            action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath;
+            action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.GimmickJump;
 
         public bool RequiresPreciseGroundArrival =>
-            action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.Jump;
+            action is NavigationActionKind.Teleport or NavigationActionKind.ClientPath or NavigationActionKind.GimmickJump or NavigationActionKind.Jump;
     }
 }

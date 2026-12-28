@@ -12,5 +12,6 @@ public enum NavigationActionKind
     EnterDive,
     ExitDive,
     Teleport,
-    ClientPath
+    ClientPath,
+    GimmickJump
 }

@@ -100,16 +100,17 @@ internal sealed class WaypointOverlayRenderer
         NavigationActionKind action
     ) => action switch
     {
-        NavigationActionKind.Fly        => 0xFFF6C23Bu,
-        NavigationActionKind.DiveMove   => 0xFFE8A438u,
-        NavigationActionKind.EnterDive  => 0xFFD97706u,
-        NavigationActionKind.ExitDive   => 0xFF38BDF8u,
-        NavigationActionKind.Jump       => 0xFFF6823Bu,
-        NavigationActionKind.Drop       => 0xFF5EEAD4u,
-        NavigationActionKind.Takeoff    => 0xFF0BF5F5u,
-        NavigationActionKind.Land       => 0xFF16A3F9u,
-        NavigationActionKind.Teleport   => 0xFFF755A8u,
-        NavigationActionKind.ClientPath => 0xFFB6599Bu,
-        _                               => 0xFF5EED22u
+        NavigationActionKind.Fly         => 0xFFF6C23Bu,
+        NavigationActionKind.DiveMove    => 0xFFE8A438u,
+        NavigationActionKind.EnterDive   => 0xFFD97706u,
+        NavigationActionKind.ExitDive    => 0xFF38BDF8u,
+        NavigationActionKind.Jump        => 0xFFF6823Bu,
+        NavigationActionKind.Drop        => 0xFF5EEAD4u,
+        NavigationActionKind.Takeoff     => 0xFF0BF5F5u,
+        NavigationActionKind.Land        => 0xFF16A3F9u,
+        NavigationActionKind.Teleport    => 0xFFF755A8u,
+        NavigationActionKind.ClientPath  => 0xFFB6599Bu,
+        NavigationActionKind.GimmickJump => 0xFF129CF3u,
+        _                                => 0xFF5EED22u
     };
 }

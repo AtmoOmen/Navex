@@ -55,11 +55,12 @@ internal sealed partial class DebugWindow : Window, IDisposable
     private float groundVerticalDistance   = 15f;
 
     private bool showLogicalLinksOverlay;
-    private bool showLinkDrop       = true;
-    private bool showLinkJump       = true;
-    private bool showLinkShortcut   = true;
-    private bool showLinkTeleport   = true;
-    private bool showLinkClientPath = true;
+    private bool showLinkDrop        = true;
+    private bool showLinkJump        = true;
+    private bool showLinkShortcut    = true;
+    private bool showLinkTeleport    = true;
+    private bool showLinkClientPath  = true;
+    private bool showLinkGimmickJump = true;
 
     private bool  showFlightNodesOverlay;
     private bool  showFlightPortalsOverlay;
@@ -155,6 +156,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
                 showLinkShortcut,
                 showLinkTeleport,
                 showLinkClientPath,
+                showLinkGimmickJump,
                 groundHorizontalDistance,
                 groundVerticalDistance
             );
@@ -445,6 +447,8 @@ internal sealed partial class DebugWindow : Window, IDisposable
                     ImGui.Checkbox("传送##LinkTp", ref showLinkTeleport);
                     ImGui.SameLine();
                     ImGui.Checkbox("客户端路径##LinkCp", ref showLinkClientPath);
+                    ImGui.SameLine();
+                    ImGui.Checkbox("机关跳跃##LinkGj", ref showLinkGimmickJump);
                 }
 
                 ImGui.Spacing();

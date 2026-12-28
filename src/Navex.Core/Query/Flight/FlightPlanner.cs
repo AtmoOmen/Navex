@@ -519,11 +519,12 @@ public sealed class FlightPlanner : IFlightPlanner
     ) =>
         kind switch
         {
-            LogicalLinkKind.Teleport   => NavigationActionKind.Teleport,
-            LogicalLinkKind.ClientPath => NavigationActionKind.ClientPath,
-            LogicalLinkKind.Jump       => NavigationActionKind.Jump,
-            LogicalLinkKind.Drop       => NavigationActionKind.Drop,
-            _                          => NavigationActionKind.Fly
+            LogicalLinkKind.Teleport    => NavigationActionKind.Teleport,
+            LogicalLinkKind.ClientPath  => NavigationActionKind.ClientPath,
+            LogicalLinkKind.GimmickJump => NavigationActionKind.GimmickJump,
+            LogicalLinkKind.Jump        => NavigationActionKind.Jump,
+            LogicalLinkKind.Drop        => NavigationActionKind.Drop,
+            _                           => NavigationActionKind.Fly
         };
 
     private static bool TrySnapFlightLink
@@ -772,7 +773,10 @@ public sealed class FlightPlanner : IFlightPlanner
                         states[nextIdx].Closed)
                         continue;
 
-                    var tentativeG = current.G + Vector3.Distance(current.Position, edge.EntryPoint) + edge.Cost;
+                    var tailDist = nextIdx == endNode ?
+                                       Vector3.Distance(edge.ExitPoint, end) :
+                                       0f;
+                    var tentativeG = current.G + Vector3.Distance(current.Position, edge.EntryPoint) + edge.Cost + tailDist;
 
                     if (visited)
                     {
@@ -790,13 +794,21 @@ public sealed class FlightPlanner : IFlightPlanner
                     nextState.G                 = tentativeG;
                     nextState.Closed            = false;
                     nextState.NeedsLocalBridge  = false;
-                    openSet.Enqueue(nextIdx, tentativeG + heuristic.Evaluate(edge.ExitPoint));
+
+                    var priority = nextIdx == endNode ?
+                                       tentativeG :
+                                       tentativeG + heuristic.Evaluate(edge.ExitPoint);
+                    openSet.Enqueue(nextIdx, priority);
                 }
             }
         }
 
         if (!reached)
             return anchors;
+
+        if (states[endNode].IncomingOverlay                        != null &&
+            Vector3.DistanceSquared(states[endNode].Position, end) > 0.04f)
+            anchors.Add(new(end, true));
 
         var cursor        = endNode;
         var maxTraceSteps = graph.Nodes.Length + 1;

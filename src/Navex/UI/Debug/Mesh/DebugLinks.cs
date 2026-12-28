@@ -34,13 +34,14 @@ public sealed class DebugLinks
         bool  showShortcut,
         bool  showTeleport,
         bool  showClientPath,
+        bool  showGimmickJump,
         float horizontalDistance,
         float verticalDistance
     )
     {
         foreach (var link in linkSet.Links)
         {
-            if (IsVisible(link.Kind, showDrop, showJump, showShortcut, showTeleport, showClientPath))
+            if (IsVisible(link.Kind, showDrop, showJump, showShortcut, showTeleport, showClientPath, showGimmickJump))
                 DrawLink(link.Start, link.End, LinkColor(link.Kind), link.Bidirectional);
         }
 
@@ -52,7 +53,7 @@ public sealed class DebugLinks
 
         foreach (var link in offMeshLinks)
         {
-            if (!IsVisible(link.Kind, showDrop, showJump, showShortcut, showTeleport, showClientPath))
+            if (!IsVisible(link.Kind, showDrop, showJump, showShortcut, showTeleport, showClientPath, showGimmickJump))
                 continue;
 
             var midX = (link.Start.X + link.End.X) * 0.5f;
@@ -99,16 +100,18 @@ public sealed class DebugLinks
         bool            showJump,
         bool            showShortcut,
         bool            showTeleport,
-        bool            showClientPath
+        bool            showClientPath,
+        bool            showGimmickJump
     ) =>
         kind switch
         {
-            LogicalLinkKind.Drop       => showDrop,
-            LogicalLinkKind.Jump       => showJump,
-            LogicalLinkKind.Shortcut   => showShortcut,
-            LogicalLinkKind.Teleport   => showTeleport,
-            LogicalLinkKind.ClientPath => showClientPath,
-            _                          => true
+            LogicalLinkKind.Drop        => showDrop,
+            LogicalLinkKind.Jump        => showJump,
+            LogicalLinkKind.Shortcut    => showShortcut,
+            LogicalLinkKind.Teleport    => showTeleport,
+            LogicalLinkKind.ClientPath  => showClientPath,
+            LogicalLinkKind.GimmickJump => showGimmickJump,
+            _                           => true
         };
 
     private static OffMeshLinkEntry[] ExtractOffMeshLinks
@@ -189,11 +192,12 @@ public sealed class DebugLinks
     ) =>
         kind switch
         {
-            LogicalLinkKind.Drop       => 0xFF2ECC71,
-            LogicalLinkKind.Jump       => 0xFF3498DB,
-            LogicalLinkKind.Shortcut   => 0xFF1ABC9C,
-            LogicalLinkKind.Teleport   => 0xFFE74C3C,
-            LogicalLinkKind.ClientPath => 0xFF9B59B6,
-            _                          => 0xFFFFFFFF
+            LogicalLinkKind.Drop        => 0xFF2ECC71,
+            LogicalLinkKind.Jump        => 0xFF3498DB,
+            LogicalLinkKind.Shortcut    => 0xFF1ABC9C,
+            LogicalLinkKind.Teleport    => 0xFFE74C3C,
+            LogicalLinkKind.ClientPath  => 0xFF9B59B6,
+            LogicalLinkKind.GimmickJump => 0xFFF39C12,
+            _                           => 0xFFFFFFFF
         };
 }

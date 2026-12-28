@@ -9,7 +9,9 @@ public sealed unsafe class SceneLinkCollectContext
     GameWorldState worldState
 )
 {
-    private readonly Dictionary<InstanceType, Dictionary<uint, Vector3>> instancePositionCache = [];
+    private readonly Dictionary<InstanceType, Dictionary<uint, Vector3>>                          instancePositionCache = [];
+    private readonly Dictionary<InstanceType, Dictionary<uint, SceneLayoutInstanceEntry>>         instanceEntryCache    = [];
+    private readonly Dictionary<InstanceType, Dictionary<ushort, List<SceneLayoutInstanceEntry>>> layerInstanceCache    = [];
 
     public LayoutManager* Layout { get; } = layout;
 
@@ -23,7 +25,25 @@ public sealed unsafe class SceneLinkCollectContext
         if (instancePositionCache.TryGetValue(instanceType, out var cached))
             return cached;
 
-        var positions = new Dictionary<uint, Vector3>();
+        var entries   = GetInstances(instanceType);
+        var positions = new Dictionary<uint, Vector3>(entries.Count);
+
+        foreach (var (key, entry) in entries)
+            positions[key] = entry.Position;
+
+        instancePositionCache[instanceType] = positions;
+        return positions;
+    }
+
+    public IReadOnlyDictionary<uint, SceneLayoutInstanceEntry> GetInstances
+    (
+        InstanceType instanceType
+    )
+    {
+        if (instanceEntryCache.TryGetValue(instanceType, out var cached))
+            return cached;
+
+        var entries   = new Dictionary<uint, SceneLayoutInstanceEntry>();
         var instances = Layout->InstancesByType.FindPtr(instanceType);
 
         if (instances != null)
@@ -32,12 +52,44 @@ public sealed unsafe class SceneLinkCollectContext
             {
                 var inst = entry.Value;
 
-                if (inst != null)
-                    positions[inst->Id.InstanceKey] = inst->GetTransformImpl()->Translation;
+                if (inst == null)
+                    continue;
+
+                var key = inst->Id.InstanceKey;
+                entries[key] = new(key, inst->Id.LayerKey, inst->GetTransformImpl()->Translation, inst);
             }
         }
 
-        instancePositionCache[instanceType] = positions;
-        return positions;
+        instanceEntryCache[instanceType] = entries;
+        return entries;
+    }
+
+    public IReadOnlyList<SceneLayoutInstanceEntry> GetInstancesInLayer
+    (
+        InstanceType instanceType,
+        ushort       layerKey
+    )
+    {
+        if (!layerInstanceCache.TryGetValue(instanceType, out var byLayer))
+        {
+            byLayer = new Dictionary<ushort, List<SceneLayoutInstanceEntry>>();
+
+            foreach (var (_, entry) in GetInstances(instanceType))
+            {
+                if (!byLayer.TryGetValue(entry.LayerKey, out var list))
+                {
+                    list                    = [];
+                    byLayer[entry.LayerKey] = list;
+                }
+
+                list.Add(entry);
+            }
+
+            layerInstanceCache[instanceType] = byLayer;
+        }
+
+        return byLayer.TryGetValue(layerKey, out var layerEntries) ?
+                   layerEntries :
+                   [];
     }
 }

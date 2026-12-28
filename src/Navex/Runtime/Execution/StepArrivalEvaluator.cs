@@ -22,16 +22,17 @@ internal static class StepArrivalEvaluator
 
         return step.Action switch
         {
-            NavigationActionKind.Fly        => IsFlightStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
-            NavigationActionKind.Takeoff    => IsTakeoffStepReached(gameControl, step, currentPos, precision),
-            NavigationActionKind.Land       => IsLandStepReached(gameControl, step, currentPos, prevPos, precision),
-            NavigationActionKind.DiveMove   => IsDiveMoveStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
-            NavigationActionKind.EnterDive  => gameControl.IsDiving(),
-            NavigationActionKind.ExitDive   => !gameControl.IsDiving(),
-            NavigationActionKind.Jump       => IsJumpStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
-            NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos),
-            NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos),
-            _                               => IsGroundStepReached(gameControl, step, nextStep, currentPos, prevPos, precision, isFinalStep)
+            NavigationActionKind.Fly         => IsFlightStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
+            NavigationActionKind.Takeoff     => IsTakeoffStepReached(gameControl, step, currentPos, precision),
+            NavigationActionKind.Land        => IsLandStepReached(gameControl, step, currentPos, prevPos, precision),
+            NavigationActionKind.DiveMove    => IsDiveMoveStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
+            NavigationActionKind.EnterDive   => gameControl.IsDiving(),
+            NavigationActionKind.ExitDive    => !gameControl.IsDiving(),
+            NavigationActionKind.Jump        => IsJumpStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
+            NavigationActionKind.Teleport    => IsTransferStepReached(step, currentPos),
+            NavigationActionKind.ClientPath  => IsTransferStepReached(step, currentPos),
+            NavigationActionKind.GimmickJump => IsTransferStepReached(step, currentPos),
+            _                                => IsGroundStepReached(gameControl, step, nextStep, currentPos, prevPos, precision, isFinalStep)
         };
     }
 
