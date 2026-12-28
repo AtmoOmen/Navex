@@ -13,6 +13,7 @@ public readonly record struct GroundTileGridSpec
     float InvTileWorldSize,
     int   WalkableClimbVoxels,
     int   WalkableHeightVoxels,
+    int   LowObstacleBridgeWidthVoxels,
     float WalkableNormalThresholdSq,
     float WalkableSlopeTan,
     int   BorderSizeVoxels,
@@ -23,17 +24,18 @@ public readonly record struct GroundTileGridSpec
 {
     public static GroundTileGridSpec Create()
     {
-        var         tilesPerAxis         = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / TILE_WORLD_SIZE));
-        var         tileWorldSize        = WorldBounds.EXTENT / tilesPerAxis;
-        var         walkableClimbVoxels  = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT          / CELL_HEIGHT);
-        var         walkableHeightVoxels = (int)MathF.Floor(WorldCharacterPhysics.CHARACTER_HEIGHT          / CELL_HEIGHT);
-        var         walkableRadiusVoxels = (int)MathF.Ceiling(WorldCharacterPhysics.COLLISION_SPHERE_RADIUS / CELL_SIZE);
-        const float SLOPE_RADIANS        = WorldCharacterPhysics.MAX_WALKABLE_SLOPE_DEG * (MathF.PI / 180f);
-        var         normalCos            = MathF.Cos(SLOPE_RADIANS);
-        var         walkableSlopeTan     = MathF.Tan(SLOPE_RADIANS);
-        var         borderSizeVoxels     = 3 + walkableRadiusVoxels + BOUNDARY_EROSION_VOXELS;
-        var         borderSizeWorld      = borderSizeVoxels * CELL_SIZE;
-        var         tileSizeVoxels       = (int)MathF.Ceiling(tileWorldSize / CELL_SIZE) + (2 * borderSizeVoxels);
+        var         tilesPerAxis                 = Math.Max(1, (int)MathF.Ceiling(WorldBounds.EXTENT / TILE_WORLD_SIZE));
+        var         tileWorldSize                = WorldBounds.EXTENT / tilesPerAxis;
+        var         walkableClimbVoxels          = (int)MathF.Floor(WorldCharacterPhysics.MAX_CLIMB_HEIGHT          / CELL_HEIGHT);
+        var         walkableHeightVoxels         = (int)MathF.Floor(WorldCharacterPhysics.CHARACTER_HEIGHT          / CELL_HEIGHT);
+        var         walkableRadiusVoxels         = (int)MathF.Ceiling(WorldCharacterPhysics.COLLISION_SPHERE_RADIUS / CELL_SIZE);
+        var         lowObstacleBridgeWidthVoxels = Math.Max(1, (int)MathF.Floor((WorldCharacterPhysics.COLLISION_SPHERE_RADIUS - 0.01f) / CELL_SIZE));
+        const float SLOPE_RADIANS                = WorldCharacterPhysics.MAX_WALKABLE_SLOPE_DEG * (MathF.PI / 180f);
+        var         normalCos                    = MathF.Cos(SLOPE_RADIANS);
+        var         walkableSlopeTan             = MathF.Tan(SLOPE_RADIANS);
+        var         borderSizeVoxels             = 3 + walkableRadiusVoxels + BOUNDARY_EROSION_VOXELS;
+        var         borderSizeWorld              = borderSizeVoxels * CELL_SIZE;
+        var         tileSizeVoxels               = (int)MathF.Ceiling(tileWorldSize / CELL_SIZE) + (2 * borderSizeVoxels);
 
         return new
         (
@@ -42,6 +44,7 @@ public readonly record struct GroundTileGridSpec
             1.0f / tileWorldSize,
             walkableClimbVoxels,
             walkableHeightVoxels,
+            lowObstacleBridgeWidthVoxels,
             normalCos * normalCos,
             walkableSlopeTan,
             borderSizeVoxels,

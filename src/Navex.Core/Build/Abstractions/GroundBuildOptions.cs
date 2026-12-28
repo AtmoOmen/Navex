@@ -24,7 +24,7 @@ public sealed record GroundBuildOptions
     #region 常量
 
     // 地面构建算法或物理参数变更时递增；参与瓦片哈希，会使全部地面瓦片缓存失效重建
-    public const int BUILD_VERSION = 10;
+    public const int BUILD_VERSION = 11;
 
     #endregion
 }

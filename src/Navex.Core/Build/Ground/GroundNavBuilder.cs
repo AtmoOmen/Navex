@@ -291,6 +291,16 @@ public sealed class GroundNavBuilder : IGroundBuilder
 
         stageStart = Stopwatch.GetTimestamp();
         RcFilters.FilterWalkableLowHeightSpans(telemetry, spec.WalkableHeightVoxels, shf);
+        RcFilters.BridgeWalkableLowObstacles
+        (
+            telemetry,
+            spec.WalkableHeightVoxels,
+            spec.WalkableClimbVoxels,
+            spec.LowObstacleBridgeWidthVoxels,
+            BRIDGEABLE_GROUND_AREA_MASK,
+            (int)NavmeshArea.Ground,
+            shf
+        );
         var lowHeightFilterMs = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
 
         stageStart = Stopwatch.GetTimestamp();
@@ -694,6 +704,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const float UPWARD_JUMP_SAMPLE_SPACING = 3.5f;
 
     private const float UPWARD_JUMP_ADJACENT_MERGE_DIST = 3.0f;
+
+    private const ulong BRIDGEABLE_GROUND_AREA_MASK = (1UL << (int)NavmeshArea.Ground) | (1UL << (int)NavmeshArea.UnlandableGround);
 
     #endregion
 }
