@@ -67,20 +67,13 @@ public sealed class FlightPlanner : IFlightPlanner
     [ThreadStatic]
     private static LocalBrickSearchScratch? BackwardBrickScratch;
 
-    private readonly record struct FlightOverlayEdge
-    (
-        int         TargetNodeIndex,
-        Vector3     EntryPoint,
-        Vector3     ExitPoint,
-        LogicalLink Link,
-        float       Cost
-    );
+    private static readonly OverlayGraphCache<FlightNavData, int> OverlayCache = new(NavigationDomainMask.Flight);
 
     private readonly record struct AnchorPoint
     (
-        Vector3            Position,
-        bool               NeedsLocalBridge,
-        FlightOverlayEdge? IncomingOverlay = null
+        Vector3           Position,
+        bool              NeedsLocalBridge,
+        OverlayEdge<int>? IncomingOverlay = null
     );
 
     private struct HighLevelNodeState
@@ -91,7 +84,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
         public Vector3 BridgePortalPoint;
 
-        public FlightOverlayEdge? IncomingOverlay;
+        public OverlayEdge<int>? IncomingOverlay;
 
         public float G;
 
@@ -360,7 +353,8 @@ public sealed class FlightPlanner : IFlightPlanner
             !graph.TryFindNode(volume, end,   out var endNode))
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
-        var overlayMap = BuildOverlayAdjacency(volume, graph, links, cancel);
+        var overlayGraph = OverlayCache.GetOrBuild(data, links, data, TrySnapFlightLink, cancel);
+        var overlayMap   = overlayGraph.Adjacency;
 
         if (!graph.AreConnected(startNode, endNode) &&
             !AreConnectedViaOverlay(graph, overlayMap, startNode, endNode))
@@ -372,7 +366,8 @@ public sealed class FlightPlanner : IFlightPlanner
                 return BuildResult(start, end, request.Destination, request.DestinationTolerance, [start, end], true);
         }
 
-        var anchors = FindHighLevelAnchors(volume, graph, overlayMap, start, end, startNode, endNode, request.Avoidance, cancel);
+        var heuristic = overlayGraph.BuildHeuristic(end);
+        var anchors   = FindHighLevelAnchors(volume, graph, overlayMap, in heuristic, start, end, startNode, endNode, request.Avoidance, cancel);
 
         if (anchors.Count < 2)
             return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
@@ -538,72 +533,45 @@ public sealed class FlightPlanner : IFlightPlanner
             _                          => NavigationActionKind.Fly
         };
 
-    private static Dictionary<int, List<FlightOverlayEdge>> BuildOverlayAdjacency
+    private static bool TrySnapFlightLink
     (
-        FlightVolume      volume,
-        FlightGraph       graph,
-        LogicalLinkSet    links,
-        CancellationToken cancel
+        FlightNavData     data,
+        LogicalLink       link,
+        CancellationToken cancel,
+        out int           startNode,
+        out int           endNode,
+        out Vector3       startPoint,
+        out Vector3       endPoint
     )
     {
-        var map = new Dictionary<int, List<FlightOverlayEdge>>();
+        var volume   = data.Volume;
+        var graph    = data.Graph;
+        var startOpt = FlightSpatialQuery.FindNearestOpenPoint(volume, link.Start, TeleportSnapHalfExtents, cancel);
+        var endOpt   = FlightSpatialQuery.FindNearestOpenPoint(volume, link.End,   TeleportSnapHalfExtents, cancel);
 
-        if (links.Count == 0)
-            return map;
-
-        var checkedCount = 0;
-
-        foreach (var link in links.Links)
+        if (startOpt is { } startPt                           &&
+            endOpt is { } endPt                               &&
+            graph.TryFindNode(volume, startPt, out startNode) &&
+            graph.TryFindNode(volume, endPt,   out endNode))
         {
-            if ((checkedCount++ & 63) == 0)
-                cancel.ThrowIfCancellationRequested();
-
-            if ((link.Domains & NavigationDomainMask.Flight) == 0)
-                continue;
-
-            var startOpt = FlightSpatialQuery.FindNearestOpenPoint(volume, link.Start, TeleportSnapHalfExtents, cancel);
-            var endOpt   = FlightSpatialQuery.FindNearestOpenPoint(volume, link.End,   TeleportSnapHalfExtents, cancel);
-
-            if (startOpt is not { } startPt ||
-                endOpt is not { } endPt)
-                continue;
-
-            if (!graph.TryFindNode(volume, startPt, out var startNode) ||
-                !graph.TryFindNode(volume, endPt,   out var endNode))
-                continue;
-
-            var cost = MathF.Max(0.01f, link.EstimateCost());
-            AddEdge(map, startNode, new(endNode, startPt, endPt, link, cost));
-
-            if (link.Bidirectional)
-                AddEdge(map, endNode, new(startNode, endPt, startPt, link, cost));
+            startPoint = startPt;
+            endPoint   = endPt;
+            return true;
         }
 
-        return map;
-
-        static void AddEdge
-        (
-            Dictionary<int, List<FlightOverlayEdge>> target,
-            int                                      fromNode,
-            FlightOverlayEdge                        edge
-        )
-        {
-            if (!target.TryGetValue(fromNode, out var list))
-            {
-                list             = [];
-                target[fromNode] = list;
-            }
-
-            list.Add(edge);
-        }
+        startNode  = FlightGraph.NO_NODE;
+        endNode    = FlightGraph.NO_NODE;
+        startPoint = Vector3.Zero;
+        endPoint   = Vector3.Zero;
+        return false;
     }
 
     private static bool AreConnectedViaOverlay
     (
-        FlightGraph                              graph,
-        Dictionary<int, List<FlightOverlayEdge>> overlayMap,
-        int                                      startNode,
-        int                                      endNode
+        FlightGraph                             graph,
+        Dictionary<int, List<OverlayEdge<int>>> overlayMap,
+        int                                     startNode,
+        int                                     endNode
     )
     {
         if (overlayMap.Count == 0)
@@ -623,7 +591,7 @@ public sealed class FlightPlanner : IFlightPlanner
 
             foreach (var edge in edges)
             {
-                var toComp = graph.Nodes[edge.TargetNodeIndex].ComponentId;
+                var toComp = graph.Nodes[edge.TargetNode].ComponentId;
 
                 if (fromComp == toComp)
                     continue;
@@ -667,15 +635,16 @@ public sealed class FlightPlanner : IFlightPlanner
 
     private static List<AnchorPoint> FindHighLevelAnchors
     (
-        FlightVolume                             volume,
-        FlightGraph                              graph,
-        Dictionary<int, List<FlightOverlayEdge>> overlayMap,
-        Vector3                                  start,
-        Vector3                                  end,
-        int                                      startNode,
-        int                                      endNode,
-        AvoidanceConstraint?                     avoidance,
-        CancellationToken                        cancel
+        FlightVolume                            volume,
+        FlightGraph                             graph,
+        Dictionary<int, List<OverlayEdge<int>>> overlayMap,
+        in OverlayHeuristic                     heuristic,
+        Vector3                                 start,
+        Vector3                                 end,
+        int                                     startNode,
+        int                                     endNode,
+        AvoidanceConstraint?                    avoidance,
+        CancellationToken                       cancel
     )
     {
         var scratch = HighLevelScratch ??= new();
@@ -702,7 +671,7 @@ public sealed class FlightPlanner : IFlightPlanner
         startState.G                 = 0f;
         startState.Closed            = false;
         startState.NeedsLocalBridge  = false;
-        openSet.Enqueue(startNode, Vector3.Distance(start, end));
+        openSet.Enqueue(startNode, heuristic.Evaluate(start));
 
         var reached      = false;
         var iterations   = 0;
@@ -796,14 +765,14 @@ public sealed class FlightPlanner : IFlightPlanner
                 nextState.G                 = tentativeG;
                 nextState.Closed            = false;
                 nextState.NeedsLocalBridge  = false;
-                openSet.Enqueue(nextIdx, tentativeG + Vector3.Distance(nextPos, end));
+                openSet.Enqueue(nextIdx, tentativeG + heuristic.Evaluate(nextPos));
             }
 
             if (overlayMap.TryGetValue(currentIdx, out var overlayEdges))
             {
                 foreach (var edge in overlayEdges)
                 {
-                    var nextIdx = edge.TargetNodeIndex;
+                    var nextIdx = edge.TargetNode;
                     var visited = scratch.IsVisited(nextIdx);
 
                     if (visited &&
@@ -828,7 +797,7 @@ public sealed class FlightPlanner : IFlightPlanner
                     nextState.G                 = tentativeG;
                     nextState.Closed            = false;
                     nextState.NeedsLocalBridge  = false;
-                    openSet.Enqueue(nextIdx, tentativeG + Vector3.Distance(edge.ExitPoint, end));
+                    openSet.Enqueue(nextIdx, tentativeG + heuristic.Evaluate(edge.ExitPoint));
                 }
             }
         }

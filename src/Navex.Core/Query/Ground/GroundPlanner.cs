@@ -15,14 +15,7 @@ using static DtDetour;
 
 public sealed class GroundPlanner : IGroundPlanner
 {
-    private readonly record struct OverlayEdge
-    (
-        long        TargetPolyRef,
-        Vector3     EntryPoint,
-        Vector3     ExitPoint,
-        LogicalLink Link,
-        float       Cost
-    );
+    private static readonly OverlayGraphCache<GroundNavData, long> OverlayCache = new(NavigationDomainMask.Ground);
 
     private struct SearchNode
     {
@@ -32,7 +25,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
         public int ParentIndex;
 
-        public OverlayEdge? IncomingOverlay;
+        public OverlayEdge<long>? IncomingOverlay;
 
         public float G;
 
@@ -41,8 +34,8 @@ public sealed class GroundPlanner : IGroundPlanner
 
     private readonly record struct PathTraceItem
     (
-        long         PolyRef,
-        OverlayEdge? IncomingOverlay
+        long               PolyRef,
+        OverlayEdge<long>? IncomingOverlay
     );
 
     public NavigationPath Plan
@@ -86,12 +79,14 @@ public sealed class GroundPlanner : IGroundPlanner
             );
         }
 
-        var overlayMap = BuildOverlayAdjacency(query, links, cancel);
+        var overlayGraph = OverlayCache.GetOrBuild(data, links, query, TrySnapGroundLink, cancel);
+        var overlayMap   = overlayGraph.Adjacency;
+        var heuristic    = overlayGraph.BuildHeuristic(endSys);
 
         var openSet     = new PriorityQueue<int, float>();
         var nodes       = new List<SearchNode>(512);
         var nodeIndices = new Dictionary<long, int>(512);
-        var startH      = Vector3.Distance(startSys, endSys);
+        var startH      = heuristic.Evaluate(startSys);
 
         nodes.Add
         (
@@ -152,6 +147,7 @@ public sealed class GroundPlanner : IGroundPlanner
                 current,
                 endRef,
                 endSys,
+                in heuristic,
                 request.Avoidance,
                 nodes,
                 nodeIndices,
@@ -165,7 +161,9 @@ public sealed class GroundPlanner : IGroundPlanner
                     currentIndex,
                     current,
                     overlayEdges,
+                    endRef,
                     endSys,
+                    in heuristic,
                     nodes,
                     nodeIndices,
                     openSet
@@ -222,6 +220,7 @@ public sealed class GroundPlanner : IGroundPlanner
         SearchNode                current,
         long                      endRef,
         Vector3                   endPos,
+        in OverlayHeuristic       heuristic,
         AvoidanceConstraint?      avoidance,
         List<SearchNode>          nodes,
         Dictionary<long, int>     nodeIndices,
@@ -264,7 +263,7 @@ public sealed class GroundPlanner : IGroundPlanner
                 f          =  tentativeG;
             }
             else
-                f = tentativeG + Vector3.Distance(nextPos, endPos);
+                f = tentativeG + heuristic.Evaluate(nextPos);
 
             if (nodeIndices.TryGetValue(neighborRef, out var existingIndex))
             {
@@ -303,8 +302,10 @@ public sealed class GroundPlanner : IGroundPlanner
     (
         int                       currentIndex,
         SearchNode                current,
-        List<OverlayEdge>         edges,
+        List<OverlayEdge<long>>   edges,
+        long                      endRef,
         Vector3                   endPos,
+        in OverlayHeuristic       heuristic,
         List<SearchNode>          nodes,
         Dictionary<long, int>     nodeIndices,
         PriorityQueue<int, float> openSet
@@ -313,10 +314,19 @@ public sealed class GroundPlanner : IGroundPlanner
         foreach (var edge in edges)
         {
             var approachCost = Vector3.Distance(current.Position, edge.EntryPoint);
-            var tentativeG   = current.G  + approachCost + edge.Cost;
-            var f            = tentativeG + Vector3.Distance(edge.ExitPoint, endPos);
+            var tentativeG   = current.G + approachCost + edge.Cost;
 
-            if (nodeIndices.TryGetValue(edge.TargetPolyRef, out var existingIndex))
+            float f;
+
+            if (edge.TargetNode == endRef)
+            {
+                tentativeG += Vector3.Distance(edge.ExitPoint, endPos);
+                f          =  tentativeG;
+            }
+            else
+                f = tentativeG + heuristic.Evaluate(edge.ExitPoint);
+
+            if (nodeIndices.TryGetValue(edge.TargetNode, out var existingIndex))
             {
                 var nodesSpan = CollectionsMarshal.AsSpan(nodes);
 
@@ -337,72 +347,42 @@ public sealed class GroundPlanner : IGroundPlanner
                 (
                     new()
                     {
-                        PolyRef         = edge.TargetPolyRef,
+                        PolyRef         = edge.TargetNode,
                         Position        = edge.ExitPoint,
                         ParentIndex     = currentIndex,
                         IncomingOverlay = edge,
                         G               = tentativeG
                     }
                 );
-                nodeIndices[edge.TargetPolyRef] = newIndex;
+                nodeIndices[edge.TargetNode] = newIndex;
                 openSet.Enqueue(newIndex, f);
             }
         }
     }
 
-    private static Dictionary<long, List<OverlayEdge>> BuildOverlayAdjacency
+    private static bool TrySnapGroundLink
     (
         DtNavMeshQuery    query,
-        LogicalLinkSet    links,
-        CancellationToken cancel
+        LogicalLink       link,
+        CancellationToken cancel,
+        out long          startRef,
+        out long          endRef,
+        out Vector3       startPoint,
+        out Vector3       endPoint
     )
     {
-        var map = new Dictionary<long, List<OverlayEdge>>();
-
-        if (links.Count == 0)
-            return map;
-
-        var checkedCount = 0;
-
-        foreach (var link in links.Links)
+        if (TrySnapGround(query, link.Start, out startRef, out var startPt) &&
+            TrySnapGround(query, link.End,   out endRef,   out var endPt))
         {
-            if ((checkedCount++ & 63) == 0)
-                cancel.ThrowIfCancellationRequested();
-
-            if ((link.Domains & NavigationDomainMask.Ground) == 0)
-                continue;
-
-            if (!TrySnapGround(query, link.Start, out var startRef, out var startPt) ||
-                !TrySnapGround(query, link.End,   out var endRef,   out var endPt))
-                continue;
-
-            var startSys = startPt.ToSystem();
-            var endSys   = endPt.ToSystem();
-            var cost     = MathF.Max(0.01f, link.EstimateCost());
-
-            AddEdge(map, startRef, new(endRef, startSys, endSys, link, cost));
-
-            if (link.Bidirectional)
-                AddEdge(map, endRef, new(startRef, endSys, startSys, link, cost));
+            startPoint = startPt.ToSystem();
+            endPoint   = endPt.ToSystem();
+            return true;
         }
 
-        return map;
-
-        static void AddEdge
-        (
-            Dictionary<long, List<OverlayEdge>> target,
-            long                                fromRef,
-            OverlayEdge                         edge
-        )
-        {
-            if (!target.TryGetValue(fromRef, out var list))
-            {
-                list            = [];
-                target[fromRef] = list;
-            }
-
-            list.Add(edge);
-        }
+        endRef     = 0;
+        startPoint = Vector3.Zero;
+        endPoint   = Vector3.Zero;
+        return false;
     }
 
     private static List<PathTraceItem> ReconstructTrace
