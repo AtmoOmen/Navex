@@ -68,6 +68,25 @@ public sealed class HybridPlanner
         var startUnderwater = request.StartInDive ?? diveLayer.IsUnderwater(request.Start);
         var endUnderwater   = diveLayer.IsUnderwater(request.Destination);
 
+        if (request.DestinationTolerance                                > 0f &&
+            Vector3.DistanceSquared(request.Start, request.Destination) <= request.DestinationTolerance * request.DestinationTolerance)
+        {
+            var stationaryAction = startUnderwater ?
+                                       NavigationActionKind.DiveMove :
+                                       request.StartInFlight == true ?
+                                           NavigationActionKind.Fly :
+                                           NavigationActionKind.Walk;
+            return new
+            (
+                PathfindStatus.ReachedWithinRange,
+                request.Mode,
+                request.Destination,
+                request.Start,
+                request.DestinationTolerance,
+                [new(stationaryAction, request.Start, request.Start)]
+            );
+        }
+
         if (request.Mode == NavigationMode.Ground)
         {
             return !startUnderwater && ground != null ?
@@ -75,13 +94,14 @@ public sealed class HybridPlanner
                        NavigationPath.Failed(NavigationMode.Ground, request.Destination, request.DestinationTolerance);
         }
 
-        return (startUnderwater, endUnderwater) switch
+        var path = (startUnderwater, endUnderwater) switch
         {
             (true, true)   => PlanUnderwaterToUnderwater(flight, data.Links, request, cancel),
             (false, true)  => PlanSurfaceToUnderwater(ground, flight, data.Links, diveLayer, request, cancel),
             (true, false)  => PlanUnderwaterToSurface(ground, flight, data.Links, diveLayer, request, cancel),
             (false, false) => PlanSurfaceToSurface(ground, flight, data.Links, request, cancel)
         };
+        return NavigationPathToleranceTrimmer.Apply(path);
     }
 
     private NavigationPath PlanSurfaceToSurface
@@ -568,13 +588,12 @@ public sealed class HybridPlanner
                              directSteps[crossingStepIndex].Start;
 
         if (Vector3.DistanceSquared(crossStart, underwaterExit) > 0.04f)
-            steps.Add(new(NavigationActionKind.DiveMove, crossStart, underwaterExit, 0.75f));
+            steps.Add(new(NavigationActionKind.DiveMove, crossStart, underwaterExit));
         else if (steps.Count > 0)
         {
             steps[^1] = steps[^1] with
             {
-                End = underwaterExit,
-                Tolerance = 0.75f
+                End = underwaterExit
             };
         }
 
@@ -592,7 +611,7 @@ public sealed class HybridPlanner
     {
         var combinedSteps = new List<NavigationStep>(surfacePath.Steps.Count + underwaterPath.Steps.Count + 1);
         combinedSteps.AddRange(surfacePath.Steps);
-        combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart, 0f));
+        combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart));
 
         foreach (var step in underwaterPath.Steps)
             combinedSteps.Add
@@ -638,7 +657,7 @@ public sealed class HybridPlanner
                     step
             );
 
-        combinedSteps.Add(new(NavigationActionKind.ExitDive, underwaterExit, surfaceStart, 0f));
+        combinedSteps.Add(new(NavigationActionKind.ExitDive, underwaterExit, surfaceStart));
         combinedSteps.AddRange(surfacePath.Steps);
 
         return new
@@ -814,7 +833,7 @@ public sealed class HybridPlanner
 
         if (needTakeoff &&
             Vector3.DistanceSquared(request.Start, airStart) > 0.04f)
-            combinedSteps.Add(new(NavigationActionKind.Takeoff, request.Start, airStart, 0f));
+            combinedSteps.Add(new(NavigationActionKind.Takeoff, request.Start, airStart));
 
         combinedSteps.AddRange(airResult.Steps);
 
@@ -826,10 +845,7 @@ public sealed class HybridPlanner
         {
             if (Vector3.DistanceSquared(finalDestination, landPoint) > 0.04f)
             {
-                var landTolerance = groundTail != null ?
-                                        0f :
-                                        request.DestinationTolerance;
-                combinedSteps.Add(new(NavigationActionKind.Land, finalDestination, landPoint, landTolerance));
+                combinedSteps.Add(new(NavigationActionKind.Land, finalDestination, landPoint));
                 finalDestination = landPoint;
             }
 

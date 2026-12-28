@@ -196,9 +196,7 @@ public sealed class NavigationMoveExecutor
         if (!CanPlanMove(current, mode, destination, null))
             return 0UL;
 
-        var resolvedTolerance = tolerance > 0f ?
-                                    tolerance :
-                                    configStore.Current.PathTolerance;
+        var resolvedTolerance = MathF.Max(0f, tolerance);
 
         return StartManagedMovePlan
         (

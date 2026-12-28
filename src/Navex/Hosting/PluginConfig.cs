@@ -46,6 +46,4 @@ public sealed class PluginConfig : IPluginConfiguration
     public bool HandlePlayerStuck { get; set; } = true;
 
     public float UnstuckDetectionSeconds { get; set; } = 2.5f;
-
-    public float PathTolerance { get; set; } = 0.05f;
 }

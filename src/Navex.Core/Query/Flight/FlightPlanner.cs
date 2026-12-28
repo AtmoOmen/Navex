@@ -342,7 +342,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 request.Destination,
                 start,
                 request.DestinationTolerance,
-                [new(NavigationActionKind.Fly, start, start, request.DestinationTolerance)]
+                [new(NavigationActionKind.Fly, start, start)]
             );
         }
 
@@ -394,7 +394,6 @@ public sealed class FlightPlanner : IFlightPlanner
                         MapLogicalAction(overlay.Link.Kind),
                         overlay.EntryPoint,
                         overlay.ExitPoint,
-                        0f,
                         overlay.Link.ID
                     )
                 );
@@ -416,19 +415,12 @@ public sealed class FlightPlanner : IFlightPlanner
             if (!fullyConnected)
                 return NavigationPath.Failed(NavigationMode.Flight, request.Destination, request.DestinationTolerance);
 
-            steps.Add(new(NavigationActionKind.Fly, start, end, request.DestinationTolerance));
-        }
-        else if (request.DestinationTolerance > 0f)
-        {
-            steps[^1] = steps[^1] with
-            {
-                Tolerance = request.DestinationTolerance
-            };
+            steps.Add(new(NavigationActionKind.Fly, start, end));
         }
 
         var finalDestination = steps[^1].End;
         var status           = ResolveStatus(fullyConnected, finalDestination, request.Destination, request.DestinationTolerance);
-        return new
+        var path = new NavigationPath
         (
             status,
             NavigationMode.Flight,
@@ -437,6 +429,7 @@ public sealed class FlightPlanner : IFlightPlanner
             request.DestinationTolerance,
             steps
         );
+        return NavigationPathToleranceTrimmer.Apply(path);
     }
 
     private static bool AppendFlightSegmentSteps
@@ -515,7 +508,7 @@ public sealed class FlightPlanner : IFlightPlanner
         var tightened = TightenPath(volume, smoothed, avoidance, cancel);
 
         for (var i = 0; i < tightened.Count - 1; ++i)
-            outputSteps.Add(new(NavigationActionKind.Fly, tightened[i], tightened[i + 1], 0f));
+            outputSteps.Add(new(NavigationActionKind.Fly, tightened[i], tightened[i + 1]));
 
         return fullyConnected;
     }
@@ -2243,27 +2236,13 @@ public sealed class FlightPlanner : IFlightPlanner
         var steps = new List<NavigationStep>(waypoints.Count - 1);
 
         for (var i = 0; i < waypoints.Count - 1; ++i)
-        {
-            var isLast = i == waypoints.Count - 2;
-            steps.Add
-            (
-                new
-                (
-                    NavigationActionKind.Fly,
-                    waypoints[i],
-                    waypoints[i + 1],
-                    isLast ?
-                        tolerance :
-                        0f
-                )
-            );
-        }
+            steps.Add(new(NavigationActionKind.Fly, waypoints[i], waypoints[i + 1]));
 
         if (steps.Count == 0)
-            steps.Add(new(NavigationActionKind.Fly, start, finalDestination, tolerance));
+            steps.Add(new(NavigationActionKind.Fly, start, finalDestination));
 
         var status = ResolveStatus(reachedGoal, finalDestination, requestedDestination, tolerance);
-        return new
+        var path = new NavigationPath
         (
             status,
             NavigationMode.Flight,
@@ -2272,6 +2251,7 @@ public sealed class FlightPlanner : IFlightPlanner
             tolerance,
             steps
         );
+        return NavigationPathToleranceTrimmer.Apply(path);
     }
 
     private static PathfindStatus ResolveStatus

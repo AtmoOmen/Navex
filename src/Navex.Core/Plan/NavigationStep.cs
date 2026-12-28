@@ -7,6 +7,5 @@ public readonly record struct NavigationStep
     NavigationActionKind Action,
     Vector3              Start,
     Vector3              End,
-    float                Tolerance,
     int                  LinkID = 0
 );

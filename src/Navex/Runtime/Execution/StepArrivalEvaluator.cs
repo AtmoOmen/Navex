@@ -1,6 +1,7 @@
 using System.Numerics;
 using Navex.Core.Geometry;
 using Navex.Core.Plan;
+using Navex.Core.World;
 using Navex.Game;
 
 namespace Navex.Runtime.Execution;
@@ -17,20 +18,20 @@ internal static class StepArrivalEvaluator
         bool               isFinalStep
     )
     {
-        var tolerance = ResolveStepTolerance(step, isFinalStep);
+        var precision = ResolveStepPrecision(step, isFinalStep);
 
         return step.Action switch
         {
-            NavigationActionKind.Fly        => IsFlightStepReached(gameControl, step, currentPos, prevPos, tolerance, isFinalStep),
-            NavigationActionKind.Takeoff    => IsTakeoffStepReached(gameControl, step, currentPos, tolerance),
-            NavigationActionKind.Land       => IsLandStepReached(gameControl, step, currentPos, prevPos, tolerance, isFinalStep),
-            NavigationActionKind.DiveMove   => IsDiveMoveStepReached(gameControl, step, currentPos, prevPos, tolerance, isFinalStep),
+            NavigationActionKind.Fly        => IsFlightStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
+            NavigationActionKind.Takeoff    => IsTakeoffStepReached(gameControl, step, currentPos, precision),
+            NavigationActionKind.Land       => IsLandStepReached(gameControl, step, currentPos, prevPos, precision),
+            NavigationActionKind.DiveMove   => IsDiveMoveStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
             NavigationActionKind.EnterDive  => gameControl.IsDiving(),
             NavigationActionKind.ExitDive   => !gameControl.IsDiving(),
-            NavigationActionKind.Jump       => IsJumpStepReached(gameControl, step, currentPos, prevPos, tolerance, isFinalStep),
-            NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos, tolerance),
-            NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos, tolerance),
-            _                               => IsGroundStepReached(gameControl, step, nextStep, currentPos, prevPos, tolerance, isFinalStep)
+            NavigationActionKind.Jump       => IsJumpStepReached(gameControl, step, currentPos, prevPos, precision, isFinalStep),
+            NavigationActionKind.Teleport   => IsTransferStepReached(step, currentPos),
+            NavigationActionKind.ClientPath => IsTransferStepReached(step, currentPos),
+            _                               => IsGroundStepReached(gameControl, step, nextStep, currentPos, prevPos, precision, isFinalStep)
         };
     }
 
@@ -57,19 +58,18 @@ internal static class StepArrivalEvaluator
                 or NavigationActionKind.Jump :
             nextStep.Action is NavigationActionKind.DiveMove or NavigationActionKind.ExitDive;
 
-    private static float ResolveStepTolerance
+    private static float ResolveStepPrecision
     (
         NavigationStep step,
         bool           isFinalStep
     )
     {
         if (isFinalStep)
-            return MathF.Max(MIN_FINAL_TOLERANCE, step.Tolerance);
+            return FINAL_STOP_PRECISION;
 
-        var intermediateDefault = step.Action is NavigationActionKind.Fly or NavigationActionKind.DiveMove ?
-                                      INTERMEDIATE_FLIGHT_TOLERANCE :
-                                      INTERMEDIATE_GROUND_TOLERANCE;
-        return MathF.Max(intermediateDefault, step.Tolerance);
+        return step.Action is NavigationActionKind.Fly or NavigationActionKind.DiveMove ?
+                   INTERMEDIATE_FLIGHT_PRECISION :
+                   INTERMEDIATE_GROUND_PRECISION;
     }
 
     private static bool IsFlightStepReached
@@ -141,13 +141,13 @@ internal static class StepArrivalEvaluator
         GameControlService gameControl,
         NavigationStep     step,
         Vector3            currentPos,
-        float              tolerance
+        float              precision
     )
     {
         if (!gameControl.IsFlying())
             return false;
 
-        var radius = MathF.Max(1.0f, tolerance);
+        var radius = MathF.Max(TAKEOFF_ARRIVAL_RADIUS, precision);
 
         if (Vector3.DistanceSquared(currentPos, step.End) <= radius * radius)
             return true;
@@ -164,34 +164,27 @@ internal static class StepArrivalEvaluator
         NavigationStep     step,
         Vector3            currentPos,
         Vector3            prevPos,
-        float              tolerance,
-        bool               isFinalStep
+        float              precision
     )
     {
-        if (!gameControl.IsFlying())
-        {
-            var landTol = MathF.Max(tolerance, 0.35f);
-            return IsHorizontalReached(currentPos, prevPos, step.End, landTol, 1.5f);
-        }
+        if (gameControl.IsFlying())
+            return false;
 
-        return isFinalStep                                        &&
-               step.Tolerance                                > 0f &&
-               Vector3.DistanceSquared(currentPos, step.End) <= step.Tolerance * step.Tolerance;
+        var landPrecision = MathF.Max(precision, LAND_GROUND_ARRIVAL_RADIUS);
+        return IsHorizontalReached(currentPos, prevPos, step.End, landPrecision, LAND_GROUND_ARRIVAL_MAX_DY);
     }
 
     private static bool IsTransferStepReached
     (
         NavigationStep step,
-        Vector3        currentPos,
-        float          tolerance
+        Vector3        currentPos
     )
     {
         var dx = step.End.X - currentPos.X;
         var dz = step.End.Z - currentPos.Z;
         var dy = MathF.Abs(step.End.Y - currentPos.Y);
-        var r  = MathF.Max(3.0f, tolerance);
 
-        if ((dx * dx) + (dz * dz) > r * r ||
+        if ((dx * dx) + (dz * dz) > TRANSFER_ARRIVAL_RADIUS * TRANSFER_ARRIVAL_RADIUS ||
             dy                    > 4.5f)
             return false;
 
@@ -205,7 +198,7 @@ internal static class StepArrivalEvaluator
         NavigationStep     step,
         Vector3            currentPos,
         Vector3            prevPos,
-        float              tolerance,
+        float              precision,
         bool               isFinalStep
     )
     {
@@ -217,9 +210,9 @@ internal static class StepArrivalEvaluator
         if (currentPos.Y < step.End.Y - JUMP_LAND_MAX_DY_BELOW)
             return false;
 
-        var landTolerance = MathF.Max(tolerance, 0.35f);
+        var landPrecision = MathF.Max(precision, JUMP_LAND_ARRIVAL_RADIUS);
 
-        if (IsHorizontalReached(currentPos, prevPos, step.End, landTolerance, 1.0f))
+        if (IsHorizontalReached(currentPos, prevPos, step.End, landPrecision, 1.0f))
             return true;
 
         return !isFinalStep &&
@@ -233,7 +226,7 @@ internal static class StepArrivalEvaluator
         NavigationStep?    nextStep,
         Vector3            currentPos,
         Vector3            prevPos,
-        float              tolerance,
+        float              precision,
         bool               isFinalStep
     )
     {
@@ -242,9 +235,9 @@ internal static class StepArrivalEvaluator
             return false;
 
         var requiresPrecise = RequiresPreciseGroundArrival(step, nextStep);
-        var effectiveTolerance = !isFinalStep && requiresPrecise ?
-                                     MathF.Max(GROUND_PRECISE_TOLERANCE, step.Tolerance) :
-                                     tolerance;
+        var effectivePrecision = !isFinalStep && requiresPrecise ?
+                                     GROUND_PRECISE_PRECISION :
+                                     precision;
         var maxDyBelow = requiresPrecise ?
                              GROUND_PRECISE_MAX_DY_BELOW :
                              GROUND_DEFAULT_MAX_DY;
@@ -252,7 +245,7 @@ internal static class StepArrivalEvaluator
                              GROUND_PRECISE_MAX_DY_ABOVE :
                              GROUND_DEFAULT_MAX_DY;
 
-        if (IsHorizontalReached(currentPos, prevPos, step.End, effectiveTolerance, maxDyBelow, maxDyAbove))
+        if (IsHorizontalReached(currentPos, prevPos, step.End, effectivePrecision, maxDyBelow, maxDyAbove))
             return true;
 
         if (isFinalStep ||
@@ -367,29 +360,39 @@ internal static class StepArrivalEvaluator
 
     #region 常量
 
-    public const float MIN_FINAL_TOLERANCE = 0.05f;
+    public const float FINAL_STOP_PRECISION = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.1f;
 
-    private const float INTERMEDIATE_GROUND_TOLERANCE = 0.25f;
+    private const float INTERMEDIATE_GROUND_PRECISION = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.5f;
 
-    private const float INTERMEDIATE_FLIGHT_TOLERANCE = 0.65f;
+    private const float INTERMEDIATE_FLIGHT_PRECISION = WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS;
 
-    internal const float JUMP_LAND_MAX_DY_BELOW = 0.35f;
+    internal const float JUMP_LAND_MAX_DY_BELOW = WorldCharacterPhysics.FLIGHT_MIN_AIR_CLEARANCE;
+
+    private const float TAKEOFF_ARRIVAL_RADIUS = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f;
+
+    private const float LAND_GROUND_ARRIVAL_RADIUS = WorldCharacterPhysics.FLIGHT_MIN_AIR_CLEARANCE;
+
+    private const float LAND_GROUND_ARRIVAL_MAX_DY = WorldCharacterPhysics.CHARACTER_HEIGHT;
+
+    private const float JUMP_LAND_ARRIVAL_RADIUS = WorldCharacterPhysics.FLIGHT_MIN_AIR_CLEARANCE;
+
+    private const float TRANSFER_ARRIVAL_RADIUS = 3.0f;
 
     private const float LAND_GROUND_WALK_MAX_DIST_SQ = 6f * 6f;
 
     private const float LAND_GROUND_WALK_MAX_DY = 2.5f;
 
-    private const float GROUND_DEFAULT_MAX_DY = 0.9f;
+    private const float GROUND_DEFAULT_MAX_DY = WorldCharacterPhysics.MAX_CLIMB_HEIGHT * 1.75f;
 
-    private const float GROUND_PRECISE_TOLERANCE = 0.12f;
+    private const float GROUND_PRECISE_PRECISION = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.24f;
 
-    private const float GROUND_PRECISE_MAX_DY_BELOW = 0.18f;
+    private const float GROUND_PRECISE_MAX_DY_BELOW = WorldCharacterPhysics.MAX_CLIMB_HEIGHT * 0.35f;
 
-    private const float GROUND_PRECISE_MAX_DY_ABOVE = 0.45f;
+    private const float GROUND_PRECISE_MAX_DY_ABOVE = WorldCharacterPhysics.MAX_CLIMB_HEIGHT * 0.9f;
 
-    private const float GROUND_PASS_MAX_DY = 0.6f;
+    private const float GROUND_PASS_MAX_DY = WorldCharacterPhysics.MAX_CLIMB_HEIGHT * 1.2f;
 
-    private const float GROUND_PASS_MAX_LATERAL = 0.45f;
+    private const float GROUND_PASS_MAX_LATERAL = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.9f;
 
     private const float GROUND_SLOPE_DY_THRESHOLD = 0.20f;
 

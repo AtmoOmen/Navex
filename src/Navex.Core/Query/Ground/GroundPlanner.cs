@@ -75,7 +75,7 @@ public sealed class GroundPlanner : IGroundPlanner
                 request.Destination,
                 startSys,
                 request.DestinationTolerance,
-                [new(NavigationActionKind.Walk, startSys, startSys, request.DestinationTolerance)]
+                [new(NavigationActionKind.Walk, startSys, startSys)]
             );
         }
 
@@ -185,7 +185,6 @@ public sealed class GroundPlanner : IGroundPlanner
             targetPos,
             trace,
             request.Avoidance,
-            request.DestinationTolerance,
             cancel
         );
 
@@ -201,7 +200,7 @@ public sealed class GroundPlanner : IGroundPlanner
             request.DestinationTolerance
         );
 
-        return new
+        var path = new NavigationPath
         (
             status,
             NavigationMode.Ground,
@@ -210,6 +209,7 @@ public sealed class GroundPlanner : IGroundPlanner
             request.DestinationTolerance,
             steps
         );
+        return NavigationPathToleranceTrimmer.Apply(path);
     }
 
     private static void ExpandPhysicalNeighbors
@@ -415,7 +415,6 @@ public sealed class GroundPlanner : IGroundPlanner
         Vector3              endPos,
         List<PathTraceItem>  trace,
         AvoidanceConstraint? avoidance,
-        float                destinationTolerance,
         CancellationToken    cancel
     )
     {
@@ -431,7 +430,7 @@ public sealed class GroundPlanner : IGroundPlanner
             {
                 if (corridor.Count > 0)
                 {
-                    AppendCorridorSteps(mesh, query, segmentStart, overlay.EntryPoint, corridor, avoidance, 0f, steps);
+                    AppendCorridorSteps(mesh, query, segmentStart, overlay.EntryPoint, corridor, avoidance, steps);
                     corridor.Clear();
                 }
 
@@ -442,7 +441,6 @@ public sealed class GroundPlanner : IGroundPlanner
                         MapLogicalAction(overlay.Link.Kind),
                         overlay.EntryPoint,
                         overlay.ExitPoint,
-                        0f,
                         overlay.Link.ID
                     )
                 );
@@ -454,7 +452,7 @@ public sealed class GroundPlanner : IGroundPlanner
         }
 
         if (corridor.Count > 0)
-            AppendCorridorSteps(mesh, query, segmentStart, endPos, corridor, avoidance, destinationTolerance, steps);
+            AppendCorridorSteps(mesh, query, segmentStart, endPos, corridor, avoidance, steps);
 
         return steps;
     }
@@ -467,7 +465,6 @@ public sealed class GroundPlanner : IGroundPlanner
         Vector3              endPos,
         List<long>           corridor,
         AvoidanceConstraint? avoidance,
-        float                finalTolerance,
         List<NavigationStep> steps
     )
     {
@@ -488,7 +485,7 @@ public sealed class GroundPlanner : IGroundPlanner
             count <= 0)
         {
             if (Vector3.DistanceSquared(startPos, endPos) > MIN_STEP_DISTANCE_SQ)
-                steps.Add(new(NavigationActionKind.Walk, startPos, endPos, finalTolerance));
+                steps.Add(new(NavigationActionKind.Walk, startPos, endPos));
 
             return;
         }
@@ -503,7 +500,7 @@ public sealed class GroundPlanner : IGroundPlanner
             {
                 if (!IsPureGroundWalk(mesh, straightPath[i].refs))
                 {
-                    AppendSingleStep(mesh, straightPath[i], straightPath[i + 1], i + 1 == count - 1, finalTolerance, steps);
+                    AppendSingleStep(mesh, straightPath[i], straightPath[i + 1], steps);
                     i++;
                     continue;
                 }
@@ -516,7 +513,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
                 if (runEnd - i <= 1)
                 {
-                    AppendSingleStep(mesh, straightPath[i], straightPath[i + 1], i + 1 == count - 1, finalTolerance, steps);
+                    AppendSingleStep(mesh, straightPath[i], straightPath[i + 1], steps);
                     i++;
                     continue;
                 }
@@ -536,7 +533,7 @@ public sealed class GroundPlanner : IGroundPlanner
                         break;
                     }
 
-                    AppendSingleStep(mesh, straightPath[anchor], straightPath[nextIndex], nextIndex == count - 1, finalTolerance, steps);
+                    AppendSingleStep(mesh, straightPath[anchor], straightPath[nextIndex], steps);
                     anchor = nextIndex;
                 }
 
@@ -554,8 +551,6 @@ public sealed class GroundPlanner : IGroundPlanner
         DtNavMesh            mesh,
         DtStraightPath       from,
         DtStraightPath       to,
-        bool                 isLast,
-        float                finalTolerance,
         List<NavigationStep> steps
     )
     {
@@ -566,10 +561,7 @@ public sealed class GroundPlanner : IGroundPlanner
             return;
 
         var action = ResolveStepAction(mesh, from.refs);
-        var tolerance = isLast ?
-                            finalTolerance :
-                            0f;
-        steps.Add(new(action, fromPos, toPos, tolerance));
+        steps.Add(new(action, fromPos, toPos));
     }
 
     private static bool IsPureGroundWalk

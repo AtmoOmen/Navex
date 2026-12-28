@@ -395,8 +395,6 @@ internal sealed class SettingsView
             () =>
             {
                 DrawCheckbox(loc.CancelMoveOnUserInput, config.CancelMoveOnUserInput, value => config.CancelMoveOnUserInput = value, loc.CancelMoveOnUserInputHelp);
-                ImGui.Spacing();
-                DrawSliderFloat(loc.PathTolerance, config.PathTolerance, value => config.PathTolerance = value, 0.01f, 1f, "%.2f", loc.PathToleranceHelp);
             }
         );
 

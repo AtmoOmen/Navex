@@ -287,28 +287,6 @@ internal readonly struct Localization
         "캐릭터를 직접 이동하면 진행 중인 경로 이동 작업을 즉시 취소합니다."
     );
 
-    public string PathTolerance => Select
-    (
-        "默认终点容差",
-        "Default destination tolerance",
-        "到着判定の既定の許容距離",
-        "Standard-Zieltoleranz",
-        "Tolérance à destination par défaut",
-        "預設終點容差",
-        "기본 목적지 허용 거리"
-    );
-
-    public string PathToleranceHelp => Select
-    (
-        "当距离目标点不足该设定值时，视为已经到达目的地并结束寻路。",
-        "When the distance to the target is less than this value, consider the destination reached and end navigation.",
-        "目標地点までの距離が設定値より短くなると、到着したと判定してナビゲーションを終了します。",
-        "Ist die Entfernung zum Ziel kleiner als dieser Wert, gilt das Ziel als erreicht und die Navigation endet.",
-        "Lorsque la distance à la cible est inférieure à cette valeur, considérer la destination atteinte et terminer la navigation.",
-        "當距離目標點不足該設定值時，視為已經到達目的地並結束尋路。",
-        "목표 지점까지의 거리가 설정값보다 작아지면 목적지에 도착한 것으로 간주하고 경로 이동을 종료합니다."
-    );
-
     public string AutoMountOnManualMove => Select
     (
         "手动导航时自动召唤坐骑",

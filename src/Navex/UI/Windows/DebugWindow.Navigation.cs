@@ -29,10 +29,10 @@ internal sealed partial class DebugWindow
     private Vector3        sandboxStart;
     private Vector3        sandboxTarget;
     private bool           sandboxUsePlayerStart = true;
-    private float          sandboxTolerance      = 0.05f;
-    private NavigationMode sandboxMode           = NavigationMode.Hybrid;
-    private string         sandboxNotice         = string.Empty;
-    private int            selectedPreviewStep   = -1;
+    private float          sandboxTolerance;
+    private NavigationMode sandboxMode         = NavigationMode.Hybrid;
+    private string         sandboxNotice       = string.Empty;
+    private int            selectedPreviewStep = -1;
 
     private SandboxPreviewResult?    sandboxPreview;
     private CancellationTokenSource? sandboxCancelSource;
@@ -191,7 +191,7 @@ internal sealed partial class DebugWindow
                     sandboxMode = (NavigationMode)modeIdx;
 
                 ImGui.SetNextItemWidth(180f * scale);
-                ImGui.SliderFloat("终点容差", ref sandboxTolerance, 0.01f, 2f, "%.2f m");
+                ImGui.SliderFloat("终点容差", ref sandboxTolerance, 0f, 50f, "%.2f m");
 
                 ImGui.Spacing();
 

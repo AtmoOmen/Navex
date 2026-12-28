@@ -31,7 +31,7 @@ internal sealed class StepDriveContext
         movement.Enabled              = true;
         movement.DesiredPosition      = target;
         movement.AllowVerticalControl = allowVertical;
-        movement.Precision            = StepArrivalEvaluator.MIN_FINAL_TOLERANCE;
+        movement.Precision            = StepArrivalEvaluator.FINAL_STOP_PRECISION;
         gameControl.ResetAFKTime();
     }
 
