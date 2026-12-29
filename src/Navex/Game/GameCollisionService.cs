@@ -9,6 +9,13 @@ namespace Navex.Game;
 
 public static partial class GameCollisionService
 {
+    public readonly record struct CollisionHit
+    (
+        Vector3 Point,
+        Vector3 Normal,
+        float   Distance
+    );
+
     public static unsafe bool IsWithinSafeStreamingRadius
     (
         Vector3 point
@@ -38,13 +45,59 @@ public static partial class GameCollisionService
         return (dx * dx) + (dy * dy) + (dz * dz) <= safeRadius * safeRadius;
     }
 
-    public static unsafe bool TrySampleGroundHeight
+    public static bool TrySampleGroundHeight
     (
         Vector3   referencePoint,
         out float groundY
     )
     {
         groundY = 0f;
+
+        var origin = referencePoint with
+        {
+            Y = referencePoint.Y + WorldCharacterPhysics.MAX_CLIMB_HEIGHT
+        };
+
+        if (!TryRaycast(origin, -Vector3.UnitY, WorldCharacterPhysics.MAX_CLIMB_HEIGHT * 2f, out var hit))
+            return false;
+
+        if (hit.Normal.LengthSquared() > VECTOR_EPSILON_SQ &&
+            hit.Normal.Y               < WalkableNormalY)
+            return false;
+
+        groundY = hit.Point.Y;
+        return true;
+    }
+
+    public static bool TryRaycastObstacle
+    (
+        Vector3          origin,
+        Vector3          direction,
+        float            maxDistance,
+        out CollisionHit hit
+    )
+    {
+        hit = default;
+
+        var lenSq = direction.LengthSquared();
+
+        if (lenSq       <= VECTOR_EPSILON_SQ ||
+            maxDistance <= 0f)
+            return false;
+
+        var normalizedDir = direction / MathF.Sqrt(lenSq);
+        return TryRaycast(origin, normalizedDir, maxDistance, out hit);
+    }
+
+    private static unsafe bool TryRaycast
+    (
+        Vector3          originPoint,
+        Vector3          unitDirection,
+        float            maxDistance,
+        out CollisionHit hit
+    )
+    {
+        hit = default;
 
         var framework = CSFramework.Instance();
 
@@ -59,13 +112,12 @@ public static partial class GameCollisionService
 
         var origin = new Vector4
         (
-            referencePoint.X,
-            referencePoint.Y + WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
-            referencePoint.Z,
+            originPoint.X,
+            originPoint.Y,
+            originPoint.Z,
             RAYCAST_EPSILON
         );
-        var direction   = -Vector3.UnitY;
-        var maxDistance = WorldCharacterPhysics.MAX_CLIMB_HEIGHT * 2f;
+        var direction = unitDirection;
         var filter = new RaycastMaterialFilter
         {
             Mask  = CHARACTER_GROUND_MATERIAL_MASK,
@@ -98,12 +150,12 @@ public static partial class GameCollisionService
                 if (!scene->Raycast(&candidateHit, MOVEMENT_LAYER_MASK, &parameters))
                     continue;
 
-                if (!hasHit ||
-                    candidateHit.Distance < bestHit.Distance)
-                {
-                    bestHit = candidateHit;
-                    hasHit  = true;
-                }
+                if (hasHit &&
+                    candidateHit.Distance >= bestHit.Distance)
+                    continue;
+
+                bestHit = candidateHit;
+                hasHit  = true;
             }
         }
         finally
@@ -114,11 +166,7 @@ public static partial class GameCollisionService
         if (!hasHit)
             return false;
 
-        if (bestHit.Normal.LengthSquared() > VECTOR_EPSILON_SQ &&
-            bestHit.Normal.Y               < WalkableNormalY)
-            return false;
-
-        groundY = bestHit.Point.Y;
+        hit = new(bestHit.Point, bestHit.Normal, bestHit.Distance);
         return true;
     }
 

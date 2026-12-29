@@ -20,27 +20,7 @@ public static class WorldCharacterPhysics
 
     public const float MAX_CLIMB_HEIGHT = 0.51f;
 
-    public const float MAX_SAFE_JUMP_HEIGHT = 1.72f;
-
     public const float MAX_WALKABLE_SLOPE_DEG = 55.1f;
-
-    public const float FLIGHT_MIN_AIR_CLEARANCE = 0.35f;
-
-    public const float FLIGHT_NORMAL_AIR_CLEARANCE = JUMP_HEIGHT - 0.05f;
-
-    public const float FLIGHT_CAPSULE_RADIUS = 0.60f;
-
-    public const float FLIGHT_GROUND_CLEARANCE = 0.80f;
-
-    public const float FLIGHT_HEAD_CLEARANCE = 1.55f;
-
-    public const float FLIGHT_CAPSULE_BOTTOM_CENTER_Y = -FLIGHT_GROUND_CLEARANCE + FLIGHT_CAPSULE_RADIUS;
-
-    public const float FLIGHT_CAPSULE_TOP_CENTER_Y = FLIGHT_HEAD_CLEARANCE - FLIGHT_CAPSULE_RADIUS;
-
-    public const float FLIGHT_CAPSULE_MID_CENTER_Y = (FLIGHT_CAPSULE_BOTTOM_CENTER_Y + FLIGHT_CAPSULE_TOP_CENTER_Y) * 0.5f;
-
-    public const float FLIGHT_CAPSULE_HALF_SEGMENT_Y = (FLIGHT_CAPSULE_TOP_CENTER_Y - FLIGHT_CAPSULE_BOTTOM_CENTER_Y) * 0.5f;
 
     public static float EvaluateJumpHeight
     (

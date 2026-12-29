@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using Navex.Core.Plan;
 
@@ -9,11 +8,6 @@ internal sealed class DiveStepDriver
     StepDriveContext context
 )
 {
-    private long nextDiveTransitionTimestamp;
-
-    public void Reset() =>
-        nextDiveTransitionTimestamp = 0;
-
     public StepDriveResult DriveEnterDive
     (
         NavigationStep step,
@@ -24,51 +18,27 @@ internal sealed class DiveStepDriver
 
         if (gameControl.IsDiving())
         {
-            context.Movement.Enabled = false;
-            return StepDriveResult.Continue;
+            context.StopMovement();
+            return StepDriveResult.Completed;
         }
 
-        var entryPoint = step.Start;
-        var dx         = entryPoint.X - currentPos.X;
-        var dz         = entryPoint.Z - currentPos.Z;
-        var horizSq    = (dx * dx)    + (dz * dz);
-        var isFlying   = gameControl.IsFlying();
-
-        if (horizSq > DIVE_ENTRY_TRIGGER_RADIUS_SQ ||
-            (isFlying && currentPos.Y > entryPoint.Y + 1.5f))
+        if (gameControl.IsWarping())
         {
-            var approach = isFlying ?
-                               entryPoint with
-                               {
-                                   Y = entryPoint.Y + 0.5f
-                               } :
-                               entryPoint;
-            context.DriveTo(approach, isFlying);
-            return StepDriveResult.Continue;
+            context.StopMovement();
+            return StepDriveResult.PauseTimer;
         }
 
-        var now = Stopwatch.GetTimestamp();
-
-        if (now >= nextDiveTransitionTimestamp)
+        if (gameControl.CanEnterDive())
         {
-            nextDiveTransitionTimestamp = now + (long)(DIVE_TRANSITION_COOLDOWN_SECONDS * Stopwatch.Frequency);
-            gameControl.TryStartDive();
-        }
-
-        if (isFlying)
-        {
-            context.DriveTo
-            (
-                entryPoint with
-                {
-                    Y = entryPoint.Y - 1.5f
-                },
-                true
-            );
-        }
-        else
             context.StopMovement();
 
+            if (gameControl.IsDiveWarpReady())
+                gameControl.TryStartDive();
+
+            return StepDriveResult.PauseTimer;
+        }
+
+        context.DriveTo(step.Start, currentPos, gameControl.IsFlying());
         return StepDriveResult.Continue;
     }
 
@@ -82,53 +52,34 @@ internal sealed class DiveStepDriver
 
         if (!gameControl.IsDiving())
         {
-            context.Movement.Enabled = false;
-            return StepDriveResult.Continue;
+            context.StopMovement();
+            return StepDriveResult.Completed;
         }
 
-        var exitAnchor = step.Start;
-        var dx         = exitAnchor.X - currentPos.X;
-        var dz         = exitAnchor.Z - currentPos.Z;
-        var horizSq    = (dx * dx)    + (dz * dz);
-
-        if (horizSq <= DIVE_EXIT_TRIGGER_RADIUS_SQ)
+        if (gameControl.IsWarping())
         {
-            var now = Stopwatch.GetTimestamp();
-
-            if (now >= nextDiveTransitionTimestamp)
-            {
-                nextDiveTransitionTimestamp = now + (long)(DIVE_TRANSITION_COOLDOWN_SECONDS * Stopwatch.Frequency);
-                gameControl.TrySurface();
-            }
+            context.StopMovement();
+            return StepDriveResult.PauseTimer;
         }
 
-        var climbTarget = horizSq > DIVE_EXIT_TRIGGER_RADIUS_SQ ?
-                              exitAnchor :
-                              step.End with
-                              {
-                                  Y = step.End.Y + 2.0f
-                              };
+        if (gameControl.CanExitDive())
+        {
+            context.StopMovement();
 
-        context.DriveTo(climbTarget, true);
+            if (gameControl.IsDiveWarpReady())
+                gameControl.TrySurface();
+
+            return StepDriveResult.PauseTimer;
+        }
+
+        var dx      = step.Start.X - currentPos.X;
+        var dz      = step.Start.Z - currentPos.Z;
+        var horizSq = (dx * dx)    + (dz * dz);
+        var target = horizSq > ExecutionTuning.AERIAL_LOOKAHEAD_DISTANCE * ExecutionTuning.AERIAL_LOOKAHEAD_DISTANCE ?
+                         step.Start :
+                         step.End;
+
+        context.DriveTo(target, currentPos, true);
         return StepDriveResult.Continue;
     }
-
-    public StepDriveResult DriveDiveMove
-    (
-        NavigationStep step
-    )
-    {
-        context.DriveTo(step.End, true);
-        return StepDriveResult.Continue;
-    }
-
-    #region 常量
-
-    private const float DIVE_TRANSITION_COOLDOWN_SECONDS = 0.5f;
-
-    private const float DIVE_ENTRY_TRIGGER_RADIUS_SQ = 2.0f * 2.0f;
-
-    private const float DIVE_EXIT_TRIGGER_RADIUS_SQ = 2.5f * 2.5f;
-
-    #endregion
 }

@@ -14,24 +14,15 @@ internal sealed class MountPreparer
 {
     private long startTimestamp;
 
-    private long actionIssuedTimestamp;
-
-    private long castEndedTimestamp;
-
     private bool hasIssuedAction;
-
-    private bool castObserved;
 
     public bool IsActive { get; private set; }
 
     public void Reset()
     {
-        IsActive              = false;
-        startTimestamp        = 0L;
-        actionIssuedTimestamp = 0L;
-        castEndedTimestamp    = 0L;
-        hasIssuedAction       = false;
-        castObserved          = false;
+        IsActive        = false;
+        startTimestamp  = 0L;
+        hasIssuedAction = false;
     }
 
     public bool TryBegin
@@ -48,8 +39,10 @@ internal sealed class MountPreparer
             gameControl.IsInCombat())
             return false;
 
+        const float MIN_DIST_SQ = ExecutionTuning.MIN_GROUND_MOUNT_DISTANCE * ExecutionTuning.MIN_GROUND_MOUNT_DISTANCE;
+
         if (!RequiresFlight(path) &&
-            Vector3.DistanceSquared(currentPos, path.FinalDestination) < MIN_GROUND_MOUNT_DISTANCE_SQ)
+            Vector3.DistanceSquared(currentPos, path.FinalDestination) < MIN_DIST_SQ)
             return false;
 
         if (!gameControl.IsMountActionAvailable(preferredMountID))
@@ -68,13 +61,8 @@ internal sealed class MountPreparer
         if (!IsActive)
             return false;
 
-        if (gameControl.IsMounted())
-        {
-            Reset();
-            return false;
-        }
-
-        if (gameControl.IsInCombat() ||
+        if (gameControl.IsMounted()  ||
+            gameControl.IsInCombat() ||
             gameControl.IsDiving())
         {
             Reset();
@@ -83,55 +71,21 @@ internal sealed class MountPreparer
 
         var now = Stopwatch.GetTimestamp();
 
-        if (Stopwatch.GetElapsedTime(startTimestamp, now).TotalSeconds >= MOUNT_TIMEOUT_SECONDS)
+        if (Stopwatch.GetElapsedTime(startTimestamp, now).TotalSeconds >= ExecutionTuning.ACTION_TIMEOUT_SECONDS)
         {
             log.Debug("[MountPreparer] 自动召唤坐骑超时，继续执行后续移动");
             Reset();
             return false;
         }
 
-        if (gameControl.IsCasting())
+        if (gameControl.IsCasting() ||
+            hasIssuedAction)
         {
-            castObserved       = true;
-            castEndedTimestamp = 0L;
             gameControl.ResetAFKTime();
             return true;
         }
 
-        if (castObserved)
-        {
-            if (castEndedTimestamp == 0L)
-            {
-                castEndedTimestamp = now;
-                gameControl.ResetAFKTime();
-                return true;
-            }
-
-            if (Stopwatch.GetElapsedTime(castEndedTimestamp, now).TotalSeconds < POST_CAST_GRACE_SECONDS)
-            {
-                gameControl.ResetAFKTime();
-                return true;
-            }
-
-            log.Debug("[MountPreparer] 坐骑咏唱结束但未进入骑乘状态，放弃等待");
-            Reset();
-            return false;
-        }
-
-        if (hasIssuedAction)
-        {
-            if (Stopwatch.GetElapsedTime(actionIssuedTimestamp, now).TotalSeconds < ACTION_ACK_TIMEOUT_SECONDS)
-            {
-                gameControl.ResetAFKTime();
-                return true;
-            }
-
-            log.Debug("[MountPreparer] 坐骑动作未生效，放弃等待");
-            Reset();
-            return false;
-        }
-
-        if (gameControl.GetCurrentMoveSpeed() > MAX_MOUNT_CAST_SPEED)
+        if (gameControl.GetCurrentMoveSpeed() > 0f)
         {
             gameControl.ResetAFKTime();
             return true;
@@ -143,8 +97,7 @@ internal sealed class MountPreparer
             return false;
         }
 
-        hasIssuedAction       = true;
-        actionIssuedTimestamp = now;
+        hasIssuedAction = true;
         gameControl.ResetAFKTime();
         return true;
     }
@@ -162,18 +115,4 @@ internal sealed class MountPreparer
 
         return false;
     }
-
-    #region 常量
-
-    private const float MIN_GROUND_MOUNT_DISTANCE_SQ = 12f * 12f;
-
-    private const float MAX_MOUNT_CAST_SPEED = 0.1f;
-
-    private const double MOUNT_TIMEOUT_SECONDS = 5.0;
-
-    private const double ACTION_ACK_TIMEOUT_SECONDS = 1.0;
-
-    private const double POST_CAST_GRACE_SECONDS = 0.4;
-
-    #endregion
 }

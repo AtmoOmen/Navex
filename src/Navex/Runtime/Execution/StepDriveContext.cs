@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using Navex.Game;
 
@@ -11,8 +10,6 @@ internal sealed class StepDriveContext
     MovementInputHook  movement
 )
 {
-    private long nextJumpAllowedTimestamp;
-
     public GameWorldState WorldState =>
         worldState;
 
@@ -22,41 +19,45 @@ internal sealed class StepDriveContext
     public MovementInputHook Movement =>
         movement;
 
-    public void DriveTo
+    public void DriveDirection
     (
-        Vector3 target,
-        bool    allowVertical
+        Vector3 worldDirection
     )
     {
         movement.Enabled              = true;
-        movement.DesiredPosition      = target;
-        movement.AllowVerticalControl = allowVertical;
-        movement.Precision            = StepArrivalEvaluator.FINAL_STOP_PRECISION;
+        movement.DesiredMoveDirection = worldDirection;
         gameControl.ResetAFKTime();
+    }
+
+    public void DriveTo
+    (
+        Vector3 target,
+        Vector3 currentPos,
+        bool    allowVertical
+    )
+    {
+        var dir = target - currentPos;
+
+        if (!allowVertical)
+            dir.Y = 0f;
+
+        DriveDirection(dir);
     }
 
     public void StopMovement()
     {
-        movement.Enabled = false;
+        movement.DesiredMoveDirection = Vector3.Zero;
+        movement.Enabled              = false;
         gameControl.ResetAFKTime();
     }
 
     public bool TryExecuteJump()
     {
-        var now = Stopwatch.GetTimestamp();
-
-        if (now < nextJumpAllowedTimestamp ||
+        if (gameControl.IsJumping() ||
             !gameControl.CanJump())
             return false;
 
         gameControl.ExecuteJump();
-        nextJumpAllowedTimestamp = now + (long)(JUMP_COOLDOWN_SECONDS * Stopwatch.Frequency);
         return true;
     }
-
-    #region 常量
-
-    private const float JUMP_COOLDOWN_SECONDS = 0.55f;
-
-    #endregion
 }

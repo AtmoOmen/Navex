@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Plugin.Services;
 using Navex.Core.Plan;
@@ -8,17 +7,12 @@ namespace Navex.Runtime.Execution;
 
 internal sealed class LocomotionReconciler
 {
-    private readonly StepDriveContext   context;
-    private readonly JumpStepDriver     jumpDriver;
-    private readonly FlightStepDriver   flightDriver;
-    private readonly DiveStepDriver     diveDriver;
-    private readonly TransferStepDriver transferDriver;
-
-    private Vector3 groundWalkAnchorPos;
-
-    private long groundWalkProgressTimestamp;
-
-    private int groundWalkHopCount;
+    private readonly StepDriveContext          context;
+    private readonly JumpStepDriver            jumpDriver;
+    private readonly FlightStepDriver          flightDriver;
+    private readonly DiveStepDriver            diveDriver;
+    private readonly TransferStepDriver        transferDriver;
+    private readonly GroundObstructionResolver groundObstructionResolver = new();
 
     public LocomotionReconciler
     (
@@ -49,49 +43,54 @@ internal sealed class LocomotionReconciler
     {
         jumpDriver.Reset();
         flightDriver.ResetStepState();
-        diveDriver.Reset();
         transferDriver.Reset();
-        groundWalkAnchorPos         = default;
-        groundWalkProgressTimestamp = 0;
-        groundWalkHopCount          = 0;
+        groundObstructionResolver.Reset();
     }
+
+    public bool HasPostTransferDomainMismatch
+    (
+        NavigationStep nextStep
+    ) =>
+        context.GameControl.IsDiving() ?
+            nextStep.Action is NavigationActionKind.Fly or NavigationActionKind.Takeoff or NavigationActionKind.Land or NavigationActionKind.Walk
+                or NavigationActionKind.Jump :
+            nextStep.Action is NavigationActionKind.DiveMove or NavigationActionKind.ExitDive;
 
     public StepDriveResult Drive
     (
-        NavigationStep step,
-        Vector3        currentPos
+        IReadOnlyList<NavigationStep> steps,
+        int                           activeStepIndex,
+        Vector3                       currentPos,
+        Vector3                       prevPos
     )
     {
         var gameControl = context.GameControl;
         gameControl.CancelAutoControl();
 
-        var isFlying = gameControl.IsFlying();
-        var isDiving = gameControl.IsDiving();
+        var step        = steps[activeStepIndex];
+        var isFinalStep = activeStepIndex == steps.Count - 1;
+        var isFlying    = gameControl.IsFlying();
+        var isDiving    = gameControl.IsDiving();
 
         switch (step.Action)
         {
             case NavigationActionKind.Takeoff:
+                return flightDriver.DriveTakeoff(step, currentPos, isFinalStep);
+
             case NavigationActionKind.Fly:
                 return isFlying ?
-                           flightDriver.DriveFlight(step, currentPos) :
-                           flightDriver.DriveTakeoff(step, currentPos);
+                           DriveContinuous(steps, activeStepIndex, currentPos, prevPos) :
+                           flightDriver.DriveTakeoff(step, currentPos, isFinalStep);
 
             case NavigationActionKind.Land:
-                if (isFlying)
-                    return flightDriver.DriveAerialApproachAndLand(step, currentPos, true);
-
-                return !StepArrivalEvaluator.CanWalkToLandTarget(step, currentPos) ?
-                           StepDriveResult.Repath("降落阶段提前触地且偏离目标过远", false) :
-                           DriveGroundWalk(step, currentPos);
+                return flightDriver.DriveLand(step, currentPos);
 
             case NavigationActionKind.DiveMove:
-                if (!isDiving)
-                {
-                    context.Movement.Enabled = false;
-                    return StepDriveResult.Repath("水下移动阶段已脱离潜水状态", false);
-                }
+                if (isDiving)
+                    return DriveContinuous(steps, activeStepIndex, currentPos, prevPos);
 
-                return diveDriver.DriveDiveMove(step);
+                context.StopMovement();
+                return StepDriveResult.Repath("水下移动阶段已脱离潜水状态", false);
 
             case NavigationActionKind.EnterDive:
                 return diveDriver.DriveEnterDive(step, currentPos);
@@ -105,67 +104,43 @@ internal sealed class LocomotionReconciler
                 return transferDriver.Drive(step, currentPos, isFlying || isDiving);
 
             case NavigationActionKind.Jump:
-                if (isFlying)
-                {
-                    jumpDriver.Reset();
-                    return flightDriver.DriveAerialApproachAndLand(step, currentPos, false);
-                }
+                if (!isFlying)
+                    return jumpDriver.Drive(step, currentPos, prevPos, isFinalStep);
 
-                return jumpDriver.Drive(step, currentPos);
+                jumpDriver.Reset();
+                return flightDriver.DriveLand(step, currentPos);
 
             default:
                 return isFlying ?
-                           flightDriver.DriveAerialApproachAndLand(step, currentPos, false) :
-                           DriveGroundWalk(step, currentPos);
+                           flightDriver.DriveLand(step, currentPos) :
+                           DriveContinuous(steps, activeStepIndex, currentPos, prevPos);
         }
     }
 
-    private StepDriveResult DriveGroundWalk
+    private StepDriveResult DriveContinuous
     (
-        NavigationStep step,
-        Vector3        currentPos
+        IReadOnlyList<NavigationStep> steps,
+        int                           activeStepIndex,
+        Vector3                       currentPos,
+        Vector3                       prevPos
     )
     {
-        context.DriveTo(step.End, false);
+        var isAerial = ContinuousPathFollower.IsAerialContinuousAction(steps[activeStepIndex].Action);
+        var currentSpeed = isAerial ?
+                               0f :
+                               context.GameControl.GetCurrentMoveSpeed();
+        var dir = ContinuousPathFollower.ComputeSteeringDirection(steps, activeStepIndex, currentPos, currentSpeed);
 
-        if (step.Action != NavigationActionKind.Walk ||
-            !context.Movement.NativeInputAllowed     ||
-            context.GameControl.IsJumping()          ||
-            step.End.Y         <= currentPos.Y       ||
-            groundWalkHopCount >= MAX_GROUND_WALK_HOPS)
+        if (!isAerial)
         {
-            groundWalkProgressTimestamp = 0;
-            return StepDriveResult.Continue;
+            var resolution = groundObstructionResolver.Resolve(steps, activeStepIndex, currentPos, prevPos, dir, context.GameControl);
+            dir = resolution.SteeringDirection;
+
+            if (resolution.ShouldJump)
+                context.TryExecuteJump();
         }
 
-        var now = Stopwatch.GetTimestamp();
-
-        if (groundWalkProgressTimestamp                              == 0 ||
-            Vector3.DistanceSquared(currentPos, groundWalkAnchorPos) >= GROUND_WALK_PROGRESS_MIN_DIST_SQ)
-        {
-            groundWalkAnchorPos         = currentPos;
-            groundWalkProgressTimestamp = now;
-            return StepDriveResult.Continue;
-        }
-
-        if (Stopwatch.GetElapsedTime(groundWalkProgressTimestamp, now).TotalSeconds >= GROUND_WALK_HOP_STALL_SECONDS &&
-            context.TryExecuteJump())
-        {
-            groundWalkHopCount++;
-            groundWalkAnchorPos         = currentPos;
-            groundWalkProgressTimestamp = now;
-        }
-
+        context.DriveDirection(dir);
         return StepDriveResult.Continue;
     }
-
-    #region 常量
-
-    private const float GROUND_WALK_PROGRESS_MIN_DIST_SQ = 0.10f * 0.10f;
-
-    private const float GROUND_WALK_HOP_STALL_SECONDS = 0.40f;
-
-    private const int MAX_GROUND_WALK_HOPS = 2;
-
-    #endregion
 }

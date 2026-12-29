@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.Expansion.FFXIV.Client.Game.Control;
@@ -7,6 +8,8 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Navex.Core.World;
 using NativeControl = FFXIVClientStructs.FFXIV.Client.Game.Control.Control;
+using WarpInfo = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpInfo;
+using WarpState = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpState;
 
 namespace Navex.Game;
 
@@ -77,6 +80,17 @@ public sealed unsafe class GameControlService
                localPlayer->DrawData.CustomizeData.Race == LALAFELL_RACE_ID;
     }
 
+    public bool CanEnterDive()
+    {
+        var playerController = PlayerController.Instance();
+
+        if (playerController == null)
+            return false;
+
+        Vector3 outPosition;
+        return playerController->CheckCanEnterDive(&outPosition) == 0;
+    }
+
     public bool TryStartDive()
     {
         var playerController = PlayerController.Instance();
@@ -84,11 +98,37 @@ public sealed unsafe class GameControlService
                playerController->TryStartDive();
     }
 
+    public bool CanExitDive()
+    {
+        var playerController = PlayerController.Instance();
+
+        if (playerController == null)
+            return false;
+
+        Vector3 outPosition;
+        return playerController->CheckCanExitDive(&outPosition) == 0;
+    }
+
     public bool TrySurface()
     {
         var playerController = PlayerController.Instance();
         return playerController != null &&
                playerController->TrySurface();
+    }
+
+    public bool IsWarping()
+    {
+        var warpInfo = WarpInfo.Instance();
+        return warpInfo != null &&
+               warpInfo->IsWarping();
+    }
+
+    public bool IsDiveWarpReady()
+    {
+        var warpInfo = WarpInfo.Instance();
+        return warpInfo                   != null           &&
+               warpInfo->State            == WarpState.Idle &&
+               warpInfo->GetElapsedTime() >= DIVE_WARP_COOLDOWN_SECONDS;
     }
 
     public bool IsAutoControlActive()
@@ -237,12 +277,12 @@ public sealed unsafe class GameControlService
         var targetSpeed = walkController->GetTargetSpeed();
 
         if (float.IsFinite(targetSpeed) &&
-            targetSpeed > 0.5f)
+            targetSpeed > 0f)
             return targetSpeed;
 
         var baseSpeed = walkController->BaseMovementSpeed;
         return float.IsFinite(baseSpeed) &&
-               baseSpeed > 0.5f ?
+               baseSpeed > 0f ?
                    baseSpeed :
                    WorldCharacterPhysics.MOVE_SPEED;
     }
@@ -256,7 +296,7 @@ public sealed unsafe class GameControlService
 
         var speed = walkController->BaseMovementSpeed;
         return float.IsFinite(speed) &&
-               speed > 0.5f ?
+               speed > 0f ?
                    speed :
                    WorldCharacterPhysics.MOVE_SPEED;
     }
@@ -287,6 +327,8 @@ public sealed unsafe class GameControlService
     private const uint RANDOM_MOUNT_GENERAL_ACTION_ID = 9;
 
     private const byte LALAFELL_RACE_ID = 3;
+
+    private const float DIVE_WARP_COOLDOWN_SECONDS = 4.0f;
 
     #endregion
 }

@@ -552,7 +552,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 WorldCharacterPhysics.JUMP_SPEED,
                 WorldCharacterPhysics.GRAVITY,
                 UPWARD_JUMP_MIN_HEIGHT,
-                WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT,
+                UPWARD_JUMP_MAX_HEIGHT,
                 WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y,
                 UPWARD_JUMP_MIN_EDGE_LENGTH,
                 WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + 0.10f,
@@ -573,7 +573,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 NavmeshArea.GeneratedUpwardJump,
                 NavmeshPolyFlags.GeneratedUpwardJump,
                 NavmeshOffMeshKind.GeneratedUpwardJump,
-                WorldCharacterPhysics.MAX_SAFE_JUMP_HEIGHT + 0.10f,
+                UPWARD_JUMP_MAX_HEIGHT + 0.10f,
                 acceptedLinks
             );
             upwardJumpDiagnostics = GroundJumpLinkTypeDiagnostics.From
@@ -690,6 +690,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const float DROP_DOWN_ADJACENT_MERGE_DIST = 4.0f;
 
     private const float UPWARD_JUMP_MIN_HEIGHT = 0.45f;
+
+    private const float UPWARD_JUMP_MAX_HEIGHT = 1.72f;
 
     private const float UPWARD_JUMP_MIN_EDGE_LENGTH = 0.30f;
 

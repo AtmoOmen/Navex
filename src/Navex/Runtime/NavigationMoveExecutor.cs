@@ -44,14 +44,6 @@ public sealed class NavigationMoveExecutor
 
     private int activeStepIndex;
 
-    private int activeResolvedStepIndex = -1;
-
-    private NavigationStep activeResolvedStep;
-
-    private bool activeStepCollisionProjected;
-
-    private Vector3? previousResolvedStepEnd;
-
     private Task<NavigationPath>? pendingPlanTask;
 
     private CancellationTokenSource? pendingRepathCancelSource;
@@ -299,17 +291,38 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
-        var step = ResolveActiveStep();
+        var step = activePath.Steps[activeStepIndex];
 
         if (completedTransfer &&
-            StepArrivalEvaluator.HasPostTransferDomainMismatch(gameControl, step))
+            reconciler.HasPostTransferDomainMismatch(step))
         {
             ResetHooks();
             TriggerTransitionRepath(currentPos, "传送后移动域变化，衔接后续路径");
             return;
         }
 
-        var driveResult = reconciler.Drive(step, currentPos);
+        var driveResult = reconciler.Drive(activePath.Steps, activeStepIndex, currentPos, prevPos);
+
+        if (driveResult.IsCompleted)
+        {
+            var wasTransfer = step.Action.IsTransfer;
+            CompleteActiveStep(step, currentPos);
+
+            if (activePath      == null ||
+                activeStepIndex >= activePath.Steps.Count)
+            {
+                StopInternal(NavigationPlanState.Arrived);
+                return;
+            }
+
+            if (!wasTransfer ||
+                !reconciler.HasPostTransferDomainMismatch(activePath.Steps[activeStepIndex]))
+                return;
+
+            ResetHooks();
+            TriggerTransitionRepath(currentPos, "传送后移动域变化，衔接后续路径");
+            return;
+        }
 
         if (driveResult.StopExecution)
         {
@@ -377,22 +390,18 @@ public sealed class NavigationMoveExecutor
         var previousPlanID = currentPlanID;
         observedSessionEpoch = dataStore.SessionEpoch;
         CancelPendingRepath();
-        pendingPlanTask              = null;
-        pendingIsRepath              = false;
-        pendingAllowAutoMount        = false;
-        pendingPlanEpoch             = 0L;
-        currentPlanID                = 0UL;
-        activePath                   = null;
-        activeStepIndex              = 0;
-        activeResolvedStepIndex      = -1;
-        activeResolvedStep           = default;
-        activeStepCollisionProjected = false;
-        previousResolvedStepEnd      = null;
-        isPaused                     = false;
-        previousPosition             = null;
-        stuckRetryCount              = 0;
-        stuckOriginPosition          = null;
-        bestStepDistanceSq           = null;
+        pendingPlanTask       = null;
+        pendingIsRepath       = false;
+        pendingAllowAutoMount = false;
+        pendingPlanEpoch      = 0L;
+        currentPlanID         = 0UL;
+        activePath            = null;
+        activeStepIndex       = 0;
+        isPaused              = false;
+        previousPosition      = null;
+        stuckRetryCount       = 0;
+        stuckOriginPosition   = null;
+        bestStepDistanceSq    = null;
         mountPreparer.Reset();
         reconciler.ResetAll();
         ResetHooks();
@@ -470,24 +479,24 @@ public sealed class NavigationMoveExecutor
                         $"[NavigationMoveExecutor] 算路未找到路径: Mode={result.RequestedMode}, Status={result.Status}, Target={result.RequestedDestination:f2}"
                     );
 
-                    if (!isRepath &&
-                        planID != 0UL)
-                    {
-                        planStore.CompletePlanning(planID, planEpoch, result);
-                        currentPlanID = 0UL;
-                    }
+                    if (isRepath ||
+                        planID == 0UL)
+                        return;
+
+                    planStore.CompletePlanning(planID, planEpoch, result);
+                    currentPlanID = 0UL;
                 }
             }
             else if (completedTask.IsFaulted)
             {
                 log.Warning($"[NavigationMoveExecutor] 算路任务失败: {completedTask.Exception?.GetBaseException().Message}");
 
-                if (!isRepath &&
-                    planID != 0UL)
-                {
-                    planStore.FailPlanning(planID, planEpoch);
-                    currentPlanID = 0UL;
-                }
+                if (isRepath ||
+                    planID == 0UL)
+                    return;
+
+                planStore.FailPlanning(planID, planEpoch);
+                currentPlanID = 0UL;
             }
             else if (!isRepath &&
                      planID != 0UL)
@@ -507,14 +516,10 @@ public sealed class NavigationMoveExecutor
         gameControl.CancelAutoControl();
 
         var startPos = worldState.ReferencePosition;
-        activePath                   = path;
-        activeStepIndex              = 0;
-        activeResolvedStepIndex      = -1;
-        activeResolvedStep           = default;
-        activeStepCollisionProjected = false;
-        previousResolvedStepEnd      = null;
-        previousPosition             = startPos;
-        bestStepDistanceSq           = null;
+        activePath         = path;
+        activeStepIndex    = 0;
+        previousPosition   = startPos;
+        bestStepDistanceSq = null;
         reconciler.ResetAll();
         ResetStuckClock(startPos);
     }
@@ -525,74 +530,97 @@ public sealed class NavigationMoveExecutor
         Vector3 prevPos
     )
     {
+        if (activePath == null)
+            return false;
+
         var previousStepIndex = activeStepIndex;
         var completedTransfer = false;
 
-        while (activePath      != null &&
-               activeStepIndex < activePath.Steps.Count)
+        while (activeStepIndex < activePath.Steps.Count)
         {
-            var step        = ResolveActiveStep();
-            var isFinalStep = activeStepIndex == activePath.Steps.Count - 1;
-            NavigationStep? nextStep = isFinalStep ?
-                                           null :
-                                           activePath.Steps[activeStepIndex + 1];
+            var step = activePath.Steps[activeStepIndex];
 
-            if (!StepArrivalEvaluator.IsStepReached(gameControl, step, nextStep, currentPos, prevPos, isFinalStep))
+            if (ContinuousPathFollower.IsContinuousAction(step.Action))
             {
-                var skippedTransferIndex = FindCompletedUpcomingTransferStep(currentPos, prevPos);
-                if (skippedTransferIndex < 0)
-                    break;
+                var nextIndex = ContinuousPathFollower.AdvanceCompletedSteps(activePath.Steps, activeStepIndex, gameControl, currentPos, prevPos);
 
-                completedTransfer       = true;
-                activeStepIndex         = skippedTransferIndex + 1;
-                previousResolvedStepEnd = null;
-                bestStepDistanceSq      = null;
-                stuckRetryCount         = 0;
-                stuckOriginPosition     = null;
-                reconciler.ResetAll();
-                ResetStuckClock(currentPos);
-                continue;
+                if (nextIndex > activeStepIndex)
+                {
+                    activeStepIndex    = nextIndex;
+                    bestStepDistanceSq = null;
+
+                    if (HasRecoveredFromStuck(currentPos))
+                    {
+                        stuckRetryCount     = 0;
+                        stuckOriginPosition = null;
+                    }
+
+                    reconciler.ResetAll();
+                    ResetStuckClock(currentPos);
+                    continue;
+                }
             }
 
-            var isTransfer = step.Action.IsTransfer;
-            completedTransfer |= isTransfer;
+            var skippedTransferIndex = FindCompletedUpcomingTransferStep(currentPos);
 
-            previousResolvedStepEnd = step.End;
-            activeStepIndex++;
-            bestStepDistanceSq = null;
+            if (skippedTransferIndex < 0)
+                break;
 
-            if (isTransfer                                                                     ||
-                step.Action is NavigationActionKind.EnterDive or NavigationActionKind.ExitDive ||
-                HasRecoveredFromStuck(currentPos))
-            {
-                stuckRetryCount     = 0;
-                stuckOriginPosition = null;
-            }
-
+            completedTransfer   = true;
+            activeStepIndex     = skippedTransferIndex + 1;
+            bestStepDistanceSq  = null;
+            stuckRetryCount     = 0;
+            stuckOriginPosition = null;
             reconciler.ResetAll();
             ResetStuckClock(currentPos);
         }
 
-        if (activeStepIndex != previousStepIndex &&
-            currentPlanID   != 0UL)
-        {
-            planStore.UpdateExecution
-            (
-                currentPlanID,
-                activeStepIndex,
-                isPaused ?
-                    NavigationPlanState.Paused :
-                    NavigationPlanState.Moving
-            );
-        }
+        if (activeStepIndex != previousStepIndex)
+            NotifyPlanExecutionProgress();
 
         return completedTransfer;
     }
 
+    private void CompleteActiveStep
+    (
+        NavigationStep step,
+        Vector3        currentPos
+    )
+    {
+        activeStepIndex++;
+        bestStepDistanceSq = null;
+
+        if (step.Action.IsTransfer                                                         ||
+            step.Action is NavigationActionKind.EnterDive or NavigationActionKind.ExitDive ||
+            HasRecoveredFromStuck(currentPos))
+        {
+            stuckRetryCount     = 0;
+            stuckOriginPosition = null;
+        }
+
+        reconciler.ResetAll();
+        ResetStuckClock(currentPos);
+        NotifyPlanExecutionProgress();
+    }
+
+    private void NotifyPlanExecutionProgress()
+    {
+        if (currentPlanID == 0UL)
+            return;
+
+        planStore.UpdateExecution
+        (
+            currentPlanID,
+            activeStepIndex,
+            isPaused ?
+                NavigationPlanState.Paused :
+                NavigationPlanState.Moving
+        );
+    }
+
     private int FindCompletedUpcomingTransferStep
     (
-        Vector3 currentPos,
-        Vector3 prevPos
+        Vector3 currentPos
     )
     {
         if (activePath == null)
@@ -603,15 +631,11 @@ public sealed class NavigationMoveExecutor
         for (var i = activeStepIndex + 1; i <= maxIndex; ++i)
         {
             var candidate = activePath.Steps[i];
+
             if (!candidate.Action.IsTransfer)
                 continue;
 
-            var candidateIsFinal = i == activePath.Steps.Count - 1;
-            NavigationStep? afterCandidate = candidateIsFinal ?
-                                                 null :
-                                                 activePath.Steps[i + 1];
-
-            if (StepArrivalEvaluator.IsStepReached(gameControl, candidate, afterCandidate, currentPos, prevPos, candidateIsFinal))
+            if (TransferStepDriver.IsTransferReached(candidate, currentPos))
                 return i;
         }
 
@@ -638,7 +662,7 @@ public sealed class NavigationMoveExecutor
 
         var stepDistSq = Vector3.DistanceSquared(currentPos, step.End);
         var improvedGoal = bestStepDistanceSq is not { } bestDistSq ||
-                           MathF.Sqrt(bestDistSq) - MathF.Sqrt(stepDistSq) >= STUCK_MIN_PROGRESS;
+                           MathF.Sqrt(bestDistSq) - MathF.Sqrt(stepDistSq) >= ExecutionTuning.STUCK_MIN_PROGRESS;
 
         if (improvedGoal)
         {
@@ -647,7 +671,9 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
-        if (Vector3.DistanceSquared(currentPos, lastProgressPosition) >= STUCK_MIN_MOVEMENT_SQ &&
+        const float MIN_MOVE_SQ = ExecutionTuning.STUCK_MIN_PROGRESS * ExecutionTuning.STUCK_MIN_PROGRESS;
+
+        if (Vector3.DistanceSquared(currentPos, lastProgressPosition) >= MIN_MOVE_SQ &&
             stepDistSq                                                < bestStepDistanceSq)
         {
             bestStepDistanceSq = stepDistSq;
@@ -655,13 +681,13 @@ public sealed class NavigationMoveExecutor
             return;
         }
 
-        var stuckSeconds = MathF.Max(0.5f, configStore.Current.UnstuckDetectionSeconds);
+        var stuckSeconds = MathF.Max(ExecutionTuning.MIN_STUCK_DETECTION_SECONDS, configStore.Current.UnstuckDetectionSeconds);
         var elapsedSec   = Stopwatch.GetElapsedTime(lastProgressTimestamp).TotalSeconds;
 
         if (elapsedSec < stuckSeconds)
             return;
 
-        TriggerRepath(currentPos, $"检测到位移停滞 ({stuckRetryCount + 1}/{MAX_STUCK_RETRIES})", true);
+        TriggerRepath(currentPos, $"检测到位移停滞 ({stuckRetryCount + 1}/{ExecutionTuning.MAX_STUCK_RETRIES})", true);
     }
 
     private void TriggerRepath
@@ -696,9 +722,9 @@ public sealed class NavigationMoveExecutor
             stuckRetryCount++;
             stuckOriginPosition ??= currentPos;
 
-            if (stuckRetryCount > MAX_STUCK_RETRIES)
+            if (stuckRetryCount > ExecutionTuning.MAX_STUCK_RETRIES)
             {
-                log.Warning($"[NavigationMoveExecutor] 连续重算已达上限 ({MAX_STUCK_RETRIES} 次)，停止导航: {reason}");
+                log.Warning($"[NavigationMoveExecutor] 连续重算已达上限 ({ExecutionTuning.MAX_STUCK_RETRIES} 次)，停止导航: {reason}");
                 StopInternal(NavigationPlanState.StuckAborted);
                 return;
             }
@@ -726,8 +752,8 @@ public sealed class NavigationMoveExecutor
         if (countAsStuck &&
             withAvoidance)
         {
-            var avoidanceRadius = 1.5f + ((stuckRetryCount - 1) * 0.75f);
-            avoidance = new(currentPos, MathF.Max(1.5f, avoidanceRadius));
+            var avoidanceRadius = ExecutionTuning.AVOIDANCE_BASE_RADIUS + ((stuckRetryCount - 1) * ExecutionTuning.AVOIDANCE_RETRY_INCREMENT);
+            avoidance = new(currentPos, MathF.Max(ExecutionTuning.AVOIDANCE_BASE_RADIUS, avoidanceRadius));
         }
 
         pendingRepathCancelSource = new();
@@ -740,7 +766,7 @@ public sealed class NavigationMoveExecutor
         Vector3 currentPos
     ) =>
         stuckOriginPosition is not { } origin ||
-        Vector3.DistanceSquared(currentPos, origin) >= STUCK_RECOVERY_DISTANCE_SQ;
+        Vector3.DistanceSquared(currentPos, origin) >= ExecutionTuning.STUCK_RECOVERY_DISTANCE * ExecutionTuning.STUCK_RECOVERY_DISTANCE;
 
     private bool CanPlanMove
     (
@@ -761,13 +787,11 @@ public sealed class NavigationMoveExecutor
 
         if (mode == NavigationMode.Ground)
         {
-            if (startUnderwater)
-            {
-                log.Warning($"[NavigationMoveExecutor] {prefix}当前处于潜水状态，拒绝地面寻路请求");
-                return false;
-            }
+            if (!startUnderwater)
+                return current.Ground != null;
 
-            return current.Ground != null;
+            log.Warning($"[NavigationMoveExecutor] {prefix}当前处于潜水状态，拒绝地面寻路请求");
+            return false;
         }
 
         var involvesDive = startUnderwater ||
@@ -783,20 +807,18 @@ public sealed class NavigationMoveExecutor
         var pureUnderwater = startUnderwater &&
                              endUnderwater;
 
-        if (mode == NavigationMode.Flight)
+        if (mode != NavigationMode.Flight)
         {
-            if (!pureUnderwater &&
-                !gameControl.IsFlightZoneAllowed())
-            {
-                log.Warning($"[NavigationMoveExecutor] {prefix}当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
-                return false;
-            }
-
-            return current.Flight != null;
+            return current.Ground != null ||
+                   current.Flight != null;
         }
 
-        return current.Ground != null ||
-               current.Flight != null;
+        if (pureUnderwater ||
+            gameControl.IsFlightZoneAllowed())
+            return current.Flight != null;
+
+        log.Warning($"[NavigationMoveExecutor] {prefix}当前区域不允许飞行，拒绝飞行寻路请求: Status={GameControlService.GetFlightAllowedStatus()}");
+        return false;
     }
 
     private void ResetStuckClock
@@ -808,46 +830,6 @@ public sealed class NavigationMoveExecutor
         lastProgressTimestamp = Stopwatch.GetTimestamp();
     }
 
-    private NavigationStep ResolveActiveStep()
-    {
-        var rawStep = activePath!.Steps[activeStepIndex];
-
-        if (activeResolvedStepIndex != activeStepIndex)
-        {
-            var effectiveStart = previousResolvedStepEnd is { } prevEnd &&
-                                 !rawStep.Action.IsTransfer ?
-                                     prevEnd :
-                                     rawStep.Start;
-
-            activeResolvedStepIndex = activeStepIndex;
-            activeResolvedStep = rawStep with
-            {
-                Start = effectiveStart
-            };
-            activeStepCollisionProjected = false;
-        }
-
-        if (!activeStepCollisionProjected                          &&
-            activeResolvedStep.Action == NavigationActionKind.Walk &&
-            GameCollisionService.IsWithinSafeStreamingRadius(activeResolvedStep.End))
-        {
-            if (GameCollisionService.TrySampleGroundHeight(activeResolvedStep.End, out var groundY))
-            {
-                activeResolvedStep = activeResolvedStep with
-                {
-                    End = activeResolvedStep.End with
-                    {
-                        Y = groundY
-                    }
-                };
-            }
-
-            activeStepCollisionProjected = true;
-        }
-
-        return activeResolvedStep;
-    }
-
     private List<Vector3> CollectRemainingWaypoints()
     {
         if (activePath      == null ||
@@ -857,13 +839,7 @@ public sealed class NavigationMoveExecutor
         var result = new List<Vector3>(activePath.Steps.Count - activeStepIndex);
 
         for (var i = activeStepIndex; i < activePath.Steps.Count; ++i)
-        {
-            var end = i                       == activeStepIndex &&
-                      activeResolvedStepIndex == activeStepIndex ?
-                          activeResolvedStep.End :
-                          activePath.Steps[i].End;
-            result.Add(end);
-        }
+            result.Add(activePath.Steps[i].End);
 
         return result;
     }
@@ -890,16 +866,4 @@ public sealed class NavigationMoveExecutor
 
     private void ResetHooks() =>
         movement.Enabled = false;
-
-    #region 常量
-
-    private const float STUCK_MIN_MOVEMENT_SQ = 0.25f * 0.25f;
-
-    private const float STUCK_MIN_PROGRESS = 0.2f;
-
-    private const float STUCK_RECOVERY_DISTANCE_SQ = 2.0f * 2.0f;
-
-    private const int MAX_STUCK_RETRIES = 3;
-
-    #endregion
 }

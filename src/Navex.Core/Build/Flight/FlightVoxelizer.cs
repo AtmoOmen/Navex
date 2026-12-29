@@ -231,13 +231,13 @@ internal static class FlightVoxelizer
             LEAF_CELL_HEIGHT,
             1f / LEAF_CELL_SIZE,
             1f / LEAF_CELL_HEIGHT,
-            WorldCharacterPhysics.FLIGHT_CAPSULE_RADIUS,
-            WorldCharacterPhysics.FLIGHT_CAPSULE_BOTTOM_CENTER_Y,
-            WorldCharacterPhysics.FLIGHT_CAPSULE_TOP_CENTER_Y,
-            WorldCharacterPhysics.FLIGHT_CAPSULE_MID_CENTER_Y,
-            WorldCharacterPhysics.FLIGHT_CAPSULE_HALF_SEGMENT_Y,
-            -WorldCharacterPhysics.FLIGHT_GROUND_CLEARANCE,
-            WorldCharacterPhysics.FLIGHT_HEAD_CLEARANCE,
+            FlightBuildOptions.CAPSULE_RADIUS,
+            FlightBuildOptions.CAPSULE_BOTTOM_CENTER_Y,
+            FlightBuildOptions.CAPSULE_TOP_CENTER_Y,
+            FlightBuildOptions.CAPSULE_MID_CENTER_Y,
+            FlightBuildOptions.CAPSULE_HALF_SEGMENT_Y,
+            -FlightBuildOptions.GROUND_CLEARANCE,
+            FlightBuildOptions.HEAD_CLEARANCE,
             REGION_SIZE_X,
             REGION_SIZE_Y,
             REGION_SIZE_Z,
@@ -547,7 +547,14 @@ internal static class FlightVoxelizer
         private readonly Vector4 min;
         private readonly Vector4 max;
 
-        public TriangleProjections(Vector3 a, Vector3 b, Vector3 c, Vector3 brickSize, float radius)
+        public TriangleProjections
+        (
+            Vector3 a,
+            Vector3 b,
+            Vector3 c,
+            Vector3 brickSize,
+            float   radius
+        )
         {
             // 同时投影到面法线和三条边的面内法线，整块分离时跳过精确碰撞检测。
             var normal = Vector3.Cross(b - a,  c - a);
@@ -570,14 +577,20 @@ internal static class FlightVoxelizer
             max = Vector4.Max(pa, Vector4.Max(pb, pc)) + padding;
         }
 
-        public bool Overlaps(Vector3 center)
+        public bool Overlaps
+        (
+            Vector3 center
+        )
         {
             var projection = Project(center);
             return !Vector4.LessThanAny(projection, min) &&
                    !Vector4.GreaterThanAny(projection, max);
         }
 
-        private Vector4 Project(Vector3 point) =>
+        private Vector4 Project
+        (
+            Vector3 point
+        ) =>
             (axisX * point.X) + (axisY * point.Y) + (axisZ * point.Z);
     }
 

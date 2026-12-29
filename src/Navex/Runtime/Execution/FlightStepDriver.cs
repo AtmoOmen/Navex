@@ -14,29 +14,50 @@ internal sealed class FlightStepDriver
     IPluginLog       log
 )
 {
-    private long nextTakeoffAllowedTimestamp;
+    private long takeoffStartTimestamp;
 
-    private float? takeoffGroundY;
-
-    private float? recoveryClimbTargetY;
+    private bool takeoffRequestedInAir;
 
     public int TakeoffFailCount { get; private set; }
 
     public void ResetStepState()
     {
-        takeoffGroundY       = null;
-        recoveryClimbTargetY = null;
-        TakeoffFailCount     = 0;
+        takeoffStartTimestamp = 0;
+        takeoffRequestedInAir = false;
+        TakeoffFailCount      = 0;
     }
 
     public StepDriveResult DriveTakeoff
     (
         NavigationStep step,
-        Vector3        currentPos
+        Vector3        currentPos,
+        bool           isFinalStep
     )
     {
         var gameControl = context.GameControl;
-        context.Movement.Enabled = false;
+
+        if (gameControl.IsFlying())
+        {
+            takeoffStartTimestamp = 0;
+            takeoffRequestedInAir = false;
+
+            if (!isFinalStep)
+            {
+                context.StopMovement();
+                return StepDriveResult.Completed;
+            }
+
+            if (Vector3.DistanceSquared(currentPos, step.End) <= ExecutionTuning.FINAL_STOP_RADIUS * ExecutionTuning.FINAL_STOP_RADIUS)
+            {
+                context.StopMovement();
+                return StepDriveResult.Completed;
+            }
+
+            context.DriveTo(step.End, currentPos, true);
+            return StepDriveResult.Continue;
+        }
+
+        context.StopMovement();
 
         if (gameControl.IsDiving())
             return StepDriveResult.Repath("飞行或起飞阶段处于潜水状态", false);
@@ -45,8 +66,8 @@ internal sealed class FlightStepDriver
 
         if (status == Control.FlightAllowedStatus.NotMounted)
         {
-            takeoffGroundY = null;
-            gameControl.ResetAFKTime();
+            takeoffStartTimestamp = 0;
+            takeoffRequestedInAir = false;
             return StepDriveResult.PauseTimer;
         }
 
@@ -56,117 +77,94 @@ internal sealed class FlightStepDriver
             return StepDriveResult.Stop;
         }
 
-        var now          = Stopwatch.GetTimestamp();
-        var isSwimming   = gameControl.IsSwimming();
-        var isMidAirJump = gameControl.IsMidAirJump();
+        var now = Stopwatch.GetTimestamp();
 
-        if (!isSwimming &&
-            !isMidAirJump)
+        if (takeoffStartTimestamp == 0)
+            takeoffStartTimestamp = now;
+        else if (Stopwatch.GetElapsedTime(takeoffStartTimestamp, now).TotalSeconds >= ExecutionTuning.ACTION_TIMEOUT_SECONDS)
         {
-            takeoffGroundY = currentPos.Y;
+            takeoffStartTimestamp = 0;
+            takeoffRequestedInAir = false;
+            TakeoffFailCount++;
+            return StepDriveResult.Repath("起飞超时", true);
+        }
 
-            if (!gameControl.IsJumping())
-                context.TryExecuteJump();
+        if (gameControl.IsSwimming() ||
+            gameControl.IsMidAirJump())
+        {
+            if (!takeoffRequestedInAir &&
+                GameControlService.TryStartFlight())
+                takeoffRequestedInAir = true;
 
-            gameControl.ResetAFKTime();
             return StepDriveResult.Continue;
         }
 
-        var groundY = takeoffGroundY ?? currentPos.Y;
-        var hasClearedAir = isSwimming ||
-                            currentPos.Y >= groundY + WorldCharacterPhysics.FLIGHT_NORMAL_AIR_CLEARANCE;
-
-        if (hasClearedAir &&
-            now >= nextTakeoffAllowedTimestamp)
-        {
-            nextTakeoffAllowedTimestamp = now + (long)(TAKEOFF_COOLDOWN_SECONDS * Stopwatch.Frequency);
-
-            if (GameControlService.TryStartFlight())
-            {
-                TakeoffFailCount = 0;
-                takeoffGroundY   = null;
-
-                if (step.Action == NavigationActionKind.Fly)
-                    recoveryClimbTargetY = currentPos.Y + RECOVERY_CLIMB_HEIGHT;
-            }
-            else
-            {
-                TakeoffFailCount++;
-
-                if (TakeoffFailCount >= MAX_TAKEOFF_FAILURES)
-                {
-                    TakeoffFailCount = 0;
-                    takeoffGroundY   = null;
-                    return StepDriveResult.Repath("连续底层起飞失败", true);
-                }
-            }
-        }
-
-        gameControl.ResetAFKTime();
+        takeoffRequestedInAir = false;
+        context.TryExecuteJump();
         return StepDriveResult.Continue;
     }
 
-    public StepDriveResult DriveFlight
+    public StepDriveResult DriveLand
     (
         NavigationStep step,
         Vector3        currentPos
     )
     {
-        var target = step.End;
+        var gameControl  = context.GameControl;
+        var groundTarget = SampleGroundTarget(step.End);
+        var dx           = groundTarget.X - currentPos.X;
+        var dz           = groundTarget.Z - currentPos.Z;
+        var horizSq      = (dx * dx)      + (dz * dz);
 
-        if (step.Action == NavigationActionKind.Fly &&
-            recoveryClimbTargetY is { } climbY)
+        if (!gameControl.IsFlying())
         {
-            if (currentPos.Y >= climbY - 0.35f)
-                recoveryClimbTargetY = null;
-            else
+            var dy = MathF.Abs(groundTarget.Y - currentPos.Y);
+
+            if (horizSq <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * WorldCharacterPhysics.COLLISION_SPHERE_RADIUS &&
+                dy      <= WorldCharacterPhysics.CHARACTER_HEIGHT)
             {
-                target = currentPos with
-                {
-                    Y = climbY
-                };
+                context.StopMovement();
+                return StepDriveResult.Completed;
             }
+
+            const float MAX_WALK_DIST = ExecutionTuning.GROUND_LOOKAHEAD_DISTANCE * 4f;
+
+            if (horizSq > MAX_WALK_DIST                          * MAX_WALK_DIST ||
+                dy      > WorldCharacterPhysics.CHARACTER_HEIGHT * 2f)
+                return StepDriveResult.Repath("降落阶段提前触地且偏离目标过远", false);
+
+            context.DriveTo(groundTarget, currentPos, false);
+            return StepDriveResult.Continue;
         }
 
-        context.DriveTo(target, true);
+        if (horizSq > WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * WorldCharacterPhysics.COLLISION_SPHERE_RADIUS)
+        {
+            var approachTarget = groundTarget with
+            {
+                Y = MathF.Max(currentPos.Y, groundTarget.Y + WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y)
+            };
+            context.DriveTo(approachTarget, currentPos, true);
+            return StepDriveResult.Continue;
+        }
+
+        context.DriveDirection(new(dx, -1f, dz));
         return StepDriveResult.Continue;
     }
 
-    public StepDriveResult DriveAerialApproachAndLand
+    private static Vector3 SampleGroundTarget
     (
-        NavigationStep step,
-        Vector3        currentPos,
-        bool           preserveAltitude
+        Vector3 point
     )
     {
-        var target = step.End;
-        var dx     = target.X - currentPos.X;
-        var dz     = target.Z - currentPos.Z;
-
-        if ((dx * dx) + (dz * dz) > 1f)
+        if (GameCollisionService.IsWithinSafeStreamingRadius(point) &&
+            GameCollisionService.TrySampleGroundHeight(point, out var groundY))
         {
-            target.Y = preserveAltitude ?
-                           MathF.Max(currentPos.Y, target.Y + LAND_APPROACH_ALTITUDE) :
-                           target.Y + LAND_APPROACH_ALTITUDE;
+            return point with
+            {
+                Y = groundY
+            };
         }
-        else
-            target.Y -= LAND_DESCEND_OFFSET;
 
-        context.DriveTo(target, true);
-        return StepDriveResult.Continue;
+        return point;
     }
-
-    #region 常量
-
-    private const float TAKEOFF_COOLDOWN_SECONDS = 0.35f;
-
-    private const int MAX_TAKEOFF_FAILURES = 3;
-
-    private const float RECOVERY_CLIMB_HEIGHT = 2.5f;
-
-    private const float LAND_APPROACH_ALTITUDE = 1.5f;
-
-    private const float LAND_DESCEND_OFFSET = 1.5f;
-
-    #endregion
 }
