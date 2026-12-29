@@ -111,7 +111,7 @@ internal sealed class FlightStepDriver
     )
     {
         var gameControl  = context.GameControl;
-        var groundTarget = SampleGroundTarget(step.End);
+        var groundTarget = GameCollisionService.ProjectToGround(step.End);
         var dx           = groundTarget.X - currentPos.X;
         var dz           = groundTarget.Z - currentPos.Z;
         var horizSq      = (dx * dx)      + (dz * dz);
@@ -149,22 +149,5 @@ internal sealed class FlightStepDriver
 
         context.DriveDirection(new(dx, -1f, dz));
         return StepDriveResult.Continue;
-    }
-
-    private static Vector3 SampleGroundTarget
-    (
-        Vector3 point
-    )
-    {
-        if (GameCollisionService.IsWithinSafeStreamingRadius(point) &&
-            GameCollisionService.TrySampleGroundHeight(point, out var groundY))
-        {
-            return point with
-            {
-                Y = groundY
-            };
-        }
-
-        return point;
     }
 }

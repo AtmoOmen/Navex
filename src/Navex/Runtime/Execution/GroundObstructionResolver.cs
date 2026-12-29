@@ -63,8 +63,8 @@ internal sealed class GroundObstructionResolver
         var unitDir = flatDesired / MathF.Sqrt(lenSq);
         var now     = Stopwatch.GetTimestamp();
         var dt = lastSampleTimestamp > 0 ?
-                     Math.Clamp((float)Stopwatch.GetElapsedTime(lastSampleTimestamp, now).TotalSeconds, MIN_DT, MAX_DT) :
-                     DEFAULT_DT;
+                     Math.Clamp((float)Stopwatch.GetElapsedTime(lastSampleTimestamp, now).TotalSeconds, 1e-3f, 0.25f) :
+                     1f / 60f;
         lastSampleTimestamp = now;
 
         if (gameControl.IsJumping() ||
@@ -82,12 +82,12 @@ internal sealed class GroundObstructionResolver
         var isSnagged       = UpdateSnagWindow(currentSpeed, expectedForward, actualForward, now);
 
         var right     = new Vector3(-unitDir.Z, 0f, unitDir.X);
-        var probeDist = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + Math.Clamp(currentSpeed * PROBE_LOOKAHEAD_TIME, MIN_EXTRA_PROBE_DIST, MAX_EXTRA_PROBE_DIST);
+        var probeDist = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + Math.Clamp(currentSpeed * 0.08f, 0.35f, 0.75f);
 
         if (isSnagged)
             return ResolveSnagged(steps, activeStepIndex, currentPos, unitDir, right, probeDist, now, gameControl);
 
-        var isAscendingStep = steps[activeStepIndex].End.Y - currentPos.Y > ASCENDING_STEP_THRESHOLD;
+        var isAscendingStep = steps[activeStepIndex].End.Y - currentPos.Y > 0.25f;
 
         return isAscendingStep ?
                    new(unitDir, false) :
@@ -104,9 +104,8 @@ internal sealed class GroundObstructionResolver
     )
     {
         var midY         = currentPos.Y + WorldCharacterPhysics.COLLISION_SPHERE_CENTER_Y;
-        var shoulderDist = probeDist * SHOULDER_PROBE_RATIO;
-        var leftOrigin   = new Vector3(currentPos.X - (right.X * SIDE_RAY_OFFSET), midY, currentPos.Z - (right.Z * SIDE_RAY_OFFSET));
-        var rightOrigin  = new Vector3(currentPos.X + (right.X * SIDE_RAY_OFFSET), midY, currentPos.Z + (right.Z * SIDE_RAY_OFFSET));
+        var shoulderDist = probeDist * 0.75f;
+        var (leftOrigin, rightOrigin) = ComputeSideOrigins(currentPos, right, midY);
         var leftBlocked  = GameCollisionService.TryRaycastObstacle(leftOrigin,  unitDir, shoulderDist, out _);
         var rightBlocked = GameCollisionService.TryRaycastObstacle(rightOrigin, unitDir, shoulderDist, out _);
 
@@ -115,9 +114,8 @@ internal sealed class GroundObstructionResolver
             var clearSign = leftBlocked ?
                                 1f :
                                 -1f;
-            var deflected = Vector3.Normalize(unitDir + (right * (clearSign * SHOULDER_DEFLECT_WEIGHT)));
-            activeDeflectDir      = deflected;
-            deflectUntilTimestamp = now + (long)(ExecutionTuning.WALL_SLIDE_HOLD_SECONDS * Stopwatch.Frequency);
+            var deflected = Vector3.Normalize(unitDir + (right * (clearSign * 0.45f)));
+            HoldDeflection(deflected, now);
             return new(deflected, false);
         }
 
@@ -170,9 +168,18 @@ internal sealed class GroundObstructionResolver
                           midHit :
                           lowHit;
         var slideDir = ComputeWallSlideDirection(steps, activeStepIndex, currentPos, unitDir, right, wallHit.Normal);
-        activeDeflectDir      = slideDir;
-        deflectUntilTimestamp = now + (long)(ExecutionTuning.WALL_SLIDE_HOLD_SECONDS * Stopwatch.Frequency);
+        HoldDeflection(slideDir, now);
         return new(slideDir, false);
+    }
+
+    private void HoldDeflection
+    (
+        Vector3 direction,
+        long    now
+    )
+    {
+        activeDeflectDir      = direction;
+        deflectUntilTimestamp = now + (long)(ExecutionTuning.WALL_SLIDE_HOLD_SECONDS * Stopwatch.Frequency);
     }
 
     private bool UpdateSnagWindow
@@ -183,7 +190,7 @@ internal sealed class GroundObstructionResolver
         long  now
     )
     {
-        if (currentSpeed < MIN_SNAG_CHECK_SPEED)
+        if (currentSpeed < 1.5f)
         {
             ResetSnagWindow();
             return false;
@@ -198,8 +205,8 @@ internal sealed class GroundObstructionResolver
         if (Stopwatch.GetElapsedTime(snagWindowStartTimestamp, now).TotalSeconds < ExecutionTuning.SNAG_TRIGGER_SECONDS)
             return false;
 
-        if (windowExpectedForward >= MIN_WINDOW_EVAL_DIST &&
-            windowActualForward   < windowExpectedForward * SNAG_PROGRESS_RATIO)
+        if (windowExpectedForward >= 0.20f &&
+            windowActualForward   < windowExpectedForward * 0.25f)
             return true;
 
         snagWindowStartTimestamp = now;
@@ -214,6 +221,17 @@ internal sealed class GroundObstructionResolver
         windowExpectedForward    = 0f;
         windowActualForward      = 0f;
     }
+
+    private static (Vector3 Left, Vector3 Right) ComputeSideOrigins
+    (
+        Vector3 currentPos,
+        Vector3 right,
+        float   heightY
+    ) =>
+        (
+            new(currentPos.X - (right.X * SIDE_RAY_OFFSET), heightY, currentPos.Z - (right.Z * SIDE_RAY_OFFSET)),
+            new(currentPos.X + (right.X * SIDE_RAY_OFFSET), heightY, currentPos.Z + (right.Z * SIDE_RAY_OFFSET))
+        );
 
     private static bool TryProbeTripleRay
     (
@@ -232,8 +250,7 @@ internal sealed class GroundObstructionResolver
         {
             Y = heightY
         };
-        var leftOrigin  = new Vector3(currentPos.X - (right.X * SIDE_RAY_OFFSET), heightY, currentPos.Z - (right.Z * SIDE_RAY_OFFSET));
-        var rightOrigin = new Vector3(currentPos.X + (right.X * SIDE_RAY_OFFSET), heightY, currentPos.Z + (right.Z * SIDE_RAY_OFFSET));
+        var (leftOrigin, rightOrigin) = ComputeSideOrigins(currentPos, right, heightY);
 
         if (GameCollisionService.TryRaycastObstacle(centerOrigin, unitDir, distance, out var centerHit))
         {
@@ -292,7 +309,7 @@ internal sealed class GroundObstructionResolver
 
         var tangent = unitDir - (normalXZ * Vector3.Dot(unitDir, normalXZ));
 
-        if (tangent.LengthSquared() <= TANGENT_EPSILON_SQ)
+        if (tangent.LengthSquared() <= 1e-2f)
         {
             var leftTangent  = new Vector3(-normalXZ.Z, 0f, normalXZ.X);
             var rightTangent = -leftTangent;
@@ -305,7 +322,7 @@ internal sealed class GroundObstructionResolver
         else
             tangent = Vector3.Normalize(tangent);
 
-        var blended = tangent + (normalXZ * WALL_PUSH_WEIGHT);
+        var blended = tangent + (normalXZ * 0.25f);
         return blended.LengthSquared() > DIRECTION_EPSILON_SQ ?
                    Vector3.Normalize(blended) :
                    tangent;
@@ -333,39 +350,11 @@ internal sealed class GroundObstructionResolver
 
     private const float DIRECTION_EPSILON_SQ = 1e-4f;
 
-    private const float TANGENT_EPSILON_SQ = 1e-2f;
-
-    private const float MIN_DT = 1e-3f;
-
-    private const float MAX_DT = 0.25f;
-
-    private const float DEFAULT_DT = 1f / 60f;
-
-    private const float MIN_SNAG_CHECK_SPEED = 1.5f;
-
-    private const float SNAG_PROGRESS_RATIO = 0.25f;
-
-    private const float MIN_WINDOW_EVAL_DIST = 0.20f;
-
-    private const float PROBE_LOOKAHEAD_TIME = 0.08f;
-
-    private const float MIN_EXTRA_PROBE_DIST = 0.35f;
-
-    private const float MAX_EXTRA_PROBE_DIST = 0.75f;
-
-    private const float SHOULDER_PROBE_RATIO = 0.75f;
-
-    private const float SHOULDER_DEFLECT_WEIGHT = 0.45f;
-
     private const float SIDE_RAY_OFFSET = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 0.7f;
 
     private const float LOW_OBSTACLE_PROBE_Y = 0.35f;
 
     private const float JUMP_CLEARANCE_PROBE_Y = WorldCharacterPhysics.JUMP_HEIGHT - 0.15f;
-
-    private const float ASCENDING_STEP_THRESHOLD = 0.25f;
-
-    private const float WALL_PUSH_WEIGHT = 0.25f;
 
     #endregion
 }

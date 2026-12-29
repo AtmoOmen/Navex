@@ -1,5 +1,4 @@
 using System.Numerics;
-using Navex.Core.Geometry;
 using Navex.Core.Plan;
 using Navex.Core.World;
 using Navex.Game;
@@ -55,15 +54,12 @@ internal static class ContinuousPathFollower
 
         while (index <= runEnd)
         {
-            var isBoundary    = index == runEnd;
-            var isFinal       = index == steps.Count - 1;
-            var isSharpCorner = !isBoundary && IsSharpCorner(steps, index, isAerial);
-            var isJumpHandoff = isBoundary  && !isFinal && steps[index + 1].Action == NavigationActionKind.Jump;
-            NavigationStep? nextStep = !isBoundary ?
+            var captureKind = ClassifyCaptureKind(steps, index, runEnd, isAerial);
+            NavigationStep? nextStep = index < runEnd ?
                                            steps[index + 1] :
                                            null;
 
-            if (!IsStepReached(steps[index], nextStep, gameControl, currentPos, prevPos, isAerial, isBoundary, isFinal, isSharpCorner, isJumpHandoff))
+            if (!IsStepReached(steps[index], nextStep, gameControl, currentPos, prevPos, isAerial, captureKind))
                 break;
 
             index++;
@@ -91,6 +87,29 @@ internal static class ContinuousPathFollower
             dir.Y = 0f;
 
         return dir;
+    }
+
+    private static StepArrivalMatcher.CaptureKind ClassifyCaptureKind
+    (
+        IReadOnlyList<NavigationStep> steps,
+        int                           index,
+        int                           runEnd,
+        bool                          isAerial
+    )
+    {
+        if (index == steps.Count - 1)
+            return StepArrivalMatcher.CaptureKind.FinalDestination;
+
+        if (index == runEnd)
+        {
+            return steps[index + 1].Action == NavigationActionKind.Jump ?
+                       StepArrivalMatcher.CaptureKind.JumpHandoff :
+                       StepArrivalMatcher.CaptureKind.RunBoundary;
+        }
+
+        return IsSharpCorner(steps, index, isAerial) ?
+                   StepArrivalMatcher.CaptureKind.SharpCorner :
+                   StepArrivalMatcher.CaptureKind.Normal;
     }
 
     private static float ResolveLookaheadDistance
@@ -155,25 +174,24 @@ internal static class ContinuousPathFollower
 
     private static bool IsStepReached
     (
-        NavigationStep     step,
-        NavigationStep?    nextStep,
-        GameControlService gameControl,
-        Vector3            currentPos,
-        Vector3            prevPos,
-        bool               isAerial,
-        bool               isBoundary,
-        bool               isFinal,
-        bool               isSharpCorner,
-        bool               isJumpHandoff
+        NavigationStep                 step,
+        NavigationStep?                nextStep,
+        GameControlService             gameControl,
+        Vector3                        currentPos,
+        Vector3                        prevPos,
+        bool                           isAerial,
+        StepArrivalMatcher.CaptureKind captureKind
     )
     {
+        var isFinal = captureKind == StepArrivalMatcher.CaptureKind.FinalDestination;
+
         if (isAerial)
         {
             return step.Action switch
             {
                 NavigationActionKind.Fly when !gameControl.IsFlying()      && !isFinal => false,
                 NavigationActionKind.DiveMove when !gameControl.IsDiving() && !isFinal => false,
-                _ => Is3DStepReached(step, currentPos, prevPos, isBoundary, isFinal, isSharpCorner)
+                _                                                                      => StepArrivalMatcher.IsReached3D(step, currentPos, prevPos, captureKind)
             };
         }
 
@@ -185,173 +203,19 @@ internal static class ContinuousPathFollower
             gameControl.IsJumping())
             return false;
 
-        var targetPos = ProjectGroundPoint(step.End);
-        return IsGroundStepReached(step, nextStep, targetPos, currentPos, prevPos, isBoundary, isFinal, isSharpCorner, isJumpHandoff);
-    }
-
-    private static bool Is3DStepReached
-    (
-        NavigationStep step,
-        Vector3        currentPos,
-        Vector3        prevPos,
-        bool           isBoundary,
-        bool           isFinal,
-        bool           isSharpCorner
-    )
-    {
-        var frameStep = Vector3.Distance(prevPos, currentPos);
-        var radius    = ResolveCaptureRadius(frameStep, isBoundary, isFinal, isSharpCorner, false);
-
-        if (Vector3.DistanceSquared(currentPos, step.End) <= radius * radius)
-            return true;
-
-        if (WaypointProgressionMath.DistanceToLineSegment(step.End, prevPos, currentPos) <= radius)
-            return true;
-
-        if (isBoundary)
-            return false;
-
-        var segDir = step.End - step.Start;
-        var maxLateral = isSharpCorner ?
-                             radius :
-                             ExecutionTuning.AERIAL_LOOKAHEAD_DISTANCE;
-
-        return segDir.LengthSquared()                                                          > SEGMENT_EPSILON_SQ &&
-               Vector3.Dot(currentPos - step.End, segDir)                                      >= 0f                &&
-               WaypointProgressionMath.DistanceToLineSegment(currentPos, step.Start, step.End) <= maxLateral;
-    }
-
-    private static bool IsGroundStepReached
-    (
-        NavigationStep  step,
-        NavigationStep? nextStep,
-        Vector3         end,
-        Vector3         currentPos,
-        Vector3         prevPos,
-        bool            isBoundary,
-        bool            isFinal,
-        bool            isSharpCorner,
-        bool            isJumpHandoff
-    )
-    {
-        var verticalDelta = end.Y - currentPos.Y;
-
-        if (verticalDelta  > ExecutionTuning.GROUND_STEP_UPWARD_TOLERANCE ||
-            -verticalDelta > WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
-            return false;
-
-        var frameStep = Distance(prevPos, currentPos, false);
-        var radius    = ResolveCaptureRadius(frameStep, isBoundary, isFinal, isSharpCorner, isJumpHandoff);
-
-        var dx = end.X - currentPos.X;
-        var dz = end.Z - currentPos.Z;
-
-        if ((dx * dx) + (dz * dz) <= radius * radius)
-            return true;
-
-        var flatEnd = end with
-        {
-            Y = 0f
-        };
-        var flatPrev = prevPos with
-        {
-            Y = 0f
-        };
-        var flatCurr = currentPos with
-        {
-            Y = 0f
-        };
-
-        if (WaypointProgressionMath.DistanceToLineSegment(flatEnd, flatPrev, flatCurr) <= radius)
-            return true;
-
-        if (isBoundary)
-            return false;
-
-        var flatStart = step.Start with
-        {
-            Y = 0f
-        };
-        var segDir = flatEnd - flatStart;
-        var maxLateral = isSharpCorner ?
-                             radius :
-                             WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f;
-
-        if (segDir.LengthSquared()                                                      > SEGMENT_EPSILON_SQ &&
-            Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f                &&
-            WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= maxLateral)
-            return true;
-
-        return step.Action == NavigationActionKind.Drop &&
-               nextStep is { } next                     &&
-               IsLandingHandoffToNextStep(flatEnd, segDir, next.Start, next.End, flatCurr);
-    }
-
-    public static bool IsLandingHandoffToNextStep
-    (
-        Vector3 flatEnd,
-        Vector3 flatSegDir,
-        Vector3 nextStart,
-        Vector3 nextEnd,
-        Vector3 flatCurr
-    )
-    {
-        if (flatSegDir.LengthSquared()                  <= SEGMENT_EPSILON_SQ ||
-            Vector3.Dot(flatCurr - flatEnd, flatSegDir) < 0f)
-            return false;
-
-        var flatNextStart = nextStart with
-        {
-            Y = 0f
-        };
-        var flatNextEnd = nextEnd with
-        {
-            Y = 0f
-        };
-
-        if (WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatNextStart, flatNextEnd) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f)
-            return true;
-
-        return Vector3.DistanceSquared(flatCurr, flatEnd)     <= LANDING_OVERSHOOT_HANDOFF_RADIUS * LANDING_OVERSHOOT_HANDOFF_RADIUS &&
-               Vector3.DistanceSquared(flatCurr, flatNextEnd) < Vector3.DistanceSquared(flatEnd, flatNextEnd);
-    }
-
-    private static float ResolveCaptureRadius
-    (
-        float frameStep,
-        bool  isBoundary,
-        bool  isFinal,
-        bool  isSharpCorner,
-        bool  isJumpHandoff
-    )
-    {
-        if (isFinal)
-            return ExecutionTuning.FINAL_STOP_RADIUS;
-
-        if (isJumpHandoff)
-            return WorldCharacterPhysics.COLLISION_SPHERE_RADIUS;
-
-        if (isBoundary)
-        {
-            return Math.Clamp
-            (
-                MathF.Max(ExecutionTuning.FINAL_STOP_RADIUS, frameStep),
-                ExecutionTuning.FINAL_STOP_RADIUS,
-                ExecutionTuning.BOUNDARY_CAPTURE_MAX_RADIUS
-            );
-        }
-
-        if (isSharpCorner)
-        {
-            return Math.Clamp
-            (
-                MathF.Max(ExecutionTuning.CORNER_CAPTURE_MIN_RADIUS, frameStep * 1.25f),
-                ExecutionTuning.CORNER_CAPTURE_MIN_RADIUS,
-                ExecutionTuning.CORNER_CAPTURE_MAX_RADIUS
-            );
-        }
-
-        return WorldCharacterPhysics.COLLISION_SPHERE_RADIUS;
+        var targetPos = GameCollisionService.ProjectToGround(step.End);
+        return StepArrivalMatcher.IsReachedGround
+        (
+            step,
+            targetPos,
+            nextStep,
+            currentPos,
+            prevPos,
+            captureKind,
+            ExecutionTuning.GROUND_STEP_UPWARD_TOLERANCE,
+            WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+            step.Action == NavigationActionKind.Drop
+        );
     }
 
     private static Vector3 ComputeLookaheadPoint
@@ -367,7 +231,7 @@ internal static class ContinuousPathFollower
         var (_, segA, rawEnd, _) = steps[activeIndex];
         var segB = isAerial ?
                        rawEnd :
-                       ProjectGroundPoint(rawEnd);
+                       GameCollisionService.ProjectToGround(rawEnd);
 
         var anchor = ProjectPointOntoSegment(currentPos, segA, segB, isAerial);
         var remain = lookahead;
@@ -387,7 +251,7 @@ internal static class ContinuousPathFollower
         {
             var nextEnd = isAerial ?
                               steps[i].End :
-                              ProjectGroundPoint(steps[i].End);
+                              GameCollisionService.ProjectToGround(steps[i].End);
             var segLen = Distance(prevEnd, nextEnd, isAerial);
 
             if (segLen >= remain ||
@@ -433,15 +297,10 @@ internal static class ContinuousPathFollower
         Vector3 a,
         Vector3 b,
         bool    isAerial
-    )
-    {
-        if (isAerial)
-            return Vector3.Distance(a, b);
-
-        var dx = b.X                - a.X;
-        var dz = b.Z                - a.Z;
-        return MathF.Sqrt((dx * dx) + (dz * dz));
-    }
+    ) =>
+        isAerial ?
+            Vector3.Distance(a, b) :
+            StepArrivalMatcher.DistanceXZ(a, b);
 
     private static Vector3 InterpolateToward
     (
@@ -458,28 +317,9 @@ internal static class ContinuousPathFollower
         return Vector3.Lerp(from, to, distance / segmentLength);
     }
 
-    private static Vector3 ProjectGroundPoint
-    (
-        Vector3 point
-    )
-    {
-        if (GameCollisionService.IsWithinSafeStreamingRadius(point) &&
-            GameCollisionService.TrySampleGroundHeight(point, out var groundY))
-        {
-            return point with
-            {
-                Y = groundY
-            };
-        }
-
-        return point;
-    }
-
     #region 常量
 
     private const float SEGMENT_EPSILON_SQ = 1e-4f;
-
-    private const float LANDING_OVERSHOOT_HANDOFF_RADIUS = 4.0f;
 
     private static readonly float CornerClampCos = MathF.Cos(ExecutionTuning.CORNER_CLAMP_ANGLE_RAD);
 

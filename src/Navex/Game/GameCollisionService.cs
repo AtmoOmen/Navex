@@ -45,6 +45,23 @@ public static partial class GameCollisionService
         return (dx * dx) + (dy * dy) + (dz * dz) <= safeRadius * safeRadius;
     }
 
+    public static Vector3 ProjectToGround
+    (
+        Vector3 point
+    )
+    {
+        if (IsWithinSafeStreamingRadius(point) &&
+            TrySampleGroundHeight(point, out var groundY))
+        {
+            return point with
+            {
+                Y = groundY
+            };
+        }
+
+        return point;
+    }
+
     public static bool TrySampleGroundHeight
     (
         Vector3   referencePoint,

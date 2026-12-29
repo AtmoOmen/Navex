@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Numerics;
-using Navex.Core.Geometry;
 using Navex.Core.Plan;
 using Navex.Core.World;
 using Navex.Game;
@@ -49,7 +48,7 @@ internal sealed class JumpStepDriver
     )
     {
         var gameControl = context.GameControl;
-        var endPos      = SampleGroundPoint(step.End);
+        var endPos      = GameCollisionService.ProjectToGround(step.End);
 
         if (!gameControl.IsFlying() &&
             !gameControl.IsDiving() &&
@@ -62,7 +61,7 @@ internal sealed class JumpStepDriver
 
         if (!gameControl.IsFlying() &&
             !gameControl.IsDiving() &&
-            IsJumpReached(step.Start, endPos, nextStep, currentPos, prevPos, isFinalStep))
+            IsJumpReached(step, endPos, nextStep, currentPos, prevPos, isFinalStep))
         {
             Reset();
             return StepDriveResult.Completed;
@@ -91,9 +90,7 @@ internal sealed class JumpStepDriver
             }
         }
 
-        var deltaY  = endPos.Y - currentPos.Y;
-        var toEndXZ = new Vector3(endPos.X - currentPos.X, 0f, endPos.Z - currentPos.Z);
-        var distXZ  = toEndXZ.Length();
+        var deltaY = endPos.Y - currentPos.Y;
 
         if (deltaY <= WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
         {
@@ -110,33 +107,21 @@ internal sealed class JumpStepDriver
             return StepDriveResult.Repath("跳跃目标高度超出物理极限", true);
         }
 
-        var linkDirXZ = new Vector3(endPos.X - step.Start.X, 0f, endPos.Z - step.Start.Z);
-
-        if (linkDirXZ.LengthSquared() < DIRECTION_EPSILON_SQ)
-            linkDirXZ = toEndXZ;
-
-        if (linkDirXZ.LengthSquared() < DIRECTION_EPSILON_SQ)
-        {
-            context.DriveTo(endPos, currentPos, false);
-            return StepDriveResult.Continue;
-        }
-
-        linkDirXZ = Vector3.Normalize(linkDirXZ);
+        var distXZ = StepArrivalMatcher.DistanceXZ(currentPos, endPos);
 
         if (phase == JumpExecutionPhase.PrepareRunUp)
         {
-            var retryDist    = MathF.Min(MathF.Max(minDist, maxDist * RETRY_BACKOFF_WINDOW_RATIO), MAX_RETRY_BACKOFF_DISTANCE);
-            var runUpTarget  = new Vector3(endPos.X - (linkDirXZ.X * retryDist), currentPos.Y, endPos.Z - (linkDirXZ.Z * retryDist));
             var runUpElapsed = Stopwatch.GetElapsedTime(runUpStartTimestamp).TotalSeconds;
 
-            if (distXZ       >= retryDist ||
-                runUpElapsed >= ExecutionTuning.JUMP_RUN_UP_TIMEOUT_SECONDS)
-                phase = JumpExecutionPhase.RunAndLaunch;
-            else
+            if (runUpElapsed < ExecutionTuning.JUMP_RUN_UP_TIMEOUT_SECONDS                                                           &&
+                TryComputeRetryRunUpTarget(step.Start, endPos, currentPos, minDist, maxDist, out var runUpTarget, out var retryDist) &&
+                distXZ < retryDist)
             {
                 context.DriveTo(runUpTarget, currentPos, false);
                 return StepDriveResult.Continue;
             }
+
+            phase = JumpExecutionPhase.RunAndLaunch;
         }
 
         phase = JumpExecutionPhase.RunAndLaunch;
@@ -150,6 +135,33 @@ internal sealed class JumpStepDriver
         return StepDriveResult.Continue;
     }
 
+    private static bool TryComputeRetryRunUpTarget
+    (
+        Vector3     startPos,
+        Vector3     endPos,
+        Vector3     currentPos,
+        float       minDist,
+        float       maxDist,
+        out Vector3 runUpTarget,
+        out float   retryDist
+    )
+    {
+        runUpTarget = default;
+        retryDist   = MathF.Min(MathF.Max(minDist, maxDist * 0.70f), 2.0f);
+
+        var linkDirXZ = new Vector3(endPos.X - startPos.X, 0f, endPos.Z - startPos.Z);
+
+        if (linkDirXZ.LengthSquared() < DIRECTION_EPSILON_SQ)
+            linkDirXZ = new(endPos.X - currentPos.X, 0f, endPos.Z - currentPos.Z);
+
+        if (linkDirXZ.LengthSquared() < DIRECTION_EPSILON_SQ)
+            return false;
+
+        linkDirXZ   = Vector3.Normalize(linkDirXZ);
+        runUpTarget = new(endPos.X - (linkDirXZ.X * retryDist), currentPos.Y, endPos.Z - (linkDirXZ.Z * retryDist));
+        return true;
+    }
+
     private void TryExecuteFlatJump
     (
         Vector3 startPos,
@@ -157,18 +169,14 @@ internal sealed class JumpStepDriver
         Vector3 currentPos
     )
     {
-        var         dxStart = startPos.X - currentPos.X;
-        var         dzStart = startPos.Z - currentPos.Z;
-        const float START_R = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f;
+        const float START_RADIUS = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f;
 
-        if ((dxStart * dxStart) + (dzStart * dzStart) > START_R * START_R)
+        if (StepArrivalMatcher.DistanceXZSquared(startPos, currentPos) > START_RADIUS * START_RADIUS)
             return;
 
-        var         dxEnd = endPos.X - currentPos.X;
-        var         dzEnd = endPos.Z - currentPos.Z;
-        const float END_R = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS;
-
-        if ((dxEnd * dxEnd) + (dzEnd * dzEnd) <= END_R * END_R)
+        if (StepArrivalMatcher.DistanceXZSquared
+                (endPos, currentPos) <=
+            WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * WorldCharacterPhysics.COLLISION_SPHERE_RADIUS)
             return;
 
         if (context.TryExecuteJump())
@@ -177,87 +185,31 @@ internal sealed class JumpStepDriver
 
     private static bool IsJumpReached
     (
-        Vector3         startPos,
+        NavigationStep  step,
         Vector3         endPos,
         NavigationStep? nextStep,
         Vector3         currentPos,
         Vector3         prevPos,
         bool            isFinalStep
-    )
-    {
-        if (currentPos.Y < endPos.Y - WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
-            return false;
-
-        if (MathF.Abs(currentPos.Y - endPos.Y) > WorldCharacterPhysics.CHARACTER_HEIGHT)
-            return false;
-
-        var radius = isFinalStep ?
-                         ExecutionTuning.FINAL_STOP_RADIUS :
-                         WorldCharacterPhysics.COLLISION_SPHERE_RADIUS;
-        var dx = endPos.X - currentPos.X;
-        var dz = endPos.Z - currentPos.Z;
-
-        if ((dx * dx) + (dz * dz) <= radius * radius)
-            return true;
-
-        var flatEnd = endPos with
-        {
-            Y = 0f
-        };
-        var flatPrev = prevPos with
-        {
-            Y = 0f
-        };
-        var flatCurr = currentPos with
-        {
-            Y = 0f
-        };
-
-        if (WaypointProgressionMath.DistanceToLineSegment(flatEnd, flatPrev, flatCurr) <= radius)
-            return true;
-
-        if (isFinalStep)
-            return false;
-
-        var flatStart = startPos with
-        {
-            Y = 0f
-        };
-        var segDir = flatEnd - flatStart;
-
-        if (segDir.LengthSquared()                                                      > DIRECTION_EPSILON_SQ &&
-            Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f                  &&
-            WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f)
-            return true;
-
-        return nextStep is { } next &&
-               ContinuousPathFollower.IsLandingHandoffToNextStep(flatEnd, segDir, next.Start, next.End, flatCurr);
-    }
-
-    private static Vector3 SampleGroundPoint
-    (
-        Vector3 point
-    )
-    {
-        if (GameCollisionService.IsWithinSafeStreamingRadius(point) &&
-            GameCollisionService.TrySampleGroundHeight(point, out var groundY))
-        {
-            return point with
-            {
-                Y = groundY
-            };
-        }
-
-        return point;
-    }
+    ) =>
+        StepArrivalMatcher.IsReachedGround
+        (
+            step,
+            endPos,
+            nextStep,
+            currentPos,
+            prevPos,
+            isFinalStep ?
+                StepArrivalMatcher.CaptureKind.FinalDestination :
+                StepArrivalMatcher.CaptureKind.Normal,
+            WorldCharacterPhysics.MAX_CLIMB_HEIGHT,
+            WorldCharacterPhysics.CHARACTER_HEIGHT,
+            true
+        );
 
     #region 常量
 
     private const float DIRECTION_EPSILON_SQ = 1e-4f;
-
-    private const float RETRY_BACKOFF_WINDOW_RATIO = 0.70f;
-
-    private const float MAX_RETRY_BACKOFF_DISTANCE = 2.0f;
 
     #endregion
 }
