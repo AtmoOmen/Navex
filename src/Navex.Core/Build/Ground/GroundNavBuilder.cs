@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -322,6 +323,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
             spec.WalkableSlopeTan
         );
         RcAreas.ErodeWalkableBoundaryPreservingNarrow(telemetry, chf);
+        MarkNarrowAndSteepStepSpans(chf);
         sphereErosionMs  = Stopwatch.GetElapsedTime(stageStart).TotalMilliseconds;
         nonNullSpanCount = chf.areas.Count(area => area != 0);
 
@@ -414,6 +416,108 @@ public sealed class GroundNavBuilder : IGroundBuilder
             };
     }
 
+    private static void MarkNarrowAndSteepStepSpans
+    (
+        RcCompactHeightfield chf
+    )
+    {
+        if (chf.spanCount == 0)
+            return;
+
+        var width      = chf.width;
+        var height     = chf.height;
+        var isBoundary = ArrayPool<bool>.Shared.Rent(chf.spanCount);
+
+        try
+        {
+            for (var z = 0; z < height; ++z)
+            for (var x = 0; x < width; ++x)
+            {
+                ref readonly var cell = ref chf.cells[x + (z * width)];
+
+                for (int spanIdx = cell.index, endIdx = cell.index + cell.count; spanIdx < endIdx; ++spanIdx)
+                {
+                    if (chf.areas[spanIdx] == RcRecast.RC_NULL_AREA)
+                    {
+                        isBoundary[spanIdx] = true;
+                        continue;
+                    }
+
+                    ref readonly var span     = ref chf.spans[spanIdx];
+                    var              boundary = false;
+
+                    for (var dir = 0; dir < 4; ++dir)
+                    {
+                        var con = RcRecast.GetCon(span, dir);
+
+                        if (con == RcRecast.RC_NOT_CONNECTED)
+                        {
+                            boundary = true;
+                            break;
+                        }
+
+                        var nx   = x                                  + RcRecast.GetDirOffsetX(dir);
+                        var nz   = z                                  + RcRecast.GetDirOffsetY(dir);
+                        var nIdx = chf.cells[nx + (nz * width)].index + con;
+
+                        if (chf.areas[nIdx] == RcRecast.RC_NULL_AREA)
+                        {
+                            boundary = true;
+                            break;
+                        }
+                    }
+
+                    isBoundary[spanIdx] = boundary;
+                }
+            }
+
+            for (var z = 0; z < height; ++z)
+            for (var x = 0; x < width; ++x)
+            {
+                ref readonly var cell = ref chf.cells[x + (z * width)];
+
+                for (int spanIdx = cell.index, endIdx = cell.index + cell.count; spanIdx < endIdx; ++spanIdx)
+                {
+                    if (chf.areas[spanIdx] != (int)NavmeshArea.Ground)
+                        continue;
+
+                    ref readonly var span            = ref chf.spans[spanIdx];
+                    var              hasInteriorNbr  = false;
+                    var              hasSteepStepNbr = false;
+
+                    for (var dir = 0; dir < 4; ++dir)
+                    {
+                        var con = RcRecast.GetCon(span, dir);
+
+                        if (con == RcRecast.RC_NOT_CONNECTED)
+                            continue;
+
+                        var nx   = x                                  + RcRecast.GetDirOffsetX(dir);
+                        var nz   = z                                  + RcRecast.GetDirOffsetY(dir);
+                        var nIdx = chf.cells[nx + (nz * width)].index + con;
+
+                        if (chf.areas[nIdx] == RcRecast.RC_NULL_AREA)
+                            continue;
+
+                        if (!isBoundary[nIdx])
+                            hasInteriorNbr = true;
+
+                        if (Math.Abs(chf.spans[nIdx].y - span.y) > STEEP_STEP_PENALTY_VOXELS)
+                            hasSteepStepNbr = true;
+                    }
+
+                    if (hasSteepStepNbr ||
+                        (isBoundary[spanIdx] && !hasInteriorNbr))
+                        chf.areas[spanIdx] = (int)NavmeshArea.NarrowGround;
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(isBoundary);
+        }
+    }
+
     private static void AssignPolyAreasAndFlags
     (
         RcPolyMesh pmesh
@@ -426,6 +530,7 @@ public sealed class GroundNavBuilder : IGroundBuilder
                 0                                 => (NavmeshArea.Null, NavmeshPolyFlags.None),
                 (int)NavmeshArea.Water            => (NavmeshArea.Water, NavmeshPolyFlags.Water),
                 (int)NavmeshArea.UnlandableGround => (NavmeshArea.UnlandableGround, NavmeshPolyFlags.Ground | NavmeshPolyFlags.Unlandable),
+                (int)NavmeshArea.NarrowGround     => (NavmeshArea.NarrowGround, NavmeshPolyFlags.Ground),
                 _                                 => (NavmeshArea.Ground, NavmeshPolyFlags.Ground)
             };
             pmesh.areas[i] = (int)area;
@@ -708,6 +813,8 @@ public sealed class GroundNavBuilder : IGroundBuilder
     private const float UPWARD_JUMP_ADJACENT_MERGE_DIST = 3.0f;
 
     private const ulong BRIDGEABLE_GROUND_AREA_MASK = (1UL << (int)NavmeshArea.Ground) | (1UL << (int)NavmeshArea.UnlandableGround);
+
+    private const int STEEP_STEP_PENALTY_VOXELS = (int)(0.36f / GroundTileGridSpec.CELL_HEIGHT);
 
     #endregion
 }

@@ -37,5 +37,8 @@ public enum NavmeshArea
     Water = 8,
 
     /// <summary>常规可行走但禁止飞行着陆的地面。</summary>
-    UnlandableGround = 9
+    UnlandableGround = 9,
+
+    /// <summary>窄边或高坎过渡地面，保持连通但寻路优先绕行宽阔路径。</summary>
+    NarrowGround = 10
 }

@@ -575,7 +575,7 @@ public sealed class GroundPlanner : IGroundPlanner
 
         mesh.GetTileAndPolyByRefUnsafe(polyRef, out _, out var poly);
         return poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION &&
-               (NavmeshArea)poly.GetArea() is NavmeshArea.Ground or NavmeshArea.UnlandableGround;
+               (NavmeshArea)poly.GetArea() is NavmeshArea.Ground or NavmeshArea.UnlandableGround or NavmeshArea.NarrowGround;
     }
 
     private static bool CanDirectWalk
@@ -603,6 +603,16 @@ public sealed class GroundPlanner : IGroundPlanner
             hit.t         < 1f ||
             hit.pathCount <= 0)
             return false;
+
+        var mesh = query.GetAttachedNavMesh();
+
+        for (var i = 0; i < hit.pathCount; ++i)
+        {
+            mesh.GetTileAndPolyByRefUnsafe(rayBuffer[i], out _, out var pathPoly);
+
+            if ((NavmeshArea)pathPoly.GetArea() == NavmeshArea.NarrowGround)
+                return false;
+        }
 
         var lastPolyRef = rayBuffer[hit.pathCount - 1];
 
@@ -653,6 +663,7 @@ public sealed class GroundPlanner : IGroundPlanner
         area switch
         {
             NavmeshArea.Ground              => 1.0f,
+            NavmeshArea.NarrowGround        => 4.0f,
             NavmeshArea.Water               => 3.5f,
             NavmeshArea.GeneratedDropDown   => 1.25f,
             NavmeshArea.GeneratedUpwardJump => 1.50f,
@@ -666,6 +677,7 @@ public sealed class GroundPlanner : IGroundPlanner
     ) =>
         area switch
         {
+            NavmeshArea.NarrowGround        => 2.0f,
             NavmeshArea.Water               => 4.0f,
             NavmeshArea.GeneratedDropDown   => 2.0f,
             NavmeshArea.GeneratedUpwardJump => 12.0f,

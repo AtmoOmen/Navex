@@ -16,7 +16,11 @@ internal sealed class GroundObstructionResolver
 
     private long lastSampleTimestamp;
 
-    private long snagStartTimestamp;
+    private long snagWindowStartTimestamp;
+
+    private float windowExpectedForward;
+
+    private float windowActualForward;
 
     private long lastJumpTimestamp;
 
@@ -26,10 +30,12 @@ internal sealed class GroundObstructionResolver
 
     public void Reset()
     {
-        lastSampleTimestamp   = 0;
-        snagStartTimestamp    = 0;
-        activeDeflectDir      = Vector3.Zero;
-        deflectUntilTimestamp = 0;
+        lastSampleTimestamp      = 0;
+        snagWindowStartTimestamp = 0;
+        windowExpectedForward    = 0f;
+        windowActualForward      = 0f;
+        activeDeflectDir         = Vector3.Zero;
+        deflectUntilTimestamp    = 0;
     }
 
     public Resolution Resolve
@@ -66,28 +72,17 @@ internal sealed class GroundObstructionResolver
             gameControl.IsDiving()  ||
             !GameCollisionService.IsWithinSafeStreamingRadius(currentPos))
         {
-            snagStartTimestamp = 0;
+            ResetSnagWindow();
             return new(unitDir, false);
         }
 
         var currentSpeed    = gameControl.GetCurrentMoveSpeed();
         var expectedForward = currentSpeed * dt;
         var actualForward   = ((currentPos.X - prevPos.X) * unitDir.X) + ((currentPos.Z - prevPos.Z) * unitDir.Z);
-
-        if (currentSpeed  >= MIN_SNAG_CHECK_SPEED &&
-            actualForward < expectedForward * SNAG_PROGRESS_RATIO)
-        {
-            if (snagStartTimestamp == 0)
-                snagStartTimestamp = now;
-        }
-        else
-            snagStartTimestamp = 0;
+        var isSnagged       = UpdateSnagWindow(currentSpeed, expectedForward, actualForward, now);
 
         var right     = new Vector3(-unitDir.Z, 0f, unitDir.X);
         var probeDist = WorldCharacterPhysics.COLLISION_SPHERE_RADIUS + Math.Clamp(currentSpeed * PROBE_LOOKAHEAD_TIME, MIN_EXTRA_PROBE_DIST, MAX_EXTRA_PROBE_DIST);
-
-        var isSnagged = snagStartTimestamp                                             > 0 &&
-                        Stopwatch.GetElapsedTime(snagStartTimestamp, now).TotalSeconds >= ExecutionTuning.SNAG_TRIGGER_SECONDS;
 
         if (isSnagged)
             return ResolveSnagged(steps, activeStepIndex, currentPos, unitDir, right, probeDist, now, gameControl);
@@ -162,8 +157,8 @@ internal sealed class GroundObstructionResolver
             gameControl.CanJump()    &&
             HasJumpHeadroom(currentPos))
         {
-            snagStartTimestamp = 0;
-            lastJumpTimestamp  = now;
+            ResetSnagWindow();
+            lastJumpTimestamp = now;
             return new(unitDir, true);
         }
 
@@ -178,6 +173,46 @@ internal sealed class GroundObstructionResolver
         activeDeflectDir      = slideDir;
         deflectUntilTimestamp = now + (long)(ExecutionTuning.WALL_SLIDE_HOLD_SECONDS * Stopwatch.Frequency);
         return new(slideDir, false);
+    }
+
+    private bool UpdateSnagWindow
+    (
+        float currentSpeed,
+        float expectedForward,
+        float actualForward,
+        long  now
+    )
+    {
+        if (currentSpeed < MIN_SNAG_CHECK_SPEED)
+        {
+            ResetSnagWindow();
+            return false;
+        }
+
+        if (snagWindowStartTimestamp == 0)
+            snagWindowStartTimestamp = now;
+
+        windowExpectedForward += expectedForward;
+        windowActualForward   += MathF.Max(0f, actualForward);
+
+        if (Stopwatch.GetElapsedTime(snagWindowStartTimestamp, now).TotalSeconds < ExecutionTuning.SNAG_TRIGGER_SECONDS)
+            return false;
+
+        if (windowExpectedForward >= MIN_WINDOW_EVAL_DIST &&
+            windowActualForward   < windowExpectedForward * SNAG_PROGRESS_RATIO)
+            return true;
+
+        snagWindowStartTimestamp = now;
+        windowExpectedForward    = 0f;
+        windowActualForward      = 0f;
+        return false;
+    }
+
+    private void ResetSnagWindow()
+    {
+        snagWindowStartTimestamp = 0;
+        windowExpectedForward    = 0f;
+        windowActualForward      = 0f;
     }
 
     private static bool TryProbeTripleRay
@@ -309,6 +344,8 @@ internal sealed class GroundObstructionResolver
     private const float MIN_SNAG_CHECK_SPEED = 1.5f;
 
     private const float SNAG_PROGRESS_RATIO = 0.25f;
+
+    private const float MIN_WINDOW_EVAL_DIST = 0.20f;
 
     private const float PROBE_LOOKAHEAD_TIME = 0.08f;
 
