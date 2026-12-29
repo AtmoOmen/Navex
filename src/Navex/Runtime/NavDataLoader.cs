@@ -300,6 +300,7 @@ public sealed class NavDataLoader
                     if (flightSupported &&
                         allowCache      &&
                         !hasValidFlight)
+                    {
                         hasValidFlight = TryReuseFlightCacheBySceneHash
                         (
                             cacheKey,
@@ -310,6 +311,7 @@ public sealed class NavDataLoader
                             partHashCache,
                             ref flightSceneHash
                         );
+                    }
 
                     if (flightSupported &&
                         !hasValidFlight)

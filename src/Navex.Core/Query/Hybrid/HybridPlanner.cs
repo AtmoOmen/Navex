@@ -614,6 +614,7 @@ public sealed class HybridPlanner
         combinedSteps.Add(new(NavigationActionKind.EnterDive, entryPoint, underwaterStart));
 
         foreach (var step in underwaterPath.Steps)
+        {
             combinedSteps.Add
             (
                 step.Action == NavigationActionKind.Fly ?
@@ -623,6 +624,7 @@ public sealed class HybridPlanner
                     } :
                     step
             );
+        }
 
         return new
         (
@@ -647,6 +649,7 @@ public sealed class HybridPlanner
         var combinedSteps = new List<NavigationStep>(underwaterSteps.Count + surfacePath.Steps.Count + 1);
 
         foreach (var step in underwaterSteps)
+        {
             combinedSteps.Add
             (
                 step.Action == NavigationActionKind.Fly ?
@@ -656,6 +659,7 @@ public sealed class HybridPlanner
                     } :
                     step
             );
+        }
 
         combinedSteps.Add(new(NavigationActionKind.ExitDive, underwaterExit, surfaceStart));
         combinedSteps.AddRange(surfacePath.Steps);
@@ -711,6 +715,7 @@ public sealed class HybridPlanner
         var steps = new List<NavigationStep>(rawPath.Steps.Count);
 
         foreach (var step in rawPath.Steps)
+        {
             steps.Add
             (
                 step.Action == NavigationActionKind.Fly ?
@@ -720,6 +725,7 @@ public sealed class HybridPlanner
                     } :
                     step
             );
+        }
 
         return new
         (
@@ -765,9 +771,7 @@ public sealed class HybridPlanner
         if (allowLand)
         {
             if (groundQuery.IsPointLandable(ground, request.Destination, 2f))
-            {
                 needLand = true;
-            }
             else if (groundQuery.IsPointOnMesh(ground, request.Destination, 2f)                                                              &&
                      groundQuery.FindNearestLandablePoint(ground, request.Destination, UnlandableLandingSearchExtents) is { } nearbyLandable &&
                      groundQuery.IsConnected(ground, nearbyLandable, request.Destination))

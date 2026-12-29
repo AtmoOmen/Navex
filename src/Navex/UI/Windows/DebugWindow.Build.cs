@@ -34,18 +34,18 @@ internal sealed partial class DebugWindow
                 var pending = dataLoader.GroundTilesToBuildCount;
 
                 if (planned >= 0)
-                {
                     ImGui.TextUnformatted($"完整 tile 数：{planned} | 缓存命中：{hits} | 本次构建：{pending}");
-                }
 
                 if (dataLoader.GroundCacheReadMs >= 0d)
                     ImGui.TextUnformatted($"缓存读取 {dataLoader.GroundCacheReadMs:f2} ms | 缓存提交与重读 {dataLoader.GroundCommitAndReadMs:f2} ms");
 
                 if (dataLoader.GroundSceneCaptureMs >= 0d)
+                {
                     ImGui.TextUnformatted
                     (
                         $"场景捕获 {dataLoader.GroundSceneCaptureMs:f2} ms | 场景提取 {dataLoader.GroundSceneExtractMs:f2} ms | 完整 tile 计划 {dataLoader.GroundSceneTilePlanMs:f2} ms | 潜水层 {dataLoader.GroundDiveLayerMs:f2} ms | 缓存差异查询 {dataLoader.GroundMissingTileLookupMs:f2} ms"
                     );
+                }
 
                 if (diagnostics == null)
                 {
@@ -59,10 +59,13 @@ internal sealed partial class DebugWindow
                 );
 
                 if (diagnostics.WorkerElapsedMs > 0d)
+                {
                     ImGui.TextUnformatted
                     (
                         $"Worker 全流程 {diagnostics.WorkerElapsedMs:f2} ms | tile 计划 {diagnostics.TilePlanMs:f2} ms | tile 构建墙钟 {diagnostics.TileBuildWallMs:f2} ms | 增量包写入 {diagnostics.DeltaWriteMs:f2} ms"
                     );
+                }
+
                 ImGui.TextUnformatted
                 (
                     $"输入几何：mesh {diagnostics.SceneMeshCount} | instance {diagnostics.SceneInstanceCount} | part {diagnostics.ScenePartCount} | 顶点 {diagnostics.SceneVertexCount:N0} | 三角形 {diagnostics.ScenePrimitiveCount:N0}"

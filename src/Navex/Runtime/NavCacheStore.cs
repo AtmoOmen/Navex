@@ -229,7 +229,9 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
     )
     {
         lock (maintenanceLock)
+        {
             SaveGroundManifestCore(cacheKey, shardKey, options, tiles, diveLayer);
+        }
     }
 
     public void CommitGroundDelta
@@ -456,7 +458,9 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
     public int RemoveExpired()
     {
         lock (maintenanceLock)
+        {
             return RunMaintenanceCore();
+        }
     }
 
     private void ScheduleMaintenance()
@@ -478,7 +482,9 @@ public sealed class NavCacheStore : IPluginLifecycle, IDisposable
                            Interlocked.Exchange(ref maintenancePending, 0) != 0)
                     {
                         lock (maintenanceLock)
+                        {
                             RunMaintenanceCore();
+                        }
                     }
                 }
                 finally

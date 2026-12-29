@@ -149,6 +149,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
             detourVisualizer?.DrawPersistentOverlay(groundHorizontalDistance, groundVerticalDistance);
 
         if (showLogicalLinksOverlay)
+        {
             linksVisualizer?.DrawOverlay
             (
                 showLinkDrop,
@@ -160,6 +161,7 @@ internal sealed partial class DebugWindow : Window, IDisposable
                 groundHorizontalDistance,
                 groundVerticalDistance
             );
+        }
 
         if (showFlightNodesOverlay ||
             showFlightPortalsOverlay)

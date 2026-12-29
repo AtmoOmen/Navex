@@ -525,27 +525,25 @@ public class DebugDetourNavmesh
         Span<int> tileBuffer = stackalloc int[32];
 
         for (var ty = minTy; ty <= maxTy; ++ty)
+        for (var tx = minTx; tx <= maxTx; ++tx)
         {
-            for (var tx = minTx; tx <= maxTx; ++tx)
+            var count = navmesh.GetTilesAt(tx, ty, tileBuffer, tileBuffer.Length);
+
+            for (var i = 0; i < count; ++i)
             {
-                var count = navmesh.GetTilesAt(tx, ty, tileBuffer, tileBuffer.Length);
+                var tileIndex = tileBuffer[i];
+                var tile      = navmesh.GetTile(tileIndex);
+                if (tile.data == null)
+                    continue;
 
-                for (var i = 0; i < count; ++i)
-                {
-                    var tileIndex = tileBuffer[i];
-                    var tile      = navmesh.GetTile(tileIndex);
-                    if (tile.data == null)
-                        continue;
+                var bmin = tile.data.header.bmin.ToSystem();
+                var bmax = tile.data.header.bmax.ToSystem();
 
-                    var bmin = tile.data.header.bmin.ToSystem();
-                    var bmax = tile.data.header.bmax.ToSystem();
+                if (!IsBoundsWithinDistance(playerPosition, bmin, bmax, maxHorizontalDistSq, maxVerticalDistance) ||
+                    !dd.IsBoundsVisible(bmin, bmax))
+                    continue;
 
-                    if (!IsBoundsWithinDistance(playerPosition, bmin, bmax, maxHorizontalDistSq, maxVerticalDistance) ||
-                        !dd.IsBoundsVisible(bmin, bmax))
-                        continue;
-
-                    visibleTileIndices.Add(tileIndex);
-                }
+                visibleTileIndices.Add(tileIndex);
             }
         }
 

@@ -52,10 +52,8 @@ internal sealed class CompositeNavmeshCustomization
         var result = customizations.Count > 0 && customizations[0].IsFlyingSupported(definition);
 
         for (var i = 1; i < customizations.Count; ++i)
-        {
             if (overridesFlying[i])
                 result = customizations[i].IsFlyingSupported(definition);
-        }
 
         return result;
     }

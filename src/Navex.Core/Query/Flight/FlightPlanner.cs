@@ -829,9 +829,7 @@ public sealed class FlightPlanner : IFlightPlanner
                 break;
 
             if (state.IncomingOverlay is { } overlay)
-            {
                 anchors.Add(new(overlay.EntryPoint, true));
-            }
             else if (state.NeedsLocalBridge)
             {
                 var portalPt = !volume.IsSolidWorld(state.BridgePortalPoint) ?

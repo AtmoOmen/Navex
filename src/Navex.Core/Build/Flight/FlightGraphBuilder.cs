@@ -180,6 +180,7 @@ internal static class FlightGraphBuilder
                 var seedBase = l2SplitSeeds.Count;
 
                 foreach (var seed in result.L2SplitSeeds)
+                {
                     l2SplitSeeds.Add
                     (
                         seed with
@@ -187,8 +188,10 @@ internal static class FlightGraphBuilder
                             NodeIndex = seed.NodeIndex + nodeBase
                         }
                     );
+                }
 
                 foreach (var range in result.L2SplitRanges)
+                {
                     l2SplitRanges.Add
                     (
                         range with
@@ -196,6 +199,7 @@ internal static class FlightGraphBuilder
                             Start = range.Start + seedBase
                         }
                     );
+                }
             }
 
             var l1Block = result.L1LocalLookup;

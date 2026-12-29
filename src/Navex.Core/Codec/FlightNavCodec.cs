@@ -453,10 +453,8 @@ public sealed class FlightNavCodec : IFlightNavCodec
         var brickCount = 0;
 
         for (var i = 0; i < l1Len; ++i)
-        {
             if (l1Cells[i] > 0)
                 brickCount++;
-        }
 
         var states = new byte[(l1Len + 3) >> 2];
         reorderedL2Bits = brickCount > 0 ?

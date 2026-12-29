@@ -114,7 +114,9 @@ internal sealed class GroundBuildDiagnosticsAccumulator
         get
         {
             lock (sync)
+            {
                 return completedTileCount;
+            }
         }
     }
 
@@ -123,7 +125,9 @@ internal sealed class GroundBuildDiagnosticsAccumulator
         get
         {
             lock (sync)
+            {
                 return CreateSnapshot();
+            }
         }
     }
 

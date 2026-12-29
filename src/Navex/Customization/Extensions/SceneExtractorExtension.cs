@@ -35,10 +35,8 @@ public static class SceneExtractorExtension
             if (instanceId != 0)
             {
                 for (var i = 0; i < mesh.Instances.Count; ++i)
-                {
                     if (mesh.Instances[i].ID == instanceId)
                         return i;
-                }
             }
 
             return fallbackIndex >= 0 && fallbackIndex < mesh.Instances.Count ?

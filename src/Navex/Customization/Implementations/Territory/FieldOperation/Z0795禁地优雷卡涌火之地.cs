@@ -28,12 +28,15 @@ internal class Z0795禁地优雷卡涌火之地 : NavmeshCustomization
                         var v1   = part.Vertices[prim.V1];
                         var v2   = part.Vertices[prim.V2];
                         var v3   = part.Vertices[prim.V3];
+
                         // lowest walkable point in pyros is (probably) the SW edge of the skoll prep area, which is at about Y=578
                         if (v1.Y < 100 && v2.Y < 100 && v3.Y < 100)
+                        {
                             part.Primitives[i] = prim with
                             {
                                 Flags = prim.Flags | PrimitiveFlags.ForceUnwalkable
                             };
+                        }
                     }
                 }
             }

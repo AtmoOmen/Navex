@@ -317,6 +317,7 @@ static async Task<string> BuildAndWriteGroundAsync
     var deltaWriteMs = Stopwatch.GetElapsedTime(deltaWriteStart).TotalMilliseconds;
 
     if (latestDiagnostics != null)
+    {
         reportDiagnostics
         (
             latestDiagnostics with
@@ -327,6 +328,7 @@ static async Task<string> BuildAndWriteGroundAsync
                 WorkerElapsedMs = Stopwatch.GetElapsedTime(workerStart).TotalMilliseconds
             }
         );
+    }
 
     return outputPath;
 }
