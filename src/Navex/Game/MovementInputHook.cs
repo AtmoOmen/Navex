@@ -62,10 +62,10 @@ public sealed unsafe class MovementInputHook : IDisposable
         get => rmiWalkHook.IsEnabled;
         set
         {
-            if(value == rmiWalkHook.IsEnabled)
+            if (value == rmiWalkHook.IsEnabled)
                 return;
 
-            if(value)
+            if (value)
             {
                 rmiWalkHook.Enable();
                 rmiFlyHook.Enable();
@@ -132,7 +132,7 @@ public sealed unsafe class MovementInputHook : IDisposable
     {
         rmiWalkHook.Original(self, sumLeft, sumForward, sumTurnLeft, haveBackwardOrStrafe, a6, bAdditiveUnk);
 
-        if(bAdditiveUnk != 0)
+        if (bAdditiveUnk != 0)
             return;
 
         var walkAllowed = rmiWalkIsInputEnabled1(self);
@@ -147,19 +147,19 @@ public sealed unsafe class MovementInputHook : IDisposable
                      *sumForward  != 0f ||
                      *sumTurnLeft != 0f);
 
-        if(NativeInputAllowed              &&
-           (IgnoreUserInput || !UserInput) &&
-           TryComputeWalkInput(self, out var walkDir))
+        if (NativeInputAllowed              &&
+            (IgnoreUserInput || !UserInput) &&
+            TryComputeWalkInput(self, out var walkDir))
         {
             *sumLeft              = walkDir.X;
             *sumForward           = walkDir.Y;
             *haveBackwardOrStrafe = 0;
         }
 
-        if(turnAllowed &&
-           (IgnoreUserInput ||
-            *sumTurnLeft == 0f) &&
-           ResolveFacingTurnInput() is { } turnInput)
+        if (turnAllowed &&
+            (IgnoreUserInput ||
+             *sumTurnLeft == 0f) &&
+            ResolveFacingTurnInput() is { } turnInput)
             *sumTurnLeft = turnInput;
     }
 
@@ -183,15 +183,15 @@ public sealed unsafe class MovementInputHook : IDisposable
                      result->Up      != 0f ||
                      result->Turn    != 0f);
 
-        if(movementAllowed                 &&
-           (IgnoreUserInput || !UserInput) &&
-           TryComputeFlightDirection(out var localDir))
+        if (movementAllowed                 &&
+            (IgnoreUserInput || !UserInput) &&
+            TryComputeFlightDirection(out var localDir))
             WriteFlightInput(result, localDir);
 
-        if(movementAllowed &&
-           (IgnoreUserInput ||
-            result->Turn == 0f) &&
-           ResolveFacingTurnInput() is { } turnInput)
+        if (movementAllowed &&
+            (IgnoreUserInput ||
+             result->Turn == 0f) &&
+            ResolveFacingTurnInput() is { } turnInput)
             result->Turn = turnInput;
     }
 
@@ -205,16 +205,22 @@ public sealed unsafe class MovementInputHook : IDisposable
 
         var player = objectTable.LocalPlayer;
 
-        if(player == null)
+        if (player == null)
             return false;
 
         var desired = DesiredMoveDirection;
         var horizSq = (desired.X * desired.X) + (desired.Z * desired.Z);
 
-        if(horizSq <= DIRECTION_EPSILON_SQ)
+        if (horizSq <= DIRECTION_EPSILON_SQ)
             return false;
 
-        var dirH   = Angle.FromDirectionXZ(desired with { Y = 0f });
+        var dirH = Angle.FromDirectionXZ
+        (
+            desired with
+            {
+                Y = 0f
+            }
+        );
         var refDir = ResolveWalkReferenceDirection(walkController, worldState.ReferencePosition, player.Rotation);
         localInput = (dirH - refDir).ToDirection();
         return true;
@@ -227,18 +233,20 @@ public sealed unsafe class MovementInputHook : IDisposable
         float                     playerRotation
     )
     {
-        if(TryGetLockedTargetPosition(out var lockedTargetPos))
+        if (TryGetLockedTargetPosition(out var lockedTargetPos))
             return Angle.FromDirectionXZ(lockedTargetPos - currentPos);
 
         var cameraManager = CameraManager.Instance();
-        var activeCamera  = cameraManager != null ? (CameraExtra*)cameraManager->GetActiveCamera() : null;
+        var activeCamera = cameraManager != null ?
+                               (CameraExtra*)cameraManager->GetActiveCamera() :
+                               null;
 
-        if(activeCamera != null &&
-           (walkController->IsCameraOrientationActive ||
-            (legacyMode                                           &&
-             activeCamera->ZoomMode != CameraZoomMode.FirstPerson &&
-             (walkController->ForceCameraOrientation ||
-              !walkController->IsCameraRelativeMode))))
+        if (activeCamera != null &&
+            (walkController->IsCameraOrientationActive ||
+             (legacyMode                                           &&
+              activeCamera->ZoomMode != CameraZoomMode.FirstPerson &&
+              (walkController->ForceCameraOrientation ||
+               !walkController->IsCameraRelativeMode))))
             return activeCamera->DirH.Radians() + 180.Degrees();
 
         return playerRotation.Radians();
@@ -253,21 +261,21 @@ public sealed unsafe class MovementInputHook : IDisposable
 
         var targetSystem = TargetSystem.Instance();
 
-        if(targetSystem == null)
+        if (targetSystem == null)
             return false;
 
         GameObject* lockedObj = null;
 
-        if(targetSystem->SoftTarget != null)
+        if (targetSystem->SoftTarget != null)
         {
-            if(targetSystem->IsSoftTargetLocked)
+            if (targetSystem->IsSoftTargetLocked)
                 lockedObj = targetSystem->SoftTarget;
         }
-        else if(targetSystem->Target != null &&
-                targetSystem->IsTargetLocked)
+        else if (targetSystem->Target != null &&
+                 targetSystem->IsTargetLocked)
             lockedObj = targetSystem->Target;
 
-        if(lockedObj == null)
+        if (lockedObj == null)
             return false;
 
         targetPosition = lockedObj->Position;
@@ -283,13 +291,13 @@ public sealed unsafe class MovementInputHook : IDisposable
 
         var player = objectTable.LocalPlayer;
 
-        if(player == null)
+        if (player == null)
             return false;
 
         var desired = DesiredMoveDirection;
         var lenSq   = desired.LengthSquared();
 
-        if(lenSq <= DIRECTION_EPSILON_SQ)
+        if (lenSq <= DIRECTION_EPSILON_SQ)
             return false;
 
         var invLen = 1f        / MathF.Sqrt(lenSq);
@@ -317,30 +325,38 @@ public sealed unsafe class MovementInputHook : IDisposable
 
         var horizSq = (localDir.X * localDir.X) + (localDir.Z * localDir.Z);
 
-        if(horizSq < DIRECTION_EPSILON_SQ)
+        if (horizSq < DIRECTION_EPSILON_SQ)
         {
-            result->Forward  = 1f;
-            result->Left     = 0f;
-            result->Up       = 0f;
-            result->Rotation = localDir.Y >= 0f ? -(MathF.PI * 0.5f) : MathF.PI * 0.5f;
+            result->Forward = 1f;
+            result->Left    = 0f;
+            result->Up      = 0f;
+            result->Rotation = localDir.Y >= 0f ?
+                                   -(MathF.PI * 0.5f) :
+                                   MathF.PI * 0.5f;
             return;
         }
 
         var yzLen = MathF.Sqrt((localDir.Y * localDir.Y) + (localDir.Z * localDir.Z));
 
-        if(yzLen <= FLIGHT_PITCH_ZERO_GUARD)
+        if (yzLen <= FLIGHT_PITCH_ZERO_GUARD)
         {
-            result->Forward  = 0f;
-            result->Left     = localDir.X >= 0f ? 1f : -1f;
+            result->Forward = 0f;
+            result->Left = localDir.X >= 0f ?
+                               1f :
+                               -1f;
             result->Up       = 0f;
             result->Rotation = FLIGHT_PITCH_ZERO_GUARD;
             return;
         }
 
-        var forward = localDir.Z >= 0f ? yzLen : -yzLen;
-        var pitch   = forward    > 0f ? MathF.Atan2(-localDir.Y, localDir.Z) : MathF.Atan2(localDir.Y, -localDir.Z);
+        var forward = localDir.Z >= 0f ?
+                          yzLen :
+                          -yzLen;
+        var pitch = forward > 0f ?
+                        MathF.Atan2(-localDir.Y, localDir.Z) :
+                        MathF.Atan2(localDir.Y,  -localDir.Z);
 
-        if(MathF.Abs(pitch) < FLIGHT_PITCH_ZERO_GUARD)
+        if (MathF.Abs(pitch) < FLIGHT_PITCH_ZERO_GUARD)
             pitch = FLIGHT_PITCH_ZERO_GUARD;
 
         result->Forward  = forward;
@@ -351,15 +367,15 @@ public sealed unsafe class MovementInputHook : IDisposable
 
     private float? ResolveFacingTurnInput()
     {
-        if(!EnableFacingAlign)
+        if (!EnableFacingAlign)
             return null;
 
         var player = objectTable.LocalPlayer;
-        if(player == null)
+        if (player == null)
             return null;
 
         var delta = (DesiredFacing - player.Rotation.Radians()).Normalized().Rad;
-        if(MathF.Abs(delta) <= FacingPrecisionRad)
+        if (MathF.Abs(delta) <= FacingPrecisionRad)
             return 0;
 
         return Math.Clamp(delta / FULL_TURN_INPUT_ANGLE, -1f, 1f);

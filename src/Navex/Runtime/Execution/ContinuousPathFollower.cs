@@ -58,8 +58,11 @@ internal static class ContinuousPathFollower
             var isBoundary    = index == runEnd;
             var isFinal       = index == steps.Count - 1;
             var isSharpCorner = !isBoundary && IsSharpCorner(steps, index, isAerial);
+            NavigationStep? nextStep = !isBoundary ?
+                                           steps[index + 1] :
+                                           null;
 
-            if (!IsStepReached(steps[index], gameControl, currentPos, prevPos, isAerial, isBoundary, isFinal, isSharpCorner))
+            if (!IsStepReached(steps[index], nextStep, gameControl, currentPos, prevPos, isAerial, isBoundary, isFinal, isSharpCorner))
                 break;
 
             index++;
@@ -152,6 +155,7 @@ internal static class ContinuousPathFollower
     private static bool IsStepReached
     (
         NavigationStep     step,
+        NavigationStep?    nextStep,
         GameControlService gameControl,
         Vector3            currentPos,
         Vector3            prevPos,
@@ -180,7 +184,7 @@ internal static class ContinuousPathFollower
             return false;
 
         var targetPos = ProjectGroundPoint(step.End);
-        return IsGroundStepReached(step.Start, targetPos, currentPos, prevPos, isBoundary, isFinal, isSharpCorner);
+        return IsGroundStepReached(step, nextStep, targetPos, currentPos, prevPos, isBoundary, isFinal, isSharpCorner);
     }
 
     private static bool Is3DStepReached
@@ -217,13 +221,14 @@ internal static class ContinuousPathFollower
 
     private static bool IsGroundStepReached
     (
-        Vector3 start,
-        Vector3 end,
-        Vector3 currentPos,
-        Vector3 prevPos,
-        bool    isBoundary,
-        bool    isFinal,
-        bool    isSharpCorner
+        NavigationStep  step,
+        NavigationStep? nextStep,
+        Vector3         end,
+        Vector3         currentPos,
+        Vector3         prevPos,
+        bool            isBoundary,
+        bool            isFinal,
+        bool            isSharpCorner
     )
     {
         var verticalDelta = end.Y - currentPos.Y;
@@ -260,7 +265,7 @@ internal static class ContinuousPathFollower
         if (isBoundary)
             return false;
 
-        var flatStart = start with
+        var flatStart = step.Start with
         {
             Y = 0f
         };
@@ -269,9 +274,43 @@ internal static class ContinuousPathFollower
                              radius :
                              WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f;
 
-        return segDir.LengthSquared()                                                      > SEGMENT_EPSILON_SQ &&
-               Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f                &&
-               WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= maxLateral;
+        if (segDir.LengthSquared()                                                      > SEGMENT_EPSILON_SQ &&
+            Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f                &&
+            WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= maxLateral)
+            return true;
+
+        return step.Action == NavigationActionKind.Drop &&
+               nextStep is { } next                     &&
+               IsLandingHandoffToNextStep(flatEnd, segDir, next.Start, next.End, flatCurr);
+    }
+
+    public static bool IsLandingHandoffToNextStep
+    (
+        Vector3 flatEnd,
+        Vector3 flatSegDir,
+        Vector3 nextStart,
+        Vector3 nextEnd,
+        Vector3 flatCurr
+    )
+    {
+        if (flatSegDir.LengthSquared()                  <= SEGMENT_EPSILON_SQ ||
+            Vector3.Dot(flatCurr - flatEnd, flatSegDir) < 0f)
+            return false;
+
+        var flatNextStart = nextStart with
+        {
+            Y = 0f
+        };
+        var flatNextEnd = nextEnd with
+        {
+            Y = 0f
+        };
+
+        if (WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatNextStart, flatNextEnd) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f)
+            return true;
+
+        return Vector3.DistanceSquared(flatCurr, flatEnd)     <= LANDING_OVERSHOOT_HANDOFF_RADIUS * LANDING_OVERSHOOT_HANDOFF_RADIUS &&
+               Vector3.DistanceSquared(flatCurr, flatNextEnd) < Vector3.DistanceSquared(flatEnd, flatNextEnd);
     }
 
     private static float ResolveCaptureRadius
@@ -432,6 +471,8 @@ internal static class ContinuousPathFollower
     #region 常量
 
     private const float SEGMENT_EPSILON_SQ = 1e-4f;
+
+    private const float LANDING_OVERSHOOT_HANDOFF_RADIUS = 4.0f;
 
     private static readonly float CornerClampCos = MathF.Cos(ExecutionTuning.CORNER_CLAMP_ANGLE_RAD);
 

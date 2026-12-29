@@ -42,10 +42,11 @@ internal sealed class JumpStepDriver
 
     public StepDriveResult Drive
     (
-        NavigationStep step,
-        Vector3        currentPos,
-        Vector3        prevPos,
-        bool           isFinalStep
+        NavigationStep  step,
+        NavigationStep? nextStep,
+        Vector3         currentPos,
+        Vector3         prevPos,
+        bool            isFinalStep
     )
     {
         var gameControl = context.GameControl;
@@ -62,7 +63,7 @@ internal sealed class JumpStepDriver
 
         if (!gameControl.IsFlying() &&
             !gameControl.IsDiving() &&
-            IsJumpReached(step.Start, endPos, currentPos, prevPos, isFinalStep))
+            IsJumpReached(step.Start, endPos, nextStep, currentPos, prevPos, isFinalStep))
         {
             Reset();
             return StepDriveResult.Completed;
@@ -116,9 +117,11 @@ internal sealed class JumpStepDriver
         }
 
         linkDirXZ = Vector3.Normalize(linkDirXZ);
-        var idealDist   = (minDist + maxDist) * 0.5f;
-        var runUpTarget = new Vector3(endPos.X - (linkDirXZ.X * maxDist), currentPos.Y, endPos.Z - (linkDirXZ.Z * maxDist));
-        var now         = Stopwatch.GetTimestamp();
+        var windowSpan    = maxDist - minDist;
+        var launchMinDist = minDist + (windowSpan * LAUNCH_MIN_WINDOW_RATIO);
+        var idealDist     = minDist + (windowSpan * IDEAL_RUNUP_WINDOW_RATIO);
+        var runUpTarget   = new Vector3(endPos.X - (linkDirXZ.X * maxDist), currentPos.Y, endPos.Z - (linkDirXZ.Z * maxDist));
+        var now           = Stopwatch.GetTimestamp();
 
         if (phase == JumpExecutionPhase.PrepareRunUp)
         {
@@ -127,7 +130,7 @@ internal sealed class JumpStepDriver
             if (distXZ       >= idealDist ||
                 runUpElapsed >= ExecutionTuning.JUMP_RUN_UP_TIMEOUT_SECONDS)
             {
-                if (distXZ < minDist)
+                if (distXZ < launchMinDist)
                     allowCloseLaunch = true;
 
                 phase = JumpExecutionPhase.RunAndLaunch;
@@ -139,7 +142,7 @@ internal sealed class JumpStepDriver
             }
         }
         else if (!allowCloseLaunch &&
-                 distXZ < minDist)
+                 distXZ < launchMinDist)
         {
             phase               = JumpExecutionPhase.PrepareRunUp;
             runUpStartTimestamp = now;
@@ -152,7 +155,7 @@ internal sealed class JumpStepDriver
 
         var canLaunchDistance = allowCloseLaunch ?
                                     distXZ <= maxDist :
-                                    distXZ >= minDist &&
+                                    distXZ >= launchMinDist &&
                                     distXZ <= maxDist;
 
         if (!canLaunchDistance               ||
@@ -209,11 +212,12 @@ internal sealed class JumpStepDriver
 
     private static bool IsJumpReached
     (
-        Vector3 startPos,
-        Vector3 endPos,
-        Vector3 currentPos,
-        Vector3 prevPos,
-        bool    isFinalStep
+        Vector3         startPos,
+        Vector3         endPos,
+        NavigationStep? nextStep,
+        Vector3         currentPos,
+        Vector3         prevPos,
+        bool            isFinalStep
     )
     {
         if (currentPos.Y < endPos.Y - WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
@@ -256,9 +260,13 @@ internal sealed class JumpStepDriver
         };
         var segDir = flatEnd - flatStart;
 
-        return segDir.LengthSquared()                                                      > DIRECTION_EPSILON_SQ &&
-               Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f                  &&
-               WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f;
+        if (segDir.LengthSquared()                                                      > DIRECTION_EPSILON_SQ &&
+            Vector3.Dot(flatCurr - flatEnd, segDir)                                     >= 0f                  &&
+            WaypointProgressionMath.DistanceToLineSegment(flatCurr, flatStart, flatEnd) <= WorldCharacterPhysics.COLLISION_SPHERE_RADIUS * 2f)
+            return true;
+
+        return nextStep is { } next &&
+               ContinuousPathFollower.IsLandingHandoffToNextStep(flatEnd, segDir, next.Start, next.End, flatCurr);
     }
 
     private static Vector3 SampleGroundPoint
@@ -281,6 +289,10 @@ internal sealed class JumpStepDriver
     #region 常量
 
     private const float DIRECTION_EPSILON_SQ = 1e-4f;
+
+    private const float LAUNCH_MIN_WINDOW_RATIO = 0.30f;
+
+    private const float IDEAL_RUNUP_WINDOW_RATIO = 0.70f;
 
     #endregion
 }

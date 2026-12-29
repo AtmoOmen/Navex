@@ -105,7 +105,12 @@ internal sealed class LocomotionReconciler
 
             case NavigationActionKind.Jump:
                 if (!isFlying)
-                    return jumpDriver.Drive(step, currentPos, prevPos, isFinalStep);
+                {
+                    NavigationStep? nextStep = activeStepIndex + 1 < steps.Count ?
+                                                   steps[activeStepIndex + 1] :
+                                                   null;
+                    return jumpDriver.Drive(step, nextStep, currentPos, prevPos, isFinalStep);
+                }
 
                 jumpDriver.Reset();
                 return flightDriver.DriveLand(step, currentPos);

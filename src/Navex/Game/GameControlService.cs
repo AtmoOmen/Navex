@@ -274,6 +274,15 @@ public sealed unsafe class GameControlService
         if (walkController == null)
             return WorldCharacterPhysics.MOVE_SPEED;
 
+        if (walkController->Parent != null)
+        {
+            var calculatedSpeed = walkController->CalculateTargetSpeed(false, FORWARD_MOVE_DIRECTION);
+
+            if (float.IsFinite(calculatedSpeed) &&
+                calculatedSpeed > 0f)
+                return calculatedSpeed;
+        }
+
         var targetSpeed = walkController->GetTargetSpeed();
 
         if (float.IsFinite(targetSpeed) &&
@@ -329,6 +338,8 @@ public sealed unsafe class GameControlService
     private const byte LALAFELL_RACE_ID = 3;
 
     private const float DIVE_WARP_COOLDOWN_SECONDS = 4.0f;
+
+    private const int FORWARD_MOVE_DIRECTION = 1;
 
     #endregion
 }
