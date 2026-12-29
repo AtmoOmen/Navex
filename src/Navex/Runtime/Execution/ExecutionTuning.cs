@@ -50,8 +50,6 @@ internal static class ExecutionTuning
 
     public const float MIN_GROUND_MOUNT_DISTANCE = 12.0f;
 
-    public const float JUMP_ALIGNMENT_MAX_RAD = 35f * (MathF.PI / 180f);
-
     public const double JUMP_RUN_UP_TIMEOUT_SECONDS = 1.2;
 
     public const int MAX_JUMP_FAILURES = 1;

@@ -58,11 +58,12 @@ internal static class ContinuousPathFollower
             var isBoundary    = index == runEnd;
             var isFinal       = index == steps.Count - 1;
             var isSharpCorner = !isBoundary && IsSharpCorner(steps, index, isAerial);
+            var isJumpHandoff = isBoundary  && !isFinal && steps[index + 1].Action == NavigationActionKind.Jump;
             NavigationStep? nextStep = !isBoundary ?
                                            steps[index + 1] :
                                            null;
 
-            if (!IsStepReached(steps[index], nextStep, gameControl, currentPos, prevPos, isAerial, isBoundary, isFinal, isSharpCorner))
+            if (!IsStepReached(steps[index], nextStep, gameControl, currentPos, prevPos, isAerial, isBoundary, isFinal, isSharpCorner, isJumpHandoff))
                 break;
 
             index++;
@@ -162,7 +163,8 @@ internal static class ContinuousPathFollower
         bool               isAerial,
         bool               isBoundary,
         bool               isFinal,
-        bool               isSharpCorner
+        bool               isSharpCorner,
+        bool               isJumpHandoff
     )
     {
         if (isAerial)
@@ -184,7 +186,7 @@ internal static class ContinuousPathFollower
             return false;
 
         var targetPos = ProjectGroundPoint(step.End);
-        return IsGroundStepReached(step, nextStep, targetPos, currentPos, prevPos, isBoundary, isFinal, isSharpCorner);
+        return IsGroundStepReached(step, nextStep, targetPos, currentPos, prevPos, isBoundary, isFinal, isSharpCorner, isJumpHandoff);
     }
 
     private static bool Is3DStepReached
@@ -198,7 +200,7 @@ internal static class ContinuousPathFollower
     )
     {
         var frameStep = Vector3.Distance(prevPos, currentPos);
-        var radius    = ResolveCaptureRadius(frameStep, isBoundary, isFinal, isSharpCorner);
+        var radius    = ResolveCaptureRadius(frameStep, isBoundary, isFinal, isSharpCorner, false);
 
         if (Vector3.DistanceSquared(currentPos, step.End) <= radius * radius)
             return true;
@@ -228,7 +230,8 @@ internal static class ContinuousPathFollower
         Vector3         prevPos,
         bool            isBoundary,
         bool            isFinal,
-        bool            isSharpCorner
+        bool            isSharpCorner,
+        bool            isJumpHandoff
     )
     {
         var verticalDelta = end.Y - currentPos.Y;
@@ -238,7 +241,7 @@ internal static class ContinuousPathFollower
             return false;
 
         var frameStep = Distance(prevPos, currentPos, false);
-        var radius    = ResolveCaptureRadius(frameStep, isBoundary, isFinal, isSharpCorner);
+        var radius    = ResolveCaptureRadius(frameStep, isBoundary, isFinal, isSharpCorner, isJumpHandoff);
 
         var dx = end.X - currentPos.X;
         var dz = end.Z - currentPos.Z;
@@ -318,11 +321,15 @@ internal static class ContinuousPathFollower
         float frameStep,
         bool  isBoundary,
         bool  isFinal,
-        bool  isSharpCorner
+        bool  isSharpCorner,
+        bool  isJumpHandoff
     )
     {
         if (isFinal)
             return ExecutionTuning.FINAL_STOP_RADIUS;
+
+        if (isJumpHandoff)
+            return WorldCharacterPhysics.COLLISION_SPHERE_RADIUS;
 
         if (isBoundary)
         {

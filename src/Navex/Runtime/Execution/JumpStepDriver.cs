@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Numerics;
-using Navex.Core.Extensions;
 using Navex.Core.Geometry;
 using Navex.Core.Plan;
 using Navex.Core.World;
@@ -25,7 +24,7 @@ internal sealed class JumpStepDriver
 
     private long runUpStartTimestamp;
 
-    private bool allowCloseLaunch;
+    private bool hasRetriedRunUp;
 
     public string PhaseName =>
         phase.ToString();
@@ -36,7 +35,7 @@ internal sealed class JumpStepDriver
     {
         phase               = JumpExecutionPhase.None;
         runUpStartTimestamp = 0;
-        allowCloseLaunch    = false;
+        hasRetriedRunUp     = false;
         FailCount           = 0;
     }
 
@@ -76,12 +75,18 @@ internal sealed class JumpStepDriver
             if (currentPos.Y < endPos.Y - WorldCharacterPhysics.MAX_CLIMB_HEIGHT)
             {
                 FailCount++;
-                allowCloseLaunch = false;
 
                 if (FailCount > ExecutionTuning.MAX_JUMP_FAILURES)
                 {
                     Reset();
                     return StepDriveResult.Repath("跳跃未能到达目标高度", true);
+                }
+
+                if (!hasRetriedRunUp)
+                {
+                    hasRetriedRunUp     = true;
+                    phase               = JumpExecutionPhase.PrepareRunUp;
+                    runUpStartTimestamp = Stopwatch.GetTimestamp();
                 }
             }
         }
@@ -117,72 +122,32 @@ internal sealed class JumpStepDriver
         }
 
         linkDirXZ = Vector3.Normalize(linkDirXZ);
-        var windowSpan    = maxDist - minDist;
-        var launchMinDist = minDist + (windowSpan * LAUNCH_MIN_WINDOW_RATIO);
-        var idealDist     = minDist + (windowSpan * IDEAL_RUNUP_WINDOW_RATIO);
-        var runUpTarget   = new Vector3(endPos.X - (linkDirXZ.X * maxDist), currentPos.Y, endPos.Z - (linkDirXZ.Z * maxDist));
-        var now           = Stopwatch.GetTimestamp();
 
         if (phase == JumpExecutionPhase.PrepareRunUp)
         {
-            var runUpElapsed = Stopwatch.GetElapsedTime(runUpStartTimestamp, now).TotalSeconds;
+            var retryDist    = MathF.Min(MathF.Max(minDist, maxDist * RETRY_BACKOFF_WINDOW_RATIO), MAX_RETRY_BACKOFF_DISTANCE);
+            var runUpTarget  = new Vector3(endPos.X - (linkDirXZ.X * retryDist), currentPos.Y, endPos.Z - (linkDirXZ.Z * retryDist));
+            var runUpElapsed = Stopwatch.GetElapsedTime(runUpStartTimestamp).TotalSeconds;
 
-            if (distXZ       >= idealDist ||
+            if (distXZ       >= retryDist ||
                 runUpElapsed >= ExecutionTuning.JUMP_RUN_UP_TIMEOUT_SECONDS)
-            {
-                if (distXZ < launchMinDist)
-                    allowCloseLaunch = true;
-
                 phase = JumpExecutionPhase.RunAndLaunch;
-            }
             else
             {
                 context.DriveTo(runUpTarget, currentPos, false);
                 return StepDriveResult.Continue;
             }
         }
-        else if (!allowCloseLaunch &&
-                 distXZ < launchMinDist)
-        {
-            phase               = JumpExecutionPhase.PrepareRunUp;
-            runUpStartTimestamp = now;
-            context.DriveTo(runUpTarget, currentPos, false);
-            return StepDriveResult.Continue;
-        }
 
         phase = JumpExecutionPhase.RunAndLaunch;
         context.DriveTo(endPos, currentPos, false);
 
-        var canLaunchDistance = allowCloseLaunch ?
-                                    distXZ <= maxDist :
-                                    distXZ >= launchMinDist &&
-                                    distXZ <= maxDist;
-
-        if (!canLaunchDistance               ||
-            !IsAlignedWithDirection(toEndXZ) ||
+        if (distXZ > maxDist ||
             !context.TryExecuteJump())
             return StepDriveResult.Continue;
 
-        phase            = JumpExecutionPhase.Airborne;
-        allowCloseLaunch = false;
-
+        phase = JumpExecutionPhase.Airborne;
         return StepDriveResult.Continue;
-    }
-
-    private bool IsAlignedWithDirection
-    (
-        Vector3 directionXZ
-    )
-    {
-        var player = context.WorldState.LocalPlayer;
-
-        if (player                      == null ||
-            directionXZ.LengthSquared() < DIRECTION_EPSILON_SQ)
-            return true;
-
-        var desired = Angle.FromDirectionXZ(directionXZ);
-        var delta   = (desired - player.Rotation.Radians()).Normalized().Rad;
-        return MathF.Abs(delta) <= ExecutionTuning.JUMP_ALIGNMENT_MAX_RAD;
     }
 
     private void TryExecuteFlatJump
@@ -290,9 +255,9 @@ internal sealed class JumpStepDriver
 
     private const float DIRECTION_EPSILON_SQ = 1e-4f;
 
-    private const float LAUNCH_MIN_WINDOW_RATIO = 0.30f;
+    private const float RETRY_BACKOFF_WINDOW_RATIO = 0.70f;
 
-    private const float IDEAL_RUNUP_WINDOW_RATIO = 0.70f;
+    private const float MAX_RETRY_BACKOFF_DISTANCE = 2.0f;
 
     #endregion
 }
