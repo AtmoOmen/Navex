@@ -54,12 +54,15 @@ public sealed class GimmickPathLinkProvider : ISceneLinkProvider
                                             new EventGimmickPathMoveLinkCondition(row.RowId) :
                                             null;
 
+            var trigger  = LayoutTriggerVolume.FromInstance(InstanceType.EventRange, eventRange.LayoutKey, eventRange.Instance, eventRange.Position);
+            var startPos = trigger.ComputePlanningAnchor(true);
+
             output.Add
             (
                 new
                 (
                     $"gimmickpath:{row.RowId}",
-                    eventRange.Position,
+                    startPos,
                     popPos,
                     LogicalLinkKind.ClientPath,
                     NavigationDomainMask.Ground,
@@ -67,7 +70,7 @@ public sealed class GimmickPathLinkProvider : ISceneLinkProvider
                     0f,
                     DEFAULT_FIXED_PENALTY,
                     condition,
-                    new EnterPointTransferSpec(eventRange.Position)
+                    new EnterPointTransferSpec(trigger, TransferTransitionKind.ClientPath)
                 )
             );
         }

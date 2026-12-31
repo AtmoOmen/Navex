@@ -36,14 +36,17 @@ public sealed class GimmickJumpLinkProvider : ISceneLinkProvider
         if (entries.Length == 0)
             return;
 
-        var eventRangePositions = context.GetInstancePositions(InstanceType.EventRange);
-        var popRangePositions   = context.GetInstancePositions(InstanceType.PopRange);
+        var eventRanges       = context.GetInstances(InstanceType.EventRange);
+        var popRangePositions = context.GetInstancePositions(InstanceType.PopRange);
 
         foreach (var entry in entries)
         {
-            if (!eventRangePositions.TryGetValue(entry.EventRangeKey, out var startPos) ||
+            if (!eventRanges.TryGetValue(entry.EventRangeKey, out var eventRange) ||
                 !popRangePositions.TryGetValue(entry.PopRangeKey, out var endPos))
                 continue;
+
+            var trigger  = LayoutTriggerVolume.FromInstance(InstanceType.EventRange, eventRange.LayoutKey, eventRange.Instance, eventRange.Position);
+            var startPos = trigger.ComputePlanningAnchor(false);
 
             output.Add
             (
@@ -58,7 +61,7 @@ public sealed class GimmickJumpLinkProvider : ISceneLinkProvider
                     0f,
                     DEFAULT_FIXED_PENALTY,
                     null,
-                    new EnterPointTransferSpec(startPos)
+                    new EnterPointTransferSpec(trigger, TransferTransitionKind.GimmickJump)
                 )
             );
         }

@@ -31,7 +31,9 @@ public sealed class ExitRangeLinkProvider : ISceneLinkProvider
                 !popPositions.TryGetValue(cast->DestInstanceId, out var destPos))
                 continue;
 
-            var startPos        = entry.Value->GetTransformImpl()->Translation;
+            var rawPos          = entry.Value->GetTransformImpl()->Translation;
+            var trigger         = LayoutTriggerVolume.FromInstance(InstanceType.ExitRange, key, entry.Value, rawPos);
+            var startPos        = trigger.ComputePlanningAnchor(false);
             var restrictionType = *(ushort*)((byte*)cast + 0x9C);
 
             ILinkCondition? condition = restrictionType switch
@@ -54,7 +56,7 @@ public sealed class ExitRangeLinkProvider : ISceneLinkProvider
                     0f,
                     DEFAULT_FIXED_PENALTY,
                     condition,
-                    new EnterPointTransferSpec(startPos)
+                    new EnterPointTransferSpec(trigger, TransferTransitionKind.Warp)
                 )
             );
         }

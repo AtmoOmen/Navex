@@ -5,9 +5,11 @@ namespace Navex.Game.Scene.Links;
 
 public sealed record DirectionalCrossTransferSpec
 (
-    Vector3 TriggerCenter,
-    Vector3 ForwardDirection
-) : TransferExecutionSpec
+    LayoutTriggerVolume    Trigger,
+    Vector3                TriggerCenter,
+    Vector3                ForwardDirection,
+    TransferTransitionKind TransitionKind
+) : TransferExecutionSpec(TransitionKind, Trigger)
 {
     public Vector3 ComputeApproachPoint() =>
         ForwardDirection.LengthSquared() > 1e-4f ?

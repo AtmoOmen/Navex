@@ -7,6 +7,7 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Navex.Core.World;
+using Navex.Game.Scene.Links;
 using NativeControl = FFXIVClientStructs.FFXIV.Client.Game.Control.Control;
 using WarpInfo = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpInfo;
 using WarpState = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpState;
@@ -122,6 +123,60 @@ public sealed unsafe class GameControlService
         return warpInfo != null &&
                warpInfo->IsWarping();
     }
+
+    public bool IsInGimmickJump()
+    {
+        if (condition[ConditionFlag.Jumping61])
+            return true;
+
+        if (CanPlayerMove())
+            return false;
+
+        var localPlayer = Control.GetLocalPlayer();
+        return localPlayer != null &&
+               ((MoveController*)&localPlayer->MoveController)->IsGimmickJumping;
+    }
+
+    public bool IsInClientPath()
+    {
+        if (CanPlayerMove())
+            return false;
+
+        var playerController = PlayerController.Instance();
+        return playerController != null &&
+               (playerController->MovementMode == PlayerController.MovementModeType.Special ||
+                condition[ConditionFlag.OccupiedInEvent]                                    ||
+                condition[ConditionFlag.OccupiedInQuestEvent]);
+    }
+
+    public bool IsInNativeTransferTransition() =>
+        IsWarping()                             ||
+        condition[ConditionFlag.BetweenAreas]   ||
+        condition[ConditionFlag.BetweenAreas51] ||
+        IsInGimmickJump()                       ||
+        IsInClientPath();
+
+    public bool IsInTransferTransition
+    (
+        TransferTransitionKind kind
+    ) =>
+        kind switch
+        {
+            TransferTransitionKind.Warp => IsWarping()                           ||
+                                           condition[ConditionFlag.BetweenAreas] ||
+                                           condition[ConditionFlag.BetweenAreas51],
+            TransferTransitionKind.GimmickJump => IsInGimmickJump(),
+            TransferTransitionKind.ClientPath  => IsInClientPath(),
+            _ => IsInNativeTransferTransition() ||
+                 !CanPlayerMove()
+        };
+
+    public bool IsTransferControlReturned
+    (
+        TransferTransitionKind kind
+    ) =>
+        !IsInTransferTransition(kind) &&
+        CanPlayerMove();
 
     public bool IsDiveWarpReady()
     {

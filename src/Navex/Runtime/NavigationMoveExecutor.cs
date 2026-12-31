@@ -282,7 +282,7 @@ public sealed class NavigationMoveExecutor
         var prevPos = previousPosition ?? currentPos;
         previousPosition = currentPos;
 
-        var completedTransfer = AdvanceCompletedSteps(currentPos, prevPos);
+        AdvanceCompletedSteps(currentPos, prevPos);
 
         if (activePath      == null ||
             activeStepIndex >= activePath.Steps.Count)
@@ -293,11 +293,11 @@ public sealed class NavigationMoveExecutor
 
         var step = activePath.Steps[activeStepIndex];
 
-        if (completedTransfer &&
-            reconciler.HasPostTransferDomainMismatch(step))
+        if (!step.Action.IsTransfer &&
+            gameControl.IsInNativeTransferTransition())
         {
             ResetHooks();
-            TriggerTransitionRepath(currentPos, "传送后移动域变化，衔接后续路径");
+            ResetStuckClock(currentPos);
             return;
         }
 
@@ -337,13 +337,13 @@ public sealed class NavigationMoveExecutor
         }
 
         if (driveResult.PauseStuckTimer ||
-            !movement.NativeInputAllowed)
+            !gameControl.CanPlayerMove())
         {
             ResetStuckClock(currentPos);
             return;
         }
 
-        CheckStuckAndRepath(step, currentPos);
+        CheckStuckAndRepath(step, currentPos, driveResult.ProgressTarget);
     }
 
     private ulong StartManagedMovePlan
@@ -524,61 +524,56 @@ public sealed class NavigationMoveExecutor
         ResetStuckClock(startPos);
     }
 
-    private bool AdvanceCompletedSteps
+    private void AdvanceCompletedSteps
     (
         Vector3 currentPos,
         Vector3 prevPos
     )
     {
         if (activePath == null)
-            return false;
+            return;
 
         var previousStepIndex = activeStepIndex;
-        var completedTransfer = false;
 
         while (activeStepIndex < activePath.Steps.Count)
         {
             var step = activePath.Steps[activeStepIndex];
 
-            if (ContinuousPathFollower.IsContinuousAction(step.Action))
-            {
-                var nextIndex = ContinuousPathFollower.AdvanceCompletedSteps(activePath.Steps, activeStepIndex, gameControl, currentPos, prevPos);
-
-                if (nextIndex > activeStepIndex)
-                {
-                    activeStepIndex    = nextIndex;
-                    bestStepDistanceSq = null;
-
-                    if (HasRecoveredFromStuck(currentPos))
-                    {
-                        stuckRetryCount     = 0;
-                        stuckOriginPosition = null;
-                    }
-
-                    reconciler.ResetAll();
-                    ResetStuckClock(currentPos);
-                    continue;
-                }
-            }
-
-            var skippedTransferIndex = FindCompletedUpcomingTransferStep(currentPos);
-
-            if (skippedTransferIndex < 0)
+            if (!ContinuousPathFollower.IsContinuousAction(step.Action))
                 break;
 
-            completedTransfer   = true;
-            activeStepIndex     = skippedTransferIndex + 1;
-            bestStepDistanceSq  = null;
-            stuckRetryCount     = 0;
-            stuckOriginPosition = null;
+            var nextIndex = ContinuousPathFollower.AdvanceCompletedSteps(activePath.Steps, activeStepIndex, gameControl, currentPos, prevPos);
+
+            if (nextIndex > activeStepIndex)
+            {
+                activeStepIndex    = nextIndex;
+                bestStepDistanceSq = null;
+
+                if (HasRecoveredFromStuck(currentPos))
+                {
+                    stuckRetryCount     = 0;
+                    stuckOriginPosition = null;
+                }
+
+                reconciler.ResetAll();
+                ResetStuckClock(currentPos);
+                continue;
+            }
+
+            var handoffIndex = FindUpcomingTransferHandoffIndex(currentPos);
+
+            if (handoffIndex < 0)
+                break;
+
+            activeStepIndex    = handoffIndex;
+            bestStepDistanceSq = null;
             reconciler.ResetAll();
             ResetStuckClock(currentPos);
+            break;
         }
 
         if (activeStepIndex != previousStepIndex)
             NotifyPlanExecutionProgress();
-
-        return completedTransfer;
     }
 
     private void CompleteActiveStep
@@ -618,7 +613,7 @@ public sealed class NavigationMoveExecutor
         );
     }
 
-    private int FindCompletedUpcomingTransferStep
+    private int FindUpcomingTransferHandoffIndex
     (
         Vector3 currentPos
     )
@@ -626,26 +621,27 @@ public sealed class NavigationMoveExecutor
         if (activePath == null)
             return -1;
 
-        var maxIndex = Math.Min(activePath.Steps.Count - 1, activeStepIndex + 2);
+        var runEnd        = ContinuousPathFollower.FindContiguousRunEnd(activePath.Steps, activeStepIndex);
+        var transferIndex = runEnd + 1;
 
-        for (var i = activeStepIndex + 1; i <= maxIndex; ++i)
-        {
-            var candidate = activePath.Steps[i];
+        if (transferIndex >= activePath.Steps.Count)
+            return -1;
 
-            if (!candidate.Action.IsTransfer)
-                continue;
+        var candidate = activePath.Steps[transferIndex];
 
-            if (TransferStepDriver.IsTransferReached(candidate, currentPos))
-                return i;
-        }
+        if (!candidate.Action.IsTransfer)
+            return -1;
 
-        return -1;
+        return reconciler.ShouldHandoffToTransfer(candidate, currentPos) ?
+                   transferIndex :
+                   -1;
     }
 
     private void CheckStuckAndRepath
     (
         NavigationStep step,
-        Vector3        currentPos
+        Vector3        currentPos,
+        Vector3?       progressTarget
     )
     {
         if (!configStore.Current.HandlePlayerStuck ||
@@ -660,7 +656,8 @@ public sealed class NavigationMoveExecutor
             stuckOriginPosition = null;
         }
 
-        var stepDistSq = Vector3.DistanceSquared(currentPos, step.End);
+        var targetPos  = progressTarget ?? step.End;
+        var stepDistSq = Vector3.DistanceSquared(currentPos, targetPos);
         var improvedGoal = bestStepDistanceSq is not { } bestDistSq ||
                            MathF.Sqrt(bestDistSq) - MathF.Sqrt(stepDistSq) >= ExecutionTuning.STUCK_MIN_PROGRESS;
 

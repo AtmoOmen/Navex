@@ -56,6 +56,13 @@ internal sealed class LocomotionReconciler
                 or NavigationActionKind.Jump :
             nextStep.Action is NavigationActionKind.DiveMove or NavigationActionKind.ExitDive;
 
+    public bool ShouldHandoffToTransfer
+    (
+        NavigationStep transferStep,
+        Vector3        currentPos
+    ) =>
+        transferDriver.ShouldHandoffToTransfer(transferStep, currentPos);
+
     public StepDriveResult Drive
     (
         IReadOnlyList<NavigationStep> steps,
@@ -65,12 +72,13 @@ internal sealed class LocomotionReconciler
     )
     {
         var gameControl = context.GameControl;
-        gameControl.CancelAutoControl();
-
         var step        = steps[activeStepIndex];
         var isFinalStep = activeStepIndex == steps.Count - 1;
         var isFlying    = gameControl.IsFlying();
         var isDiving    = gameControl.IsDiving();
+
+        if (!step.Action.IsTransfer)
+            gameControl.CancelAutoControl();
 
         switch (step.Action)
         {

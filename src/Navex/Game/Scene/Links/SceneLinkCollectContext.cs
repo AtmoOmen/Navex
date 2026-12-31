@@ -48,7 +48,7 @@ public sealed unsafe class SceneLinkCollectContext
 
         if (instances != null)
         {
-            foreach (var (_, entry) in *instances)
+            foreach (var (layoutKey, entry) in *instances)
             {
                 var inst = entry.Value;
 
@@ -56,7 +56,7 @@ public sealed unsafe class SceneLinkCollectContext
                     continue;
 
                 var key = inst->Id.InstanceKey;
-                entries[key] = new(key, inst->Id.LayerKey, inst->GetTransformImpl()->Translation, inst);
+                entries[key] = new(key, layoutKey, inst->Id.LayerKey, inst->GetTransformImpl()->Translation, inst);
             }
         }
 

@@ -35,7 +35,7 @@ public sealed class ClientPathLinkProvider : ISceneLinkProvider
             return;
 
         var conditionSheet      = context.WorldState.GetLuminaSheet<EventExtraConditionSet>();
-        var eventRangePositions = context.GetInstancePositions(InstanceType.EventRange);
+        var eventRanges         = context.GetInstances(InstanceType.EventRange);
         var clientPathPositions = context.GetInstancePositions(InstanceType.ClientPath);
         var popRangePositions   = context.GetInstancePositions(InstanceType.PopRange);
 
@@ -48,7 +48,7 @@ public sealed class ClientPathLinkProvider : ISceneLinkProvider
                 row.Unknown7)
                 continue;
 
-            if (!eventRangePositions.TryGetValue((uint)row.Unknown0, out var eventRangePos) ||
+            if (!eventRanges.TryGetValue((uint)row.Unknown0, out var eventRange)            ||
                 !clientPathPositions.TryGetValue((uint)row.Unknown1, out var clientPathPos) ||
                 !popRangePositions.TryGetValue((uint)row.Unknown3, out var popPos))
                 continue;
@@ -64,13 +64,15 @@ public sealed class ClientPathLinkProvider : ISceneLinkProvider
                     condition = new WKSDevGradeLinkCondition(cond.Unknown1, cond.Unknown0);
             }
 
-            var forward = clientPathPos - eventRangePos;
+            var eventRangePos = eventRange.Position;
+            var forward       = clientPathPos - eventRangePos;
             forward.Y = 0f;
 
             var forwardDir = forward.LengthSquared() > 1e-4f ?
                                  Vector3.Normalize(forward) :
                                  Vector3.Zero;
-            var spec = new DirectionalCrossTransferSpec(eventRangePos, forwardDir);
+            var trigger = LayoutTriggerVolume.FromInstance(InstanceType.EventRange, eventRange.LayoutKey, eventRange.Instance, eventRangePos);
+            var spec    = new DirectionalCrossTransferSpec(trigger, eventRangePos, forwardDir, TransferTransitionKind.ClientPath);
 
             output.Add
             (
