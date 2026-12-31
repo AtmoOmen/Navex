@@ -3,8 +3,12 @@ using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using Lumina.Excel.Sheets;
 using Navex.Core.Data;
 using Navex.Game.Scene.Links.Abstracts;
+using Navex.Game.Scene.Links.Conditions;
+using Navex.Game.Scene.Links.Enums;
+using Navex.Game.Scene.Links.Models;
+using Navex.Game.Scene.Links.Specs;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Providers;
 
 public sealed class ClientPathLinkProvider : ISceneLinkProvider
 {

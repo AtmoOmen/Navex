@@ -1,4 +1,4 @@
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Enums;
 
 public enum TransferTransitionKind
 {

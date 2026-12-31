@@ -8,6 +8,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Navex.Core.World;
 using Navex.Game.Scene.Links;
+using Navex.Game.Scene.Links.Enums;
 using NativeControl = FFXIVClientStructs.FFXIV.Client.Game.Control.Control;
 using WarpInfo = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpInfo;
 using WarpState = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpState;

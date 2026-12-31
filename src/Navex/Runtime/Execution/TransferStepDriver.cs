@@ -3,6 +3,9 @@ using Navex.Core.Plan;
 using Navex.Core.World;
 using Navex.Game.Scene.Links;
 using Navex.Game.Scene.Links.Abstracts;
+using Navex.Game.Scene.Links.Enums;
+using Navex.Game.Scene.Links.Models;
+using Navex.Game.Scene.Links.Specs;
 
 namespace Navex.Runtime.Execution;
 

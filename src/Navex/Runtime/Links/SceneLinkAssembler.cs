@@ -4,6 +4,7 @@ using Navex.Customization;
 using Navex.Customization.Abstractions;
 using Navex.Game.Scene;
 using Navex.Game.Scene.Links;
+using Navex.Game.Scene.Links.Models;
 
 namespace Navex.Runtime.Links;
 

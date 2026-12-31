@@ -18,6 +18,7 @@ using Navex.Editor.View;
 using Navex.Game;
 using Navex.Game.Scene.Links;
 using Navex.Game.Scene.Links.Abstracts;
+using Navex.Game.Scene.Links.Providers;
 using Navex.Integration;
 using Navex.Runtime;
 using Navex.UI;

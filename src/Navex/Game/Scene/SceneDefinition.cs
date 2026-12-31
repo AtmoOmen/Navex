@@ -5,6 +5,7 @@ using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
 using Lumina.Excel.Sheets;
 using Navex.Game.Scene.Links;
 using Navex.Game.Scene.Links.Abstracts;
+using Navex.Game.Scene.Links.Models;
 
 namespace Navex.Game.Scene;
 

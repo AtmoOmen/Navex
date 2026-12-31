@@ -1,7 +1,7 @@
 using System.Numerics;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Models;
 
 public readonly unsafe struct SceneLayoutInstanceEntry
 (

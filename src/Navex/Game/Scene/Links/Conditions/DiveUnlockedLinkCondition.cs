@@ -1,6 +1,6 @@
 using Navex.Game.Scene.Links.Abstracts;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Conditions;
 
 public sealed class DiveUnlockedLinkCondition : ILinkCondition
 {

@@ -1,7 +1,7 @@
 using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using Navex.Game.Scene.Links.Abstracts;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Conditions;
 
 public sealed record WKSDevGradeLinkCondition
 (

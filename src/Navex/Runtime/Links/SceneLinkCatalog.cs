@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using Navex.Core.Data;
 using Navex.Game;
 using Navex.Game.Scene.Links;
+using Navex.Game.Scene.Links.Models;
 
 namespace Navex.Runtime.Links;
 

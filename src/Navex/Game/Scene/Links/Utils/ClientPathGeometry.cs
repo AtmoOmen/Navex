@@ -1,7 +1,7 @@
 using System.Numerics;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Utils;
 
 internal static unsafe class ClientPathGeometry
 {

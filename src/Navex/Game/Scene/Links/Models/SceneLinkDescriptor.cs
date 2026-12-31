@@ -2,7 +2,7 @@ using System.Numerics;
 using Navex.Core.Data;
 using Navex.Game.Scene.Links.Abstracts;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Models;
 
 public sealed record SceneLinkDescriptor
 (

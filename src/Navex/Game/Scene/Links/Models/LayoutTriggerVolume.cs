@@ -4,7 +4,7 @@ using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 using Navex.Core.World;
 
-namespace Navex.Game.Scene.Links;
+namespace Navex.Game.Scene.Links.Models;
 
 public readonly record struct LayoutTriggerVolume
 (
