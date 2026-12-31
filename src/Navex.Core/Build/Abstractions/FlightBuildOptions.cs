@@ -21,6 +21,7 @@ public sealed record FlightBuildOptions
     #region 常量
 
     // 飞行体素化、高层图算法或飞行物理参数变更时递增；会使全部飞行缓存失效重建
+    // 如果不是确定会影响90%以上的地图，不要随便提升版本，一提升就会触发所有区域的全量构建。
     public const int BUILD_VERSION = 6;
 
     public const float CAPSULE_RADIUS = 0.60f;
