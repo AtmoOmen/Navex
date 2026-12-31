@@ -7,7 +7,6 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Navex.Core.World;
-using Navex.Game.Scene.Links;
 using Navex.Game.Scene.Links.Enums;
 using NativeControl = FFXIVClientStructs.FFXIV.Client.Game.Control.Control;
 using WarpInfo = FFXIVClientStructs.Expansion.FFXIV.Client.Game.UI.WarpInfo;
@@ -140,6 +139,20 @@ public sealed unsafe class GameControlService
 
     public bool IsInClientPath()
     {
+        var localPlayer = Control.GetLocalPlayer();
+
+        if (localPlayer != null &&
+            ((MoveController*)&localPlayer->MoveController)->IsClientPathJumping)
+            return true;
+
+        var conditions = Conditions.Instance();
+
+        if (conditions != null &&
+            (conditions->Flags[101] ||
+             conditions->Flags[64]  ||
+             conditions->Jumping61))
+            return true;
+
         if (CanPlayerMove())
             return false;
 

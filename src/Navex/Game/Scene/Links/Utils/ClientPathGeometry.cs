@@ -29,4 +29,33 @@ internal static unsafe class ClientPathGeometry
         end   = points[lastIndex].Position;
         return true;
     }
+
+    public static bool TryGetInitialDirection
+    (
+        PathLayoutInstance* path,
+        out Vector3         direction
+    )
+    {
+        if (path                      == null ||
+            path->Data                == null ||
+            path->Data->ControlPoints == null ||
+            path->Data->Count         < 2)
+        {
+            direction = default;
+            return false;
+        }
+
+        var points  = path->Data->ControlPoints;
+        var forward = points[1].Position - points[0].Position;
+        forward.Y = 0f;
+
+        if (forward.LengthSquared() <= 1e-4f)
+        {
+            direction = default;
+            return false;
+        }
+
+        direction = Vector3.Normalize(forward);
+        return true;
+    }
 }

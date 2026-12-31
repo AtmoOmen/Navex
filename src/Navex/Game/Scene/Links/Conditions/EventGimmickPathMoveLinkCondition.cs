@@ -1,5 +1,6 @@
-using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using FFXIVClientStructs.Expansion.FFXIV.Client.Game.Event;
 using Navex.Game.Scene.Links.Abstracts;
+using NativeEventFramework = FFXIVClientStructs.FFXIV.Client.Game.Event.EventFramework;
 
 namespace Navex.Game.Scene.Links.Conditions;
 
@@ -14,19 +15,13 @@ public sealed record EventGimmickPathMoveLinkCondition
         GameWorldState     worldState
     )
     {
-        var framework = EventFramework.Instance();
+        var framework = NativeEventFramework.Instance();
 
         if (framework == null)
             return false;
 
-        var handler = framework->GetEventHandlerById(EventID);
-        return handler                                != null &&
-               *((byte*)handler + ACTIVE_FLAG_OFFSET) != 0;
+        var handler = (EventGimmickPathMoveHandler*)framework->GetEventHandlerById(EventID);
+        return handler != null &&
+               handler->IsConditionActive;
     }
-
-    #region 常量
-
-    private const int ACTIVE_FLAG_OFFSET = 0x1B9;
-
-    #endregion
 }

@@ -1,5 +1,6 @@
 using System.Numerics;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
+using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Layer;
 using Lumina.Excel.Sheets;
 using Navex.Core.Data;
 using Navex.Game.Scene.Links.Abstracts;
@@ -7,6 +8,7 @@ using Navex.Game.Scene.Links.Conditions;
 using Navex.Game.Scene.Links.Enums;
 using Navex.Game.Scene.Links.Models;
 using Navex.Game.Scene.Links.Specs;
+using Navex.Game.Scene.Links.Utils;
 
 namespace Navex.Game.Scene.Links.Providers;
 
@@ -38,10 +40,9 @@ public sealed class ClientPathLinkProvider : ISceneLinkProvider
         if (pathSheet == null)
             return;
 
-        var conditionSheet      = context.WorldState.GetLuminaSheet<EventExtraConditionSet>();
-        var eventRanges         = context.GetInstances(InstanceType.EventRange);
-        var clientPathPositions = context.GetInstancePositions(InstanceType.ClientPath);
-        var popRangePositions   = context.GetInstancePositions(InstanceType.PopRange);
+        var eventRanges       = context.GetInstances(InstanceType.EventRange);
+        var clientPaths       = context.GetInstances(InstanceType.ClientPath);
+        var popRangePositions = context.GetInstancePositions(InstanceType.PopRange);
 
         foreach (var row in pathSheet)
         {
@@ -52,29 +53,27 @@ public sealed class ClientPathLinkProvider : ISceneLinkProvider
                 row.Unknown7)
                 continue;
 
-            if (!eventRanges.TryGetValue((uint)row.Unknown0, out var eventRange)            ||
-                !clientPathPositions.TryGetValue((uint)row.Unknown1, out var clientPathPos) ||
+            if (!eventRanges.TryGetValue((uint)row.Unknown0, out var eventRange) ||
+                !clientPaths.TryGetValue((uint)row.Unknown1, out var clientPath) ||
                 !popRangePositions.TryGetValue((uint)row.Unknown3, out var popPos))
                 continue;
 
-            ILinkCondition? condition = null;
-
-            if (row.Unknown4 != 0)
-            {
-                if (conditionSheet?.GetRowOrDefault(row.Unknown4) is not { } cond)
-                    continue;
-
-                if (cond.Unknown1 != 0)
-                    condition = new WKSDevGradeLinkCondition(cond.Unknown1, cond.Unknown0);
-            }
+            ILinkCondition? condition = row.Unknown4 != 0 ?
+                                            new EventExtraConditionLinkCondition(row.Unknown4) :
+                                            null;
 
             var eventRangePos = eventRange.Position;
-            var forward       = clientPathPos - eventRangePos;
-            forward.Y = 0f;
 
-            var forwardDir = forward.LengthSquared() > 1e-4f ?
+            if (!ClientPathGeometry.TryGetInitialDirection((PathLayoutInstance*)clientPath.Instance, out var forwardDir))
+            {
+                var forward = clientPath.Position - eventRangePos;
+                forward.Y = 0f;
+
+                forwardDir = forward.LengthSquared() > 1e-4f ?
                                  Vector3.Normalize(forward) :
                                  Vector3.Zero;
+            }
+
             var trigger = LayoutTriggerVolume.FromInstance(InstanceType.EventRange, eventRange.LayoutKey, eventRange.Instance, eventRangePos);
             var spec    = new DirectionalCrossTransferSpec(trigger, eventRangePos, forwardDir, TransferTransitionKind.ClientPath);
 
